@@ -40,6 +40,7 @@ fn repositoryTestAssets(b: *std.Build) *std.Build.Module {
         "src/planning/build.zig",                                         "src/planning/solver.zig",
         "src/programs/root.zig",                                          "src/programs/intent.zig",
         "src/programs/hypertrophy.zig",                                   "src/programs/definition.zig",
+        "src/programs/mesocycle.zig",                                     "src/programs/mesocycle_test.zig",
         "src/programs/lifecycle.zig",                                     "src/progression/root.zig",
         "tracking/root.zig",                                              "workflows/root.zig",
         "packages/npm/workout-engine/package.json",                       "adapters/sqlite/migrations/001_initial.sql",
@@ -92,6 +93,7 @@ fn repositoryTestAssets(b: *std.Build) *std.Build.Module {
         \\pub const src_programs_intent = @embedFile("src/programs/intent.zig");
         \\pub const src_programs_hypertrophy = @embedFile("src/programs/hypertrophy.zig");
         \\pub const src_programs_definition = @embedFile("src/programs/definition.zig");
+        \\pub const src_programs_mesocycle = @embedFile("src/programs/mesocycle.zig");
         \\pub const src_programs_lifecycle = @embedFile("src/programs/lifecycle.zig");
         \\pub const src_progression_policy = @embedFile("src/progression/policy.zig");
         \\pub const src_progression_root = @embedFile("src/progression/root.zig");

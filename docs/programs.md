@@ -121,17 +121,97 @@ and makes the requested occurrence replayable.
 
 ## Phases and deloads
 
-Phases organize a definition into ordered structural portions. A resolved
-intent records which phase applied, and a future accepted `ProgramState`
-records any phase transition. Changing the authoring definition later does not
-rewrite an instance's captured phase meaning.
+Use `programs.definition.ProgramBlockDefinition` (also exported as `Block`)
+with `programs.lifecycle` for planner-facing Zig programs. A block without a
+`mesocycle` keeps its original phase and lanes. The optional version 1 policy
+works on both rolling and finite schedules. Its positions count accepted
+microcycles or occurrences within the block, starting at zero. They never
+count elapsed weeks. For a weekly rotation, six completed rotations represent
+six training weeks. The host still owns calendar interpretation.
 
-A deload is only an explicit phase or supported phase-level policy. Its reduced
-or altered work must be declared through the selected strategy and slot
-configuration. Caudex does not calculate fatigue, prescribe a deload after a
-fixed time, infer a deload from missed workouts, or make medical/readiness
-claims. A host can request a defined deload path or implement a later policy
-with explicit inputs, but it must still accept the resulting state proposal.
+Declare up to 64 strictly increasing steps starting at zero. Each step applies
+until the next start and describes the complete working phase. For example,
+the following policy assumes an existing percentage bench lane and a
+dynamic-RIR accessory lane.
+
+```zig
+const policy: programs.mesocycle.Policy = .{
+    .steps = &.{
+        .{ .start = 0, .phase = .accumulation, .targets = .{
+            .volume_targets = chest_and_delt_targets,
+            .assignments = &.{.{ .lane_id = raise, .rir = 3 }},
+        } },
+        .{ .start = 2, .phase = .specialization, .targets = .{
+            .volume_targets = chest_and_delt_targets,
+            .assignments = &.{.{ .lane_id = raise, .rir = 1 }},
+        } },
+    },
+    .scheduled_at = 5,
+    .allow_early = true,
+    .deload = .{ .assignments = &.{
+        .{ .lane_id = bench, .load_percentage = 60, .set_ceiling = 2 },
+        .{ .lane_id = raise, .rir = 5, .set_ceiling = 1 },
+    } },
+};
+```
+
+Maintenance, transition and recovery are authored phases with the same
+rules. Phase names carry no implicit prescription. Up to 64 assignments
+per step address inherited lanes by unique state ID. A replacement uses a
+fresh ID. Set ceilings can only reduce an exercise policy's budget. RIR,
+whole RPE and percentage apply to dynamic RIR, strength RPE and percentage
+or AMRAP respectively. The progression method still owns rounding and
+evaluation. Unsupported combinations fail definition validation.
+
+### Volume and lane state
+
+1. Resolve the session through `programs.lifecycle.resolvePlannedSession`.
+   Phase assignments apply to copies of the original lanes. A deload has
+   its own assignments and inherits the current step's volume targets when
+   it supplies none.
+2. Pass the intent to `programs.mesocycle.resolveVolume` with caller-owned
+   target storage. Nonempty phase ranges replace strategy preferences.
+   Accepted adaptations must match the authored target, instance, evidence
+   policies and window. Retain inapplicable adaptations separately during a
+   deload. Athlete overrides replace preferences. Strategy and phase hard
+   caps remain binding, and temporary limits can tighten them further.
+   A missing muscle with a strategy cap is an error. Use the returned
+   targets for volume accounting and pass that evidence into composition.
+3. Use `lifecycle.carryLane` on a copy of a resolved slot to attach a
+   separately accepted exercise proposal. Keep the same state ID, method,
+   compatible configuration and exercise. Adaptive carry requires an
+   exercise policy whose state pins the movement during selection. For
+   other methods use fixed slots. Reset explicitly on substitution or
+   incompatibility. A phase change never commits exercise progress.
+   A host can retain the last working state across a deload by declining
+   its lane proposals.
+
+### Decisions and replay
+
+Omit `scheduled_at` for no scheduled reduction. A declared deload lasts one
+position. `fatigueAdvisory` interprets an explicit recovery status and issues
+no proposal. Call `proposeDeload` for an allowed early intervention before
+the scheduled position, or for an authored `modified` alternative at that
+position. Microcycle decisions must precede its first session. Discarding
+the proposal preserves the original schedule. Accepting it through
+`acceptAdvancement` changes the revision without moving the cursor. Resolve
+again before completing the workout. The next position resumes its ordinary
+step, and an accepted early decision consumes the block's scheduled deload.
+The decision clears when entering another block.
+
+The intent and resolved plan origin carry versioned phase, position, step
+start and source. Keep these with the definition fingerprint, instance,
+occurrence and revision. The adaptive composition protocol accepts and
+returns this optional origin metadata for already resolved work. Completion
+proposals carry `from_phase` and `to_phase` alongside the proposed cursor.
+Persist only after a revision check. Duplicate completion against the new
+revision fails. Previewing never advances either state.
+
+The released canonical v1 `ProgramBlockDefinition` and its fixed-session
+bindings stay unchanged under ADR-0011. Their opaque configuration does not
+activate this policy. Include policy changes in the planner definition's
+revision and fingerprint. Hosts using exhaustive Zig switches over
+`definition.Phase` should handle the four added cases.
 
 ## Resolve a session and make a recommendation
 
@@ -265,7 +345,7 @@ unrelated/newer host state.
 ## What program planning does not do
 
 Program planning does not provide a hosted calendar, schedule UI, reminders,
-notifications, recovery or fatigue estimation, medical assessment, automatic
+notifications, recovery or fatigue estimation, medical assessment, inferred
 deloads, volume optimization, wearable import, user accounts, synchronization,
 or required persistence. It also does not turn a program definition into a
 workout template or a planned occurrence into an accepted/active workout.

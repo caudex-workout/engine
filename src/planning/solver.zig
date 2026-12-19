@@ -301,6 +301,7 @@ pub fn validateResolvedPlan(
 }
 
 fn validateProblem(problem: model.PlanningProblem) SolveError!void {
+    if (problem.origin.phase) |phase| if (!phase.validOrigin()) return error.InvalidProblem;
     if (problem.schema_version != model.schema_version or problem.origin.definition_version == 0 or
         problem.origin.definition_fingerprint.len == 0 or problem.slots.len == 0)
         return error.InvalidProblem;
@@ -1296,7 +1297,8 @@ fn sameOrigin(left: model.Origin, right: model.Origin) bool {
         std.mem.eql(u8, left.definition_fingerprint, right.definition_fingerprint) and
         left.instance_id.eql(right.instance_id) and left.occurrence_id.eql(right.occurrence_id) and
         left.block_id.eql(right.block_id) and left.role_id.eql(right.role_id) and
-        left.planning_state_revision == right.planning_state_revision and left.strategy == right.strategy;
+        left.planning_state_revision == right.planning_state_revision and
+        std.meta.eql(left.phase, right.phase) and left.strategy == right.strategy;
 }
 
 fn fingerprintProblem(problem: model.PlanningProblem, out: *[64]u8) void {
@@ -1311,6 +1313,15 @@ fn fingerprintProblem(problem: model.PlanningProblem, out: *[64]u8) void {
     updateBytes(&hash, problem.origin.role_id.bytes);
     updateU64(&hash, problem.origin.planning_state_revision);
     updateBytes(&hash, @tagName(problem.origin.strategy));
+    if (problem.origin.phase) |phase| {
+        updateBytes(&hash, "mesocycle");
+        updateU64(&hash, phase.version);
+        updateBytes(&hash, @tagName(phase.position));
+        updateU64(&hash, phase.index);
+        updateU64(&hash, phase.step_start);
+        updateBytes(&hash, @tagName(phase.phase));
+        updateBytes(&hash, @tagName(phase.source));
+    }
     updateBytes(&hash, problem.as_of.bytes);
     aggregateEntities(&hash, problem.catalog.exercises, fingerprintExercise);
     // Preserve existing problem fingerprints when the extra capabilities

@@ -53,6 +53,7 @@ pub const Origin = struct {
     block_id: Id,
     role_id: Id,
     planning_state_revision: u64,
+    phase: ?@import("../programs/mesocycle.zig").Provenance = null,
     strategy: Strategy,
 };
 

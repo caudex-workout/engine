@@ -68,6 +68,7 @@ pub fn build(
 ) BuildError!model.PlanningProblem {
     try validateIntent(intent);
     try validateContext(context);
+    try validatePhaseVolume(intent, context);
     if (policy != null and intent.strategy != .adaptive_hypertrophy)
         return error.PolicyForNonAdaptiveIntent;
 
@@ -178,6 +179,7 @@ pub fn build(
             .role_id = intent.role_id,
             .planning_state_revision = intent.planning_state_revision,
             .strategy = intent.strategy,
+            .phase = intent.phase,
         },
         .as_of = context.as_of,
         .catalog = context.catalog,
@@ -246,7 +248,37 @@ fn hasExplicitPriority(
     return false;
 }
 
+/// A caller may tighten phase limits through adaptation or temporary facts.
+/// Never silently drop a phase cap when building a problem directly.
+fn validatePhaseVolume(intent: program_intent.PlannedSessionIntent, context: SessionContext) BuildError!void {
+    const phase = intent.phase orelse return;
+    const volume = @import("../volume.zig");
+    if (intent.volume_targets.len > volume.max_muscles) return error.InvalidConstraints;
+    const facts = context.volume_context orelse {
+        if (intent.volume_targets.len != 0) return error.InvalidConstraints;
+        return;
+    };
+    if (facts.state.muscles.len > volume.max_muscles) return error.InvalidConstraints;
+    if (facts.state.scope == .program_window) {
+        const window = facts.state.scope.program_window;
+        if (!window.instance_id.eql(intent.instance_id) or !window.block_id.eql(intent.block_id) or
+            (phase.position == .microcycle and window.microcycle_index != phase.index))
+            return error.InvalidConstraints;
+    }
+    for (intent.volume_targets) |target| {
+        const observation = facts.state.find(target.muscle_id) orelse return error.InvalidConstraints;
+        const effective = observation.target orelse return error.InvalidConstraints;
+        if (!volume.validTarget(target) or !volume.validTarget(effective) or
+            !effective.muscle_id.eql(target.muscle_id)) return error.InvalidConstraints;
+        if (target.hard_cap) |cap| {
+            if ((effective.hard_cap orelse return error.InvalidConstraints) > cap)
+                return error.InvalidConstraints;
+        }
+    }
+}
+
 fn validateIntent(intent: program_intent.PlannedSessionIntent) BuildError!void {
+    if (intent.phase) |phase| if (!phase.validOrigin()) return error.InvalidOrigin;
     if (intent.slots.len == 0) return error.EmptyIntent;
     if (intent.slots.len > solver.max_slots) return error.TooManySlots;
     if (intent.definition_version == 0 or intent.definition_fingerprint.len == 0)

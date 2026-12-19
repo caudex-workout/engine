@@ -89,6 +89,7 @@ observation.observed_at = defs.AdaptivePrimitivesTimestamp.properties.bytes;
 observation.id = defs.AdaptivePrimitivesId.properties.bytes;
 observation.exercise_id.anyOf[0] = observation.id;
 defs.AdaptiveConfig.properties.version = { const: 1 };
+defs.AdaptiveProgramsMesocycleProvenance.properties.version = { const: 1 };
 for (const { properties } of [defs.AdaptiveCapabilityRequest, defs.AdaptiveCapabilityEstimate]) {
   Object.assign(properties.target_reps, { minimum: 1, maximum: 12 });
   properties.target_rir.maximum = 4;

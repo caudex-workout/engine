@@ -23,6 +23,34 @@ pub const Method = union(enum) {
         state: ?rpe_top_set_backoff.State = null,
     };
 
+    pub fn validate(self: Method, max_exercises: usize) !void {
+        var issues = @import("../diagnostics.zig").IssueWriter.init(&.{});
+        switch (self) {
+            .policy => |method| {
+                policy.validateConfig(method.config) catch
+                    return error.InvalidProgressionConfig;
+                if (method.state) |state| {
+                    policy.validateState(method.config, state) catch
+                        return error.InvalidProgressionState;
+                }
+            },
+            inline else => |method, tag| {
+                const methodology = if (tag == .double_progression) double_progression else rpe_top_set_backoff;
+                if (tag == .double_progression and
+                    method.config.exerciseOverrides.len > max_exercises)
+                    return error.TooManyOverrides;
+                methodology.validateConfig(method.config, &issues) catch
+                    return error.InvalidProgressionConfig;
+                if (method.state) |state| {
+                    if (state.data.exercises.len > max_exercises)
+                        return error.TooManyStateExercises;
+                    methodology.validateState(method.config, state, &issues) catch
+                        return error.InvalidProgressionState;
+                }
+            },
+        }
+    }
+
     pub fn id(self: Method) []const u8 {
         return switch (self) {
             .policy => policy.methodology_id,

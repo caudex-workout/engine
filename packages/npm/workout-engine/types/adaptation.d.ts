@@ -534,6 +534,21 @@ export interface AdaptiveRequestOperationResolve {
   choice: AdaptiveChoice;
 }
 
+export type AdaptiveProgramsMesocyclePosition = "microcycle" | "occurrence";
+
+export type AdaptiveProgramsMesocyclePhase = "base" | "accumulation" | "intensification" | "realization" | "deload" | "custom" | "specialization" | "maintenance" | "transition" | "recovery";
+
+export type AdaptiveProgramsMesocycleSource = "authored" | "scheduled" | "early" | "modified";
+
+export interface AdaptiveProgramsMesocycleProvenance {
+  version?: number;
+  position: AdaptiveProgramsMesocyclePosition;
+  index: number;
+  step_start: number;
+  phase: AdaptiveProgramsMesocyclePhase;
+  source: AdaptiveProgramsMesocycleSource;
+}
+
 export interface AdaptiveProgramsHypertrophyOrigin {
   definition_id: AdaptivePrimitivesId;
   definition_version: number;
@@ -543,6 +558,7 @@ export interface AdaptiveProgramsHypertrophyOrigin {
   block_id: AdaptivePrimitivesId;
   role_id: AdaptivePrimitivesId;
   planning_state_revision: number;
+  phase?: AdaptiveProgramsMesocycleProvenance | null;
 }
 
 export type AdaptivePlanningProblemPresence = "required" | "optional";
@@ -981,6 +997,7 @@ export interface AdaptivePlanningProblemOrigin {
   block_id: AdaptivePrimitivesId;
   role_id: AdaptivePrimitivesId;
   planning_state_revision: number;
+  phase?: AdaptiveProgramsMesocycleProvenance | null;
   strategy: AdaptivePlanningProblemStrategy;
 }
 

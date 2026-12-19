@@ -264,6 +264,8 @@ fn compose(arena: std.mem.Allocator, input: ComposeRequest) !Result {
         .block_id = origin.block_id,
         .role_id = origin.role_id,
         .planning_state_revision = origin.planning_state_revision,
+        .phase = origin.phase,
+        .volume_targets = policy.volume_targets,
         .strategy = .adaptive_hypertrophy,
         .slots = input.slots,
     }, .{ .catalog = snapshot.catalog, .as_of = snapshot.as_of, .constraints = input.constraints }, policy, input.options, snapshot.history, .{

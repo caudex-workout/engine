@@ -146,6 +146,31 @@ const response = caudex.adaptVolume({ version: 1, operation: { evaluate } });
 if (!adaptiveSchema.$defs.AdaptiveRequest || !response.result.proposal) {
   throw new Error("npm clean-consumer packaging: adaptive schema or evaluation failed");
 }
+const id = bytes => ({ bytes });
+const phase = { version: 1, position: "microcycle", index: 5, step_start: 2, phase: "deload", source: "scheduled" };
+const composed = caudex.adaptVolume({ version: 1, operation: { compose: {
+  origin: {
+    definition_id: id("block-plan"), definition_version: 1, definition_fingerprint: "fixture",
+    instance_id: id("run"), occurrence_id: id("week-six"), block_id: id("emphasis"),
+    role_id: id("upper"), planning_state_revision: 5, phase,
+  },
+  window: 5,
+  slots: [{ id: id("press"), selection: { fixed: id("bench") }, progression: {
+    state_id: id("press-lane"), method: { policy: { config: {
+      family: "dynamic_rir", mode: "bodyweight", workingSets: 3, setBudget: 1, targetRir: 5,
+    } } },
+  } }],
+  snapshot: {
+    as_of: id("2026-10-01T12:00:00Z"),
+    catalog: { exercises: [{ id: id("bench"), muscle_contributions: [{ muscle_id: id("chest"), role: "primary" }] }] },
+    targets: [{ muscle_id: id("chest"), preferred_minimum: 1000000, source: { kind: "block", id: id("emphasis") } }],
+  },
+  budget: { muscle_id: id("chest"), slot_id: id("press"), minimum_sets: 1, maximum_sets: 3, minutes_per_set: 2 },
+} } });
+if (composed.result.session?.plan.origin.phase?.source !== "scheduled" ||
+    composed.result.session.prescription.exercises[0].sets.length !== 1) {
+  throw new Error("npm clean-consumer packaging: phase provenance or deload ceiling lost");
+}
 caudex.dispose();
 if (!result.ok || result.metadata.resultFingerprint !==
   "acc27989785258bff14df982a222e277e9b51bfed565c363d1f3300277fabe47") {

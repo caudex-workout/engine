@@ -17,6 +17,11 @@ and releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Add [mesocycle policies](docs/programs.md#phases-and-deloads) to the Zig
+  planner with explicit volume and lane targets, revision-checked deload
+  proposals and optional adaptive composition phase provenance. Exhaustive
+  phase switches now need specialization, maintenance, transition and recovery.
+
 - Add [exercise capability estimates](docs/contracts/capability.md) to Zig and
   the adaptive v1 protocol. Exhaustive consumers must handle the new
   `estimate` operation and `capability` result. No stored state changes.

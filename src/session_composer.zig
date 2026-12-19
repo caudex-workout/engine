@@ -404,31 +404,7 @@ pub const max_budget_trials = 8;
 fn validateLanes(slots: []const model.Slot) !void {
     if (slots.len > planning.solver.max_slots) return error.TooManySlots;
     for (slots) |slot| {
-        var issues = @import("diagnostics.zig").IssueWriter.init(&.{});
-        switch (slot.progression.method) {
-            .policy => |method| {
-                progression_policy.validateConfig(method.config) catch
-                    return error.InvalidProgressionConfig;
-                if (method.state) |state| {
-                    progression_policy.validateState(method.config, state) catch
-                        return error.InvalidProgressionState;
-                }
-            },
-            inline else => |method, tag| {
-                const methodology = if (tag == .double_progression) double_progression else rpe;
-                if (tag == .double_progression and
-                    method.config.exerciseOverrides.len > planning.solver.max_catalog_exercises)
-                    return error.TooManyOverrides;
-                methodology.validateConfig(method.config, &issues) catch
-                    return error.InvalidProgressionConfig;
-                if (method.state) |state| {
-                    if (state.data.exercises.len > planning.solver.max_catalog_exercises)
-                        return error.TooManyStateExercises;
-                    methodology.validateState(method.config, state, &issues) catch
-                        return error.InvalidProgressionState;
-                }
-            },
-        }
+        try slot.progression.method.validate(planning.solver.max_catalog_exercises);
     }
 }
 

@@ -4,6 +4,7 @@
 //! inheritance. It does not inspect a catalog, choose an exercise, prescribe
 //! training, or accept any proposal on the host's behalf.
 
+const mesocycle = @import("mesocycle.zig");
 const std = @import("std");
 const primitives = @import("../primitives.zig");
 const definition = @import("definition.zig");
@@ -50,6 +51,7 @@ pub const ProgramState = struct {
     completed_occurrences: u64 = 0,
     block_completed_occurrences: u32 = 0,
     complete: bool = false,
+    deload_decision: ?mesocycle.Decision = null,
 };
 
 pub const LocalDate = struct {
@@ -100,6 +102,59 @@ pub fn initialState(instance: ProgramInstance) ProgramState {
     };
 }
 
+fn phaseAt(block: definition.Block, state: ProgramState) ResolveError!?mesocycle.Resolution {
+    const policy = block.mesocycle orelse {
+        if (state.deload_decision != null) return error.InvalidCursor;
+        return null;
+    };
+    const length = definition.scheduleLength(block.schedule);
+    const cursor = @as(u64, state.microcycle_index) * length + state.session_cursor;
+    if (state.session_cursor >= length or cursor != state.block_completed_occurrences or
+        cursor > state.completed_occurrences or blockComplete(block, state)) return error.InvalidCursor;
+    const index = switch (policy.position) {
+        .microcycle => state.microcycle_index,
+        .occurrence => state.block_completed_occurrences,
+    };
+    return try mesocycle.resolve(policy, index, state.deload_decision);
+}
+
+/// Attach one host-accepted exercise state to a copy of the selected slot.
+/// A changed exercise or method requires an explicit reset. For adaptive work,
+/// the solver still verifies exercise identity before allowing reuse.
+pub fn carryLane(
+    slot: intent.Slot,
+    accepted: @import("../programming.zig").StateProposal,
+) error{StateMismatch}!intent.Slot {
+    var copy = slot;
+    const lane = &copy.progression;
+    if (!lane.state_id.eql(accepted.state_id) or
+        !std.mem.eql(u8, lane.method.id(), accepted.method_id) or
+        !std.mem.eql(u8, accepted.method_version, "0.1.0")) return error.StateMismatch;
+    if (slot.selection == .adaptive and lane.method != .policy) return error.StateMismatch;
+    switch (lane.method) {
+        inline else => |*method, tag| {
+            const expected = @field(std.meta.Tag(@TypeOf(accepted.state)), @tagName(tag));
+            if (std.meta.activeTag(accepted.state) != expected)
+                return error.StateMismatch;
+            method.state = @field(accepted.state, @tagName(tag));
+        },
+    }
+    lane.method.validate(@import("../planning/solver.zig").max_catalog_exercises) catch return error.StateMismatch;
+    if (slot.selection == .fixed) {
+        const exercise = slot.selection.fixed;
+        switch (lane.method) {
+            .policy => |method| if (!std.mem.eql(u8, exercise.bytes, method.state.?.data.exerciseId))
+                return error.StateMismatch,
+            inline else => |method| {
+                const entries = method.state.?.data.exercises;
+                if (entries.len != 1 or !std.mem.eql(u8, exercise.bytes, entries[0].exerciseId))
+                    return error.StateMismatch;
+            },
+        }
+    }
+    return copy;
+}
+
 /// Resolves the next occurrence into fully planner-ready intent.
 ///
 /// The result borrows definition/instance/state inputs plus the populated
@@ -127,18 +182,20 @@ pub fn resolvePlannedSession(
     if (state.block_index >= program.blocks.len) return error.InvalidCursor;
 
     const block = program.blocks[state.block_index];
+    const phase = try phaseAt(block, state);
     const choice = try chooseRole(block, state, local_date);
     const role = definition.findRole(block, choice.role_id) orelse
         return error.InvalidDefinition;
     if (slot_storage.len < role.items.len) return error.OutputTooSmall;
 
     for (role.items, 0..) |item, index| {
+        const lane = definition.resolveProgression(block, role, item) orelse
+            return error.InvalidDefinition;
         slot_storage[index] = .{
             .id = item.id,
             .presence = item.presence,
             .selection = item.selection,
-            .progression = definition.resolveProgression(block, role, item) orelse
-                return error.InvalidDefinition,
+            .progression = if (phase) |p| try p.targets.resolve(lane) else lane,
             .ordering = item.ordering,
         };
     }
@@ -176,11 +233,13 @@ pub fn resolvePlannedSession(
             .block_id = block.id,
             .role_id = role.id,
             .planning_state_revision = state.revision,
+            .phase = if (phase) |p| p.provenance else null,
+            .volume_targets = if (phase) |p| p.targets.volume_targets else &.{},
             .strategy = program.strategy,
             .slots = slot_storage[0..role.items.len],
         },
         .occurrence = occurrence,
-        .block_phase = block.phase,
+        .block_phase = if (phase) |p| p.provenance.phase else block.phase,
     };
 }
 
@@ -242,16 +301,70 @@ pub const ProposalOutcome = union(enum) {
 pub const ProgramStateProposal = struct {
     expected_revision: u64,
     occurrence_id: primitives.Id,
+    from_phase: ?mesocycle.Provenance = null,
+    to_phase: ?mesocycle.Provenance = null,
     outcome: ProposalOutcome,
     explanation_code: []const u8,
 };
 
-pub fn proposeAdvancement(
+/// Only the supplied readiness classification is advisory. It cannot be
+/// accepted as an advancement or change a prescription.
+pub const Advisory = enum { none, review_fatigue, consider_early_deload };
+
+pub fn fatigueAdvisory(
     program: definition.ProgramDefinition,
     state: ProgramState,
     planned: ResolvedSession,
-    completion: Completion,
+    status: @import("../recovery.zig").Status,
+) ResolveError!Advisory {
+    try validatePlanned(program, state, planned);
+    if (status != .substantially_fatigued) return .none;
+    const policy = program.blocks[state.block_index].mesocycle orelse return .review_fatigue;
+    const phase = planned.intent.phase orelse return .review_fatigue;
+    if (policy.allow_early and state.deload_decision == null and
+        (phase.position == .occurrence or state.session_cursor == 0) and
+        phase.index < (policy.scheduled_at orelse std.math.maxInt(u32)))
+        return .consider_early_deload;
+    return .review_fatigue;
+}
+
+/// A host may discard this proposal. Only acceptance changes the phase, and
+/// the occurrence cursor is unchanged until a separate completion is accepted.
+pub fn proposeDeload(
+    program: definition.ProgramDefinition,
+    state: ProgramState,
+    planned: ResolvedSession,
+    intervention: mesocycle.Intervention,
 ) ResolveError!ProgramStateProposal {
+    try validatePlanned(program, state, planned);
+    const phase = planned.intent.phase orelse return error.InvalidCursor;
+    if (state.deload_decision != null or
+        (phase.position == .microcycle and state.session_cursor != 0)) return error.InvalidCursor;
+    var next = state;
+    next.revision = std.math.add(u64, state.revision, 1) catch return error.InvalidCursor;
+    next.deload_decision = .{ .position = phase.index, .intervention = intervention };
+    const resolved = (try phaseAt(program.blocks[state.block_index], next)).?;
+    return .{
+        .expected_revision = state.revision,
+        .occurrence_id = planned.occurrence.id,
+        .from_phase = phase,
+        .to_phase = resolved.provenance,
+        .outcome = .{ .advance = next },
+        .explanation_code = if (intervention == .early)
+            "program.deload.early"
+        else
+            "program.deload.modified",
+    };
+}
+
+fn validatePlanned(
+    program: definition.ProgramDefinition,
+    state: ProgramState,
+    planned: ResolvedSession,
+) ResolveError!void {
+    var issues: [64]definition.Issue = undefined;
+    if ((try definition.validate(program, &issues)).len != 0) return error.InvalidDefinition;
+    if (state.complete or state.schema_version != schema_version) return error.InvalidCursor;
     if (!definition.referencesEqual(state.definition, definition.reference(program)) or
         !definition.referencesEqual(state.definition, .{
             .id = planned.intent.definition_id,
@@ -263,6 +376,11 @@ pub fn proposeAdvancement(
     if (state.block_index >= program.blocks.len) return error.InvalidCursor;
 
     const block = program.blocks[state.block_index];
+    const phase = try phaseAt(block, state);
+    const provenance = if (phase) |p| p.provenance else null;
+    if (!std.meta.eql(provenance, planned.intent.phase) or
+        planned.block_phase != (if (phase) |p| p.provenance.phase else block.phase) or
+        !planned.occurrence.instance_id.eql(state.instance_id)) return error.StateMismatch;
     const expected_role_id = roleAtCursor(block.schedule, state.session_cursor) orelse
         return error.InvalidCursor;
     if (!planned.intent.block_id.eql(block.id) or
@@ -286,7 +404,17 @@ pub fn proposeAdvancement(
     ) catch return error.InvalidCursor;
     if (!std.mem.eql(u8, planned.occurrence.id.bytes, expected_occurrence_bytes))
         return error.StateMismatch;
+}
 
+pub fn proposeAdvancement(
+    program: definition.ProgramDefinition,
+    state: ProgramState,
+    planned: ResolvedSession,
+    completion: Completion,
+) ResolveError!ProgramStateProposal {
+    try validatePlanned(program, state, planned);
+    const block = program.blocks[state.block_index];
+    const provenance = planned.intent.phase;
     if (completion == .partial or completion == .abandoned)
         return .{
             .expected_revision = state.revision,
@@ -313,7 +441,7 @@ pub fn proposeAdvancement(
         1,
     ) catch return error.InvalidCursor;
 
-    const sequence_len = scheduleLength(block.schedule);
+    const sequence_len = definition.scheduleLength(block.schedule);
     if (sequence_len == 0) return error.InvalidDefinition;
     next.session_cursor = std.math.add(u16, next.session_cursor, 1) catch
         return error.InvalidCursor;
@@ -335,9 +463,12 @@ pub fn proposeAdvancement(
             next.complete = true;
         }
     }
+    const successor = if (next.complete) null else try phaseAt(program.blocks[next.block_index], next);
     return .{
         .expected_revision = state.revision,
         .occurrence_id = planned.occurrence.id,
+        .from_phase = provenance,
+        .to_phase = if (successor) |p| p.provenance else null,
         .outcome = .{ .advance = next },
         .explanation_code = if (completion == .skipped)
             "program.transition.explicit_skip"
@@ -486,17 +617,6 @@ fn sequenceChoice(
     };
 }
 
-fn scheduleLength(schedule: definition.Schedule) u16 {
-    const length = switch (schedule) {
-        .rotation => |value| value.role_ids.len,
-        .frequency_targeted => |value| value.role_ids.len,
-        .hybrid => |value| value.role_ids.len,
-        .fixed_weekdays => |value| value.entries.len,
-        .explicit_dates => |value| value.entries.len,
-    };
-    return @intCast(length);
-}
-
 fn roleAtCursor(
     schedule: definition.Schedule,
     cursor: u16,
@@ -520,6 +640,7 @@ fn blockComplete(block: definition.Block, next: ProgramState) bool {
 }
 
 fn resetBlockCursor(state: *ProgramState) void {
+    state.deload_decision = null;
     state.microcycle_index = 0;
     state.session_cursor = 0;
     state.block_completed_occurrences = 0;

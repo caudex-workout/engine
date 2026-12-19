@@ -4,6 +4,7 @@
 //! search is deliberately absent: fixed and adaptive selections are copied
 //! into resolved session intent for the shared planner.
 
+const mesocycle = @import("mesocycle.zig");
 const std = @import("std");
 const primitives = @import("../primitives.zig");
 const progression = @import("../progression/root.zig");
@@ -15,14 +16,7 @@ pub const max_roles_per_block: usize = 64;
 pub const max_items_per_role: usize = 16;
 pub const max_schedule_entries: usize = 366;
 
-pub const Phase = enum {
-    base,
-    accumulation,
-    intensification,
-    realization,
-    deload,
-    custom,
-};
+pub const Phase = mesocycle.Phase;
 
 pub const Weekday = enum {
     monday,
@@ -100,10 +94,12 @@ pub const Length = union(enum) {
     manual,
 };
 
-pub const Block = struct {
+/// Planner-facing successor to the fixed-session canonical v1 block.
+pub const ProgramBlockDefinition = struct {
     id: primitives.Id,
     name: []const u8,
     phase: Phase = .base,
+    mesocycle: ?mesocycle.Policy = null,
     phase_semantic: ?[]const u8 = null,
     length: Length,
     schedule: Schedule,
@@ -111,6 +107,8 @@ pub const Block = struct {
     default_progression: ?progression.Lane = null,
     next_block_id: ?primitives.Id = null,
 };
+
+pub const Block = ProgramBlockDefinition;
 
 pub const ProgramDefinition = struct {
     schema_version: u32 = schema_version,
@@ -242,6 +240,10 @@ pub fn validate(
             }
         }
 
+        if (block.mesocycle) |policy| {
+            if (!mesocycle.valid(block, policy))
+                try appendIssue(storage, &count, "program.mesocycle.invalid", "/definition/blocks/mesocycle", "Invalid phase positions, targets or deload policy.");
+        }
         try validateLaneMethods(block, storage, &count);
         try validateSchedule(block, storage, &count);
         if (block.next_block_id) |next| {
@@ -290,6 +292,17 @@ fn appendAmbiguousLane(storage: []Issue, count: *usize) error{OutputTooSmall}!vo
         "/definition/blocks/roles/items/progression/stateId",
         "A progression state lane must be unique within a block.",
     );
+}
+
+pub fn scheduleLength(schedule: Schedule) usize {
+    const length = switch (schedule) {
+        .rotation => |value| value.role_ids.len,
+        .frequency_targeted => |value| value.role_ids.len,
+        .hybrid => |value| value.role_ids.len,
+        .fixed_weekdays => |value| value.entries.len,
+        .explicit_dates => |value| value.entries.len,
+    };
+    return length;
 }
 
 fn validateSchedule(

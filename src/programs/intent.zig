@@ -23,6 +23,8 @@ pub const PlannedSessionIntent = struct {
     block_id: primitives.Id,
     role_id: primitives.Id,
     planning_state_revision: u64,
+    phase: ?@import("mesocycle.zig").Provenance = null,
+    volume_targets: []const @import("../volume.zig").Target = &.{},
     strategy: Strategy,
     slots: []const Slot,
 };

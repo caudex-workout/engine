@@ -2659,6 +2659,69 @@
       ],
       "additionalProperties": false
     },
+    "AdaptiveProgramsMesocyclePosition": {
+      "enum": [
+        "microcycle",
+        "occurrence"
+      ]
+    },
+    "AdaptiveProgramsMesocyclePhase": {
+      "enum": [
+        "base",
+        "accumulation",
+        "intensification",
+        "realization",
+        "deload",
+        "custom",
+        "specialization",
+        "maintenance",
+        "transition",
+        "recovery"
+      ]
+    },
+    "AdaptiveProgramsMesocycleSource": {
+      "enum": [
+        "authored",
+        "scheduled",
+        "early",
+        "modified"
+      ]
+    },
+    "AdaptiveProgramsMesocycleProvenance": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "position": {
+          "$ref": "#/$defs/AdaptiveProgramsMesocyclePosition"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "step_start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "phase": {
+          "$ref": "#/$defs/AdaptiveProgramsMesocyclePhase"
+        },
+        "source": {
+          "$ref": "#/$defs/AdaptiveProgramsMesocycleSource"
+        }
+      },
+      "required": [
+        "position",
+        "index",
+        "step_start",
+        "phase",
+        "source"
+      ],
+      "additionalProperties": false
+    },
     "AdaptiveProgramsHypertrophyOrigin": {
       "type": "object",
       "properties": {
@@ -2690,6 +2753,16 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveProgramsMesocycleProvenance"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -4619,6 +4692,16 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveProgramsMesocycleProvenance"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "strategy": {
           "$ref": "#/$defs/AdaptivePlanningProblemStrategy"

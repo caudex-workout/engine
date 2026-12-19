@@ -74,6 +74,7 @@ pub const Origin = struct {
     block_id: primitives.Id,
     role_id: primitives.Id,
     planning_state_revision: u64,
+    phase: ?@import("mesocycle.zig").Provenance = null,
 };
 
 /// All variable composition comes from the caller.  Primary work is required;
@@ -143,6 +144,8 @@ pub fn build(request: Request, slot_storage: []intent.Slot) BuildError!Result {
             .block_id = request.origin.block_id,
             .role_id = request.origin.role_id,
             .planning_state_revision = request.origin.planning_state_revision,
+            .phase = request.origin.phase,
+            .volume_targets = request.policy.volume_targets,
             .strategy = .adaptive_hypertrophy,
             .slots = slot_storage[0..count],
         },
