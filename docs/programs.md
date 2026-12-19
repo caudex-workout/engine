@@ -119,6 +119,79 @@ the requested occurrence from its own calendar/rolling-cadence policy and then
 calls the deterministic planner. That keeps calendar policy out of the core
 and makes the requested occurrence replayable.
 
+### Moving or shortening the next occurrence
+
+The direct Zig API `programs.schedule` takes one host-offered local date per
+preview. For example, to resume Monday's role on Wednesday, keep Monday as
+the original date on every retry.
+
+```zig
+const schedule = caudex.programs.schedule;
+var occurrence: [200]u8 = undefined;
+var slots: [16]caudex.programs.intent.Slot = undefined;
+const preview = try schedule.resolve(&occurrence, &slots, program, instance, state, .{
+    .original_date = "2026-08-10",
+    .offered_date = "2026-08-12",
+    .history = ledger,
+});
+if (preview.availability == .available) {
+    var result = try preview.compose(allocator, .{
+        .context = .{
+            .as_of = try .parse("2026-08-12T10:00:00-04:00"),
+            .catalog = catalog,
+            .duration_estimates = estimates,
+        },
+        .availability = hotel.value,
+        .history = training_history,
+        .evidence = evidence,
+    });
+    defer result.deinit();
+    // Inspect the plan, omissions or failure before offering the workout.
+}
+```
+
+Both dates use Gregorian YYYY-MM-DD. The engine derives the original weekday
+and checks explicit schedule entries. The signed `day_offset` measures the
+move in calendar days. Supply the actual local timestamp with offset for
+composition and recompute recovery at that instant. A ten-day break or a
+move into another calendar week leaves the accepted role, block and phase
+unchanged. To change training days, offer new dates for the original roles.
+The host supplies `blackout`, `absent`, `illness` or `occupied` for a blocked
+date. A performed occurrence in the ledger also occupies that day. Offer
+another date, defer, or explicitly skip when blocked.
+
+Use `athlete_profile.resolve` for the hotel location and equipment deltas.
+The resolved inventory replaces the baseline, even when empty. Available
+minutes and stricter hard limits constrain the session. A 30-minute offer
+can retain a required 20-minute press and omit a 15-minute accessory.
+Unknown durations cannot establish feasibility under a hard limit. Inspect
+`plan.slots`, `omitted_slots`, duration metrics and infeasibility violations.
+Supply current volume and optional readiness through `evidence` for cap and
+recovery checks. `recovery_policy.exerciseLimit` reports the applicable
+recovery ceiling. A continuation never increases the set budget to repay
+missed work. Omitted slots stay omitted.
+
+Use `preview.propose` to inspect a choice. After host confirmation, call
+`schedule.accept(&version_bytes, program, current, preview, choice, ledger)`
+with a fresh ten-byte buffer and the latest state and history. It recomputes
+the transition and returns the successor and ledger entry together. Persist
+both atomically against the prior revision, then call `resolve` on that
+successor for the next role. A skip consumes one position without credit.
+For shortened work choose `partial` to hold for review or `fulfilled` with
+the actual workout ID to advance. Deferral, partial and `extra` return no
+successor. Choose `substitute` with the extra workout ID only to consume the
+current role explicitly. In either case include the workout once in
+`adaptive_workflow` observation history. Duplicate workout IDs fail
+observation. Only actual performance supplies completed credit.
+
+Pass up to 366 relevant accepted entries for the instance in increasing
+revision order, including possible date, workout and occurrence collisions.
+Each wraps a canonical `ProgramOccurrenceRecord` with the definition's
+decimal Zig version, performed date and optional workout ID. Retain workout
+IDs for replay protection. The host owns uniqueness beyond the supplied
+window. Keep inputs and output buffers alive through use or copy the values
+before reuse. This additive Zig workflow leaves released wire formats intact.
+
 ## Phases and deloads
 
 Use `programs.definition.ProgramBlockDefinition` (also exported as `Block`)

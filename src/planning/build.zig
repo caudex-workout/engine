@@ -22,6 +22,8 @@ pub const SessionContext = struct {
     muscle_priorities: []const hypertrophy.MusclePriority = &.{},
     target_duration_minutes: ?u16 = null,
     volume_context: ?model.VolumeContext = null,
+    /// Session facts for fixed roles or hosts without a strategy policy.
+    duration_estimates: []const hypertrophy.CandidateDurationEstimate = &.{},
 };
 
 pub const ExercisePreference = struct {
@@ -73,9 +75,13 @@ pub fn build(
         return error.PolicyForNonAdaptiveIntent;
 
     const objective_count = try requiredObjectiveCount(context, policy);
-    const duration_count = if (policy) |value| value.duration_estimates.len else 0;
+    const authored = if (policy) |value| value.duration_estimates else &.{};
+    if (authored.len != 0 and context.duration_estimates.len != 0)
+        return error.InvalidConstraints;
+    const estimates = if (authored.len != 0) authored else context.duration_estimates;
+    const duration_count = estimates.len;
     if (duration_count > solver.max_duration_estimates) return error.TooManyDurationEstimates;
-    if (policy) |value| try validateDurationEstimates(intent.slots, value.duration_estimates);
+    try validateDurationEstimates(intent.slots, estimates);
     if (storage.objectives.len < objective_count) return error.ObjectiveStorageTooSmall;
     if (storage.duration_estimates.len < duration_count) return error.DurationStorageTooSmall;
 
@@ -157,14 +163,14 @@ pub fn build(
     objective_count_written += 1;
 
     var duration_count_written: usize = 0;
-    if (policy) |value| for (value.duration_estimates) |estimate| {
+    for (estimates) |estimate| {
         storage.duration_estimates[duration_count_written] = .{
             .slot_id = estimate.slot_id,
             .exercise_id = estimate.exercise_id,
             .minutes = estimate.minutes,
         };
         duration_count_written += 1;
-    };
+    }
 
     std.debug.assert(objective_count_written == objective_count);
     std.debug.assert(duration_count_written == duration_count);

@@ -17,6 +17,10 @@ and releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Add Zig `programs.schedule` continuations for missed, moved, shortened and
+  extra sessions. Preserve occurrence identity across dates, recompose with
+  temporary availability and check history before accepting advancement.
+
 - Add [mesocycle policies](docs/programs.md#phases-and-deloads) to the Zig
   planner with explicit volume and lane targets, revision-checked deload
   proposals and optional adaptive composition phase provenance. Exhaustive

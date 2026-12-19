@@ -330,3 +330,67 @@ pub fn run(allocator: std.mem.Allocator, bytes: []const u8) Error![]u8 {
     std.json.Stringify.value(Response{ .result = result }, .{}, &writer) catch return error.OutputLimitReached;
     return allocator.dupe(u8, writer.buffered());
 }
+
+test "unprescribed extra workout contributes once to the accepted window on replay" {
+    const testing = std.testing;
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+
+    const back = try training.Id.parse("back");
+    const row = training.Exercise{
+        .id = try .parse("row"),
+        .muscle_contributions = &.{.{ .muscle_id = back, .role = .primary }},
+    };
+    const extra = training.CompletedWorkout{
+        .id = try .parse("extra"),
+        .started_at = try .parse("2026-08-05T10:00:00Z"),
+        .completed_at = try .parse("2026-08-05T10:30:00Z"),
+        .exercises = &.{.{
+            .exercise_id = row.id,
+            .sets = &.{.{
+                .id = try .parse("extra-set"),
+                .kind = try .parse("working"),
+                .actual_metrics = &.{},
+                .status = .completed,
+            }},
+        }},
+    };
+    var snapshot = ObservationRequest{
+        .as_of = try .parse("2026-08-05T11:00:00Z"),
+        .catalog = .{ .exercises = &.{row} },
+        .history = .{ .workouts = &.{extra} },
+        .scope = .{ .program_window = .{
+            .instance_id = try .parse("instance"),
+            .block_id = try .parse("block"),
+            .microcycle_index = 2,
+        } },
+    };
+    for (0..2) |_| {
+        const result = try execute(&arena, .{ .version = 1, .operation = .{ .observe = snapshot } });
+        const facts = result.observed;
+        const totals = facts.volume.find(back).?;
+        try testing.expectEqual(volume.units_per_set, totals.completed_credit);
+        try testing.expectEqual(0, totals.prescribed_credit);
+        try testing.expectEqual(1, totals.exposure_count);
+        try testing.expectEqual(1, facts.volume.contributions.len);
+        try testing.expect(facts.volume.contributions[0].workout_id.eql(extra.id));
+        try testing.expectEqual(2, facts.volume.scope.program_window.microcycle_index);
+        const local = facts.recovery.find(back).?;
+        try testing.expectEqualStrings(extra.completed_at.bytes, local.last_meaningful_exposure.?.bytes);
+        try testing.expect(local.recent_training_stress > 0);
+    }
+
+    // Ten days later the same rotation window still contains the work, but the
+    // default seven-day recovery evidence window has expired.
+    snapshot.as_of = try .parse("2026-08-15T11:00:00Z");
+    const later = try execute(&arena, .{ .version = 1, .operation = .{ .observe = snapshot } });
+    try testing.expectEqual(2, later.observed.volume.scope.program_window.microcycle_index);
+    try testing.expectEqual(volume.units_per_set, later.observed.volume.find(back).?.completed_credit);
+    try testing.expectEqual(.unknown, later.observed.recovery.find(back).?.status);
+
+    snapshot.history.workouts = &.{ extra, extra };
+    try testing.expectError(error.DuplicateWorkout, execute(&arena, .{
+        .version = 1,
+        .operation = .{ .observe = snapshot },
+    }));
+}
