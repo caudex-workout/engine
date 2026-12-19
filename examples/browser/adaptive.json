@@ -1,0 +1,1158 @@
+{
+  "evaluate": {
+    "instance_id": {
+      "bytes": "rotation-1"
+    },
+    "target": {
+      "muscle_id": {
+        "bytes": "chest"
+      },
+      "preferred_minimum": 6000000,
+      "preferred_maximum": 7000000,
+      "hard_cap": 10000000,
+      "desired_exposures": 1,
+      "source": {
+        "kind": "program_strategy",
+        "id": {
+          "bytes": "upper"
+        }
+      }
+    },
+    "window": 2,
+    "as_of": {
+      "bytes": "2026-08-16T12:00:00Z"
+    },
+    "exposures": [
+      {
+        "sequence": 1,
+        "window": 1,
+        "workout_id": {
+          "bytes": "upper-1"
+        },
+        "completed_at": {
+          "bytes": "2026-08-01T12:00:00Z"
+        },
+        "volume": {
+          "muscle_id": {
+            "bytes": "chest"
+          },
+          "prescribed_credit": 6000000,
+          "completed_credit": 6000000,
+          "prescribed_raw_sets": 6,
+          "completed_raw_sets": 6,
+          "direct_raw_sets": 6,
+          "exposure_count": 1,
+          "prescribed_exposure_count": 1
+        },
+        "performance": "met",
+        "attribution": "comparable",
+        "feedback": [
+          {
+            "id": {
+              "bytes": "stimulus-1"
+            },
+            "observed_at": {
+              "bytes": "2026-08-01T12:00:00Z"
+            },
+            "timing": "immediate",
+            "stimulus": "low"
+          },
+          {
+            "id": {
+              "bytes": "recovery-1"
+            },
+            "observed_at": {
+              "bytes": "2026-08-07T12:00:00Z"
+            },
+            "timing": "before_next",
+            "recovery_timing": "before_next"
+          }
+        ]
+      },
+      {
+        "sequence": 2,
+        "window": 2,
+        "workout_id": {
+          "bytes": "upper-2"
+        },
+        "completed_at": {
+          "bytes": "2026-08-09T12:00:00Z"
+        },
+        "volume": {
+          "muscle_id": {
+            "bytes": "chest"
+          },
+          "prescribed_credit": 6000000,
+          "completed_credit": 6000000,
+          "prescribed_raw_sets": 6,
+          "completed_raw_sets": 6,
+          "direct_raw_sets": 6,
+          "exposure_count": 1,
+          "prescribed_exposure_count": 1
+        },
+        "performance": "met",
+        "attribution": "comparable",
+        "feedback": [
+          {
+            "id": {
+              "bytes": "stimulus-2"
+            },
+            "observed_at": {
+              "bytes": "2026-08-09T12:00:00Z"
+            },
+            "timing": "immediate",
+            "stimulus": "low"
+          },
+          {
+            "id": {
+              "bytes": "recovery-2"
+            },
+            "observed_at": {
+              "bytes": "2026-08-15T12:00:00Z"
+            },
+            "timing": "before_next",
+            "recovery_timing": "before_next"
+          }
+        ]
+      }
+    ],
+    "local": {
+      "readiness": 1000000,
+      "confidence": "moderate"
+    },
+    "systemic": {
+      "readiness": 1000000,
+      "confidence": "moderate"
+    }
+  },
+  "compose": {
+    "origin": {
+      "definition_id": {
+        "bytes": "upper"
+      },
+      "definition_version": 1,
+      "definition_fingerprint": "upper-v1",
+      "instance_id": {
+        "bytes": "rotation-1"
+      },
+      "occurrence_id": {
+        "bytes": "upper-3"
+      },
+      "block_id": {
+        "bytes": "build"
+      },
+      "role_id": {
+        "bytes": "upper"
+      },
+      "planning_state_revision": 2
+    },
+    "window": 3,
+    "slots": [
+      {
+        "id": {
+          "bytes": "main"
+        },
+        "selection": {
+          "fixed": {
+            "bytes": "bench"
+          }
+        },
+        "progression": {
+          "state_id": {
+            "bytes": "press"
+          },
+          "method": {
+            "rpe_top_set_backoff": {
+              "config": {
+                "initialEstimatedOneRepMax": {
+                  "amount": "225",
+                  "unit": "lb"
+                },
+                "topSetRepetitions": 5,
+                "targetRpe": "8.0",
+                "backoff": {
+                  "calculation": "percentage_of_top_set",
+                  "percentage": "90",
+                  "repetitions": 8,
+                  "setCount": 2
+                },
+                "rounding": {
+                  "mode": "nearest",
+                  "quantum": {
+                    "amount": "2.5",
+                    "unit": "lb"
+                  }
+                },
+                "exertionPolicy": {
+                  "tolerance": "0.5",
+                  "onOvershoot": "decrease_estimate",
+                  "onUndershoot": "increase_estimate",
+                  "estimateAdjustmentPercentage": "2.5"
+                },
+                "estimationFormula": "epley"
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": {
+          "bytes": "accessory"
+        },
+        "presence": "optional",
+        "selection": {
+          "adaptive": {
+            "universe": {
+              "allowlist": {
+                "exercise_ids": [
+                  {
+                    "bytes": "fly"
+                  },
+                  {
+                    "bytes": "db-fly"
+                  }
+                ]
+              }
+            },
+            "requirements": {
+              "muscles": {
+                "ids": [
+                  {
+                    "bytes": "chest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "progression": {
+          "state_id": {
+            "bytes": "isolation"
+          },
+          "method": {
+            "double_progression": {
+              "config": {
+                "repRange": {
+                  "min": 8,
+                  "max": 12
+                },
+                "workingSets": 3,
+                "advancementCriteria": {
+                  "minimumSuccessfulSets": 2,
+                  "minimumRepetitions": 12
+                },
+                "initialLoad": {
+                  "amount": "45",
+                  "unit": "lb"
+                },
+                "loadIncrement": {
+                  "amount": "5",
+                  "unit": "lb"
+                },
+                "failurePolicy": {
+                  "onPartial": "hold",
+                  "onFailure": "regress",
+                  "regressionAmount": {
+                    "amount": "5",
+                    "unit": "lb"
+                  }
+                },
+                "rounding": {
+                  "mode": "nearest",
+                  "quantum": {
+                    "amount": "2.5",
+                    "unit": "lb"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    ],
+    "snapshot": {
+      "as_of": {
+        "bytes": "2026-08-16T12:00:00Z"
+      },
+      "catalog": {
+        "exercises": [
+          {
+            "id": {
+              "bytes": "bench"
+            },
+            "equipment_ids": [
+              {
+                "bytes": "barbell"
+              }
+            ],
+            "muscle_contributions": [
+              {
+                "muscle_id": {
+                  "bytes": "chest"
+                },
+                "role": "primary"
+              },
+              {
+                "muscle_id": {
+                  "bytes": "triceps"
+                },
+                "role": "secondary"
+              }
+            ]
+          },
+          {
+            "id": {
+              "bytes": "fly"
+            },
+            "equipment_ids": [
+              {
+                "bytes": "cable"
+              }
+            ],
+            "muscle_contributions": [
+              {
+                "muscle_id": {
+                  "bytes": "chest"
+                },
+                "role": "primary"
+              }
+            ]
+          },
+          {
+            "id": {
+              "bytes": "db-fly"
+            },
+            "equipment_ids": [
+              {
+                "bytes": "dumbbell"
+              }
+            ],
+            "muscle_contributions": [
+              {
+                "muscle_id": {
+                  "bytes": "chest"
+                },
+                "role": "primary"
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "muscle_id": {
+            "bytes": "chest"
+          },
+          "preferred_minimum": 6000000,
+          "preferred_maximum": 7000000,
+          "hard_cap": 10000000,
+          "desired_exposures": 1,
+          "source": {
+            "kind": "program_strategy",
+            "id": {
+              "bytes": "upper"
+            }
+          }
+        },
+        {
+          "muscle_id": {
+            "bytes": "triceps"
+          },
+          "hard_cap": 2000000,
+          "source": {
+            "kind": "program_strategy",
+            "id": {
+              "bytes": "upper"
+            }
+          }
+        }
+      ],
+      "observations": [
+        {
+          "id": {
+            "bytes": "ready-muscle"
+          },
+          "observed_at": {
+            "bytes": "2026-08-16T12:00:00Z"
+          },
+          "valid_for_seconds": 3600,
+          "subject": {
+            "muscle": {
+              "bytes": "chest"
+            }
+          },
+          "kind": "subjective_readiness",
+          "level": "high"
+        },
+        {
+          "id": {
+            "bytes": "ready-systemic"
+          },
+          "observed_at": {
+            "bytes": "2026-08-16T12:00:00Z"
+          },
+          "valid_for_seconds": 3600,
+          "subject": {
+            "systemic": {}
+          },
+          "kind": "subjective_readiness",
+          "level": "high"
+        }
+      ]
+    },
+    "constraints": {
+      "available_equipment_ids": [
+        {
+          "bytes": "barbell"
+        },
+        {
+          "bytes": "cable"
+        }
+      ],
+      "hard_maximum_minutes": 45,
+      "unknown_duration_policy": "reject"
+    },
+    "durations": [
+      {
+        "slot_id": {
+          "bytes": "main"
+        },
+        "exercise_id": {
+          "bytes": "bench"
+        },
+        "minutes": 20
+      },
+      {
+        "slot_id": {
+          "bytes": "accessory"
+        },
+        "exercise_id": {
+          "bytes": "fly"
+        },
+        "minutes": 12
+      },
+      {
+        "slot_id": {
+          "bytes": "accessory"
+        },
+        "exercise_id": {
+          "bytes": "db-fly"
+        },
+        "minutes": 12
+      }
+    ],
+    "priorities": [
+      {
+        "muscle_id": {
+          "bytes": "chest"
+        },
+        "weight": 3
+      }
+    ],
+    "budget": {
+      "muscle_id": {
+        "bytes": "chest"
+      },
+      "slot_id": {
+        "bytes": "accessory"
+      },
+      "minimum_sets": 2,
+      "maximum_sets": 5,
+      "minutes_per_set": 4
+    }
+  },
+  "workouts": [
+    {
+      "id": {
+        "bytes": "upper-1"
+      },
+      "started_at": {
+        "bytes": "2026-08-01T11:00:00Z"
+      },
+      "completed_at": {
+        "bytes": "2026-08-01T12:00:00Z"
+      },
+      "exercises": [
+        {
+          "exercise_id": {
+            "bytes": "bench"
+          },
+          "sets": [
+            {
+              "kind": {
+                "bytes": "top"
+              },
+              "status": "completed",
+              "actual_metrics": [
+                {
+                  "code": {
+                    "bytes": "load"
+                  },
+                  "value": {
+                    "unit": "lb",
+                    "value": {
+                      "mantissa": 190,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "repetitions"
+                  },
+                  "value": {
+                    "unit": "count",
+                    "value": {
+                      "mantissa": 5,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "rpe"
+                  },
+                  "value": {
+                    "unit": "rpe",
+                    "value": {
+                      "mantissa": 8,
+                      "scale": 0
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "kind": {
+                "bytes": "backoff"
+              },
+              "status": "completed",
+              "actual_metrics": [
+                {
+                  "code": {
+                    "bytes": "load"
+                  },
+                  "value": {
+                    "unit": "lb",
+                    "value": {
+                      "mantissa": 170,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "repetitions"
+                  },
+                  "value": {
+                    "unit": "count",
+                    "value": {
+                      "mantissa": 8,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "rpe"
+                  },
+                  "value": {
+                    "unit": "rpe",
+                    "value": {
+                      "mantissa": 8,
+                      "scale": 0
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "kind": {
+                "bytes": "backoff"
+              },
+              "status": "completed",
+              "actual_metrics": [
+                {
+                  "code": {
+                    "bytes": "load"
+                  },
+                  "value": {
+                    "unit": "lb",
+                    "value": {
+                      "mantissa": 170,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "repetitions"
+                  },
+                  "value": {
+                    "unit": "count",
+                    "value": {
+                      "mantissa": 8,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "rpe"
+                  },
+                  "value": {
+                    "unit": "rpe",
+                    "value": {
+                      "mantissa": 8,
+                      "scale": 0
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "exercise_id": {
+            "bytes": "fly"
+          },
+          "sets": [
+            {
+              "kind": {
+                "bytes": "working"
+              },
+              "status": "completed",
+              "actual_metrics": [
+                {
+                  "code": {
+                    "bytes": "load"
+                  },
+                  "value": {
+                    "unit": "lb",
+                    "value": {
+                      "mantissa": 45,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "repetitions"
+                  },
+                  "value": {
+                    "unit": "count",
+                    "value": {
+                      "mantissa": 10,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "rpe"
+                  },
+                  "value": {
+                    "unit": "rpe",
+                    "value": {
+                      "mantissa": 8,
+                      "scale": 0
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "kind": {
+                "bytes": "working"
+              },
+              "status": "completed",
+              "actual_metrics": [
+                {
+                  "code": {
+                    "bytes": "load"
+                  },
+                  "value": {
+                    "unit": "lb",
+                    "value": {
+                      "mantissa": 45,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "repetitions"
+                  },
+                  "value": {
+                    "unit": "count",
+                    "value": {
+                      "mantissa": 10,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "rpe"
+                  },
+                  "value": {
+                    "unit": "rpe",
+                    "value": {
+                      "mantissa": 8,
+                      "scale": 0
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "kind": {
+                "bytes": "working"
+              },
+              "status": "completed",
+              "actual_metrics": [
+                {
+                  "code": {
+                    "bytes": "load"
+                  },
+                  "value": {
+                    "unit": "lb",
+                    "value": {
+                      "mantissa": 45,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "repetitions"
+                  },
+                  "value": {
+                    "unit": "count",
+                    "value": {
+                      "mantissa": 10,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "rpe"
+                  },
+                  "value": {
+                    "unit": "rpe",
+                    "value": {
+                      "mantissa": 8,
+                      "scale": 0
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": {
+        "bytes": "upper-2"
+      },
+      "started_at": {
+        "bytes": "2026-08-09T11:00:00Z"
+      },
+      "completed_at": {
+        "bytes": "2026-08-09T12:00:00Z"
+      },
+      "exercises": [
+        {
+          "exercise_id": {
+            "bytes": "bench"
+          },
+          "sets": [
+            {
+              "kind": {
+                "bytes": "top"
+              },
+              "status": "completed",
+              "actual_metrics": [
+                {
+                  "code": {
+                    "bytes": "load"
+                  },
+                  "value": {
+                    "unit": "lb",
+                    "value": {
+                      "mantissa": 190,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "repetitions"
+                  },
+                  "value": {
+                    "unit": "count",
+                    "value": {
+                      "mantissa": 5,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "rpe"
+                  },
+                  "value": {
+                    "unit": "rpe",
+                    "value": {
+                      "mantissa": 8,
+                      "scale": 0
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "kind": {
+                "bytes": "backoff"
+              },
+              "status": "completed",
+              "actual_metrics": [
+                {
+                  "code": {
+                    "bytes": "load"
+                  },
+                  "value": {
+                    "unit": "lb",
+                    "value": {
+                      "mantissa": 170,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "repetitions"
+                  },
+                  "value": {
+                    "unit": "count",
+                    "value": {
+                      "mantissa": 8,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "rpe"
+                  },
+                  "value": {
+                    "unit": "rpe",
+                    "value": {
+                      "mantissa": 8,
+                      "scale": 0
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "kind": {
+                "bytes": "backoff"
+              },
+              "status": "completed",
+              "actual_metrics": [
+                {
+                  "code": {
+                    "bytes": "load"
+                  },
+                  "value": {
+                    "unit": "lb",
+                    "value": {
+                      "mantissa": 170,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "repetitions"
+                  },
+                  "value": {
+                    "unit": "count",
+                    "value": {
+                      "mantissa": 8,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "rpe"
+                  },
+                  "value": {
+                    "unit": "rpe",
+                    "value": {
+                      "mantissa": 8,
+                      "scale": 0
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "exercise_id": {
+            "bytes": "fly"
+          },
+          "sets": [
+            {
+              "kind": {
+                "bytes": "working"
+              },
+              "status": "completed",
+              "actual_metrics": [
+                {
+                  "code": {
+                    "bytes": "load"
+                  },
+                  "value": {
+                    "unit": "lb",
+                    "value": {
+                      "mantissa": 45,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "repetitions"
+                  },
+                  "value": {
+                    "unit": "count",
+                    "value": {
+                      "mantissa": 10,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "rpe"
+                  },
+                  "value": {
+                    "unit": "rpe",
+                    "value": {
+                      "mantissa": 8,
+                      "scale": 0
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "kind": {
+                "bytes": "working"
+              },
+              "status": "completed",
+              "actual_metrics": [
+                {
+                  "code": {
+                    "bytes": "load"
+                  },
+                  "value": {
+                    "unit": "lb",
+                    "value": {
+                      "mantissa": 45,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "repetitions"
+                  },
+                  "value": {
+                    "unit": "count",
+                    "value": {
+                      "mantissa": 10,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "rpe"
+                  },
+                  "value": {
+                    "unit": "rpe",
+                    "value": {
+                      "mantissa": 8,
+                      "scale": 0
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "kind": {
+                "bytes": "working"
+              },
+              "status": "completed",
+              "actual_metrics": [
+                {
+                  "code": {
+                    "bytes": "load"
+                  },
+                  "value": {
+                    "unit": "lb",
+                    "value": {
+                      "mantissa": 45,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "repetitions"
+                  },
+                  "value": {
+                    "unit": "count",
+                    "value": {
+                      "mantissa": 10,
+                      "scale": 0
+                    }
+                  }
+                },
+                {
+                  "code": {
+                    "bytes": "rpe"
+                  },
+                  "value": {
+                    "unit": "rpe",
+                    "value": {
+                      "mantissa": 8,
+                      "scale": 0
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "prescribed": [
+    {
+      "id": {
+        "bytes": "upper-1"
+      },
+      "scheduled_at": {
+        "bytes": "2026-08-01T12:00:00Z"
+      },
+      "exercises": [
+        {
+          "exercise_id": {
+            "bytes": "bench"
+          },
+          "sets": [
+            {
+              "kind": {
+                "bytes": "top"
+              }
+            },
+            {
+              "kind": {
+                "bytes": "backoff"
+              }
+            },
+            {
+              "kind": {
+                "bytes": "backoff"
+              }
+            }
+          ]
+        },
+        {
+          "exercise_id": {
+            "bytes": "fly"
+          },
+          "sets": [
+            {
+              "kind": {
+                "bytes": "working"
+              }
+            },
+            {
+              "kind": {
+                "bytes": "working"
+              }
+            },
+            {
+              "kind": {
+                "bytes": "working"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": {
+        "bytes": "upper-2"
+      },
+      "scheduled_at": {
+        "bytes": "2026-08-09T12:00:00Z"
+      },
+      "exercises": [
+        {
+          "exercise_id": {
+            "bytes": "bench"
+          },
+          "sets": [
+            {
+              "kind": {
+                "bytes": "top"
+              }
+            },
+            {
+              "kind": {
+                "bytes": "backoff"
+              }
+            },
+            {
+              "kind": {
+                "bytes": "backoff"
+              }
+            }
+          ]
+        },
+        {
+          "exercise_id": {
+            "bytes": "fly"
+          },
+          "sets": [
+            {
+              "kind": {
+                "bytes": "working"
+              }
+            },
+            {
+              "kind": {
+                "bytes": "working"
+              }
+            },
+            {
+              "kind": {
+                "bytes": "working"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

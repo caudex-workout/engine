@@ -28,6 +28,23 @@ Use `caudex.runtime` or the existing v0.1 top-level methods when you want to
 supply complete canonical request snapshots directly. The convenience facade
 does not add hidden engine state; clocks and IDs remain injectable.
 
+## Adaptive muscle volume
+
+In builds with adaptive-volume support, `caudex.adaptVolume(request)` and
+`caudex.runtime.adaptVolume(request)` share the same synchronous
+`AdaptiveRequest` and `AdaptiveResponse` types. The matching schema is exported
+at `@caudex-workout/engine/schema/adaptation`. Use version 1 and a single
+operation per request. Numeric values must be safe integers.
+
+Use `observe` to derive accounting and recovery from training snapshots.
+Use `prepare` to join feedback and exposure references to actual workouts.
+Pass the prepared inputs to `evaluate` and inspect `result.proposal` before calling
+`resolve` with a host decision. Store the returned state and send it with
+`compose` to compare requested credit with actual prescriptions. No call
+updates the host's program, tracking record, or progression state.
+
+## TypeScript setup
+
 TypeScript projects should use ESM and NodeNext resolution:
 
 ```json

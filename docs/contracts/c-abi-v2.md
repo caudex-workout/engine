@@ -54,6 +54,14 @@ resolved intent contains the existing `ProgramPlan`, so it can be passed to
 `recommendProgram` without another planning-specific recommendation entry
 point.
 
+`adaptVolume` takes an [adaptive-volume payload](../../schemas/adaptation/v1/adaptation.schema.json).
+Use payload version 1 and select one operation per call. The `observe` operation
+derives accounting and recovery, `prepare` joins exposure references to raw work,
+`evaluate` returns a proposal, `resolve`
+returns host-selected state, and `compose` realizes accepted intent. Supply
+the complete input again on each call. The runtime keeps no acceptance history.
+Domain failures appear in the result. Malformed payloads use the ABI status.
+
 Call with null output and zero capacity. A valid request returns
 `CAUDEX_STATUS_INSUFFICIENT_OUTPUT` and the exact required byte count. Allocate
 that many bytes and call again. Exact capacity succeeds. Insufficient capacity

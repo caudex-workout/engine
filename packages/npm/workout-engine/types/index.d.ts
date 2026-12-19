@@ -1,3 +1,6 @@
+import type { AdaptiveRequest, AdaptiveResponse } from "./adaptation.js";
+export type * from "./adaptation.js";
+
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 export type JsonObject = { [key: string]: JsonValue };
@@ -528,6 +531,7 @@ export interface RuntimeFacade {
   completeForEvaluation(request: CompletionConversionRequest): CompletionConversionResult;
   calculateVolume(request: VolumeCalculateRequest): MuscleVolumeState;
   estimateVolume(request: VolumeEstimateRequest): VolumeEstimateImpact;
+  adaptVolume(request: AdaptiveRequest): AdaptiveResponse;
 }
 export interface WorkflowFacade {
   recommend(request: RecommendationRequest): RecommendationResult;
@@ -559,6 +563,7 @@ export interface Caudex {
   completeForEvaluation(request: CompletionConversionRequest): CompletionConversionResult;
   calculateVolume(request: VolumeCalculateRequest): MuscleVolumeState;
   estimateVolume(request: VolumeEstimateRequest): VolumeEstimateImpact;
+  adaptVolume(request: AdaptiveRequest): AdaptiveResponse;
   listMethodologies(): DiscoveryRegistry;
   describeMethodology(id: string): MethodologyDescriptor;
   listCapabilities(): DiscoveryRegistry;

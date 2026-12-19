@@ -1,0 +1,40 @@
+//! Emit the finite wire type graph for generate-adaptation.mjs.
+const std = @import("std");
+const workflow = @import("caudex").adaptive_workflow;
+const print = std.debug.print;
+
+pub fn main() void {
+    emit(workflow.Request);
+    emit(workflow.Response);
+}
+
+fn emit(comptime T: type) void {
+    const name = @typeName(T);
+    print("{s}\t", .{name});
+    if (T == std.json.Value) return print("json\n", .{});
+    if (T == []const u8) return print("string\n", .{});
+    switch (@typeInfo(T)) {
+        inline .@"struct", .@"union" => |info| {
+            print("{s}", .{if (@typeInfo(T) == .@"struct") "object" else "union"});
+            inline for (info.fields) |field| {
+                const optional = @typeInfo(T) == .@"struct" and field.default_value_ptr != null;
+                print("\t{s}\t{s}\t{d}", .{ field.name, @typeName(field.type), @intFromBool(optional) });
+            }
+            print("\n", .{});
+            inline for (info.fields) |field| emit(field.type);
+        },
+        .@"enum" => |info| {
+            print("enum", .{});
+            inline for (info.fields) |field| print("\t{s}", .{field.name});
+            print("\n", .{});
+        },
+        inline .array, .pointer, .optional => |info| {
+            print("{s}\t{s}\t{d}\n", .{ if (@typeInfo(T) == .optional) "optional" else "array", @typeName(info.child), if (@typeInfo(T) == .array) info.len else 0 });
+            emit(info.child);
+        },
+        .int => print("integer\t{d}\t{d}\n", .{ @max(std.math.minInt(T), -9007199254740991), @min(std.math.maxInt(T), 9007199254740991) }),
+        .bool => print("boolean\n", .{}),
+        .void => print("void\n", .{}),
+        else => @compileError(name),
+    }
+}

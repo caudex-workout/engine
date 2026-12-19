@@ -9,7 +9,11 @@ exact-capacity call.
 It consumes the same versioned execution envelope and operation discriminators
 as the native C boundary. There is no separate evaluation export.
 This includes program-definition validation, instantiation, planned-session
-resolution, and proposal-only advancement operations.
+resolution, proposal-only advancement, and `adaptVolume` operations.
+The npm methods `caudex.adaptVolume` and `caudex.runtime.adaptVolume` take an
+`AdaptiveRequest` and return an `AdaptiveResponse` synchronously. Both use the
+same [versioned payload](../../schemas/adaptation/v1/adaptation.schema.json)
+as the C dispatcher. Host acceptance is explicit and the caller stores the state.
 
 Request and result bytes are allocated with `caudex_wasm_alloc` and released
 with `caudex_wasm_free`. There is no runtime-owned result or disposal export.

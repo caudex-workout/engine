@@ -58,3 +58,12 @@ revisions, reloads the active workout after a page-style restart, converts
 completion for evaluation, and accepts proposed methodology state only through
 an explicit compare-and-set call. The engine package remains database-free; the
 adapter is an optional browser dependency.
+
+## Adaptive chest volume
+
+Select low or moderate chest stimulus, or omit feedback. Choose acceptance
+or rejection and click **Compose next session**. Compare 45 minutes with
+32 minutes to see a time-limited increase. The panel reads the local
+`adaptive.json` fixture and calls the packaged `adaptVolume` operation.
+Expand the result to compare the two workouts, feedback, proposed state,
+accepted target, bench and fly prescriptions and projected credits.

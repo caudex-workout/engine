@@ -4,6 +4,8 @@
   "zig": {
     "module": "caudex",
     "exports": [
+      "adaptation",
+      "adaptive_workflow",
       "athlete_profile",
       "canonical",
       "canonical_json",
@@ -63,6 +65,7 @@
       "./canonical",
       "./methodologies",
       "./runtime",
+      "./schema/adaptation",
       "./schema/canonical",
       "./schema/discovery",
       "./schema/double-progression-config",
@@ -100,6 +103,7 @@
     "workout"
   ],
   "schemas": [
+    "schemas/adaptation/v1/adaptation.schema.json",
     "schemas/discovery/v1/discovery.schema.json",
     "schemas/methodologies/double-progression-config-v1.schema.json",
     "schemas/methodologies/double-progression-state-v1.schema.json",

@@ -35,6 +35,10 @@ for (const name of ["index", "active-workout", "application", "canonical", "meas
   await writeFile(resolve(packageRoot, `dist/${name}.js`), javascript);
 }
 await cp(
+  resolve(packageRoot, "types/adaptation.d.ts"),
+  resolve(packageRoot, "dist/adaptation.d.ts"),
+);
+await cp(
   resolve(packageRoot, "types/canonical.d.ts"),
   resolve(packageRoot, "dist/canonical.d.ts"),
 );

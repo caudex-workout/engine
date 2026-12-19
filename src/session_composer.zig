@@ -26,6 +26,8 @@ pub const OwnedSession = struct {
     arena: std.heap.ArenaAllocator,
     plan: model.ResolvedSessionPlan,
     prescription: programming.OwnedRecommendation,
+    impact: []const volume.Impact = &.{},
+    realization: ?Realization = null,
 
     pub fn deinit(self: *OwnedSession) void {
         self.prescription.deinit();
@@ -192,7 +194,11 @@ pub fn composeIntentWithRecovery(
         recovery_policy.ready_target_weight == 0 or
         (recovery_policy.reduce_session_when_systemic_below != null and
             recovery_policy.reduce_session_when_systemic_below.? > recovery.readiness_units) or
-        (recovery_policy.maximum_exercises_when_reduced == 0))
+        (recovery_policy.maximum_exercises_when_reduced == 0) or
+        (recovery_policy.maximum_exercises_when_reduced orelse 1) > std.math.maxInt(u8) or
+        context.muscle_priorities.len > hypertrophy.max_muscle_priorities or
+        recovery_state.muscles.len > volume.max_muscles or
+        (if (policy) |p| p.muscle_priorities.len > hypertrophy.max_muscle_priorities else false))
         return .{ .invalid = .{ .code = "InvalidRecoveryCompositionPolicy" } };
 
     const priority_storage = backing_allocator.alloc(
@@ -203,7 +209,13 @@ pub fn composeIntentWithRecovery(
     @memcpy(priority_storage[0..context.muscle_priorities.len], context.muscle_priorities);
     var priority_count = context.muscle_priorities.len;
     if (recovery_policy.prefer_ready_optional_targets) {
-        for (recovery_state.muscles) |muscle| {
+        ready: for (recovery_state.muscles) |muscle| {
+            if (priority_count == hypertrophy.max_muscle_priorities) break;
+            if (policy) |value| {
+                for (value.muscle_priorities) |priority| {
+                    if (priority.muscle_id.eql(muscle.muscle_id)) continue :ready;
+                }
+            }
             const readiness = muscle.readiness orelse continue;
             if (readiness < recovery_policy.minimum_preferred_readiness) continue;
             for (priority_storage[0..priority_count]) |existing| {
@@ -223,9 +235,9 @@ pub fn composeIntentWithRecovery(
         if (recovery_state.systemic.readiness) |readiness| {
             if (readiness < threshold) if (recovery_policy.maximum_exercises_when_reduced) |maximum| {
                 adjusted.constraints.maximum_exercises = if (adjusted.constraints.maximum_exercises) |existing|
-                    @min(existing, maximum)
+                    @intCast(@min(existing, maximum))
                 else
-                    maximum;
+                    @intCast(maximum);
             };
         }
     }
@@ -246,67 +258,386 @@ pub fn composeIntentWithVolume(
     catalog: training.ExerciseCatalog,
     current_volume: volume.State,
 ) Error!VolumeAwareResult {
-    if (!current_volume.policy_id.eql(policy.volume_policy.id) or
-        current_volume.policy_version != policy.volume_policy.version)
-    {
+    return composeChecked(backing_allocator, intent, context, policy, options, history, catalog, .{ .current_volume = current_volume });
+}
+
+/// A strategy may delegate one double-progression slot per composition.
+/// Duration estimates describe the original working-set count. The marginal
+/// cost applies only to this lane, leaving setup and other slots unchanged.
+pub const SetBudget = struct {
+    muscle_id: model.Id,
+    slot_id: model.Id,
+    minimum_sets: u8,
+    maximum_sets: u8,
+    minutes_per_set: u16,
+};
+
+pub const CompositionEvidence = struct {
+    current_volume: volume.State,
+    readiness: ?recovery.State = null,
+    recovery_policy: RecoveryCompositionPolicy = .{},
+    budget: ?SetBudget = null,
+};
+
+pub const Binding = enum {
+    exact,
+    hard_cap,
+    time_limit,
+    recovery_limit,
+    slot_omitted,
+    minimum_work,
+    maximum_sets,
+    credit_granularity,
+    search_limit,
+};
+
+pub const Realization = struct {
+    muscle_id: model.Id,
+    slot_id: model.Id,
+    requested_credit: u64,
+    achieved_credit: u64,
+    /// Positive is still outstanding, negative is excess.
+    residual_credit: i64,
+    original_sets: u8,
+    actual_sets: u8,
+    binding: Binding,
+    cap: ?volume.CapConflict = null,
+    can_defer: bool,
+    impact: []const volume.Impact,
+};
+
+fn invalid(code: []const u8) VolumeAwareResult {
+    return .{ .composition = .{ .invalid = .{ .code = code } } };
+}
+
+fn sessionOf(result: *VolumeAwareResult) ?*OwnedSession {
+    if (result.* != .composition) return null;
+    return switch (result.composition) {
+        .successful, .constrained => |*session| session,
+        else => null,
+    };
+}
+
+fn prospective(
+    allocator: std.mem.Allocator,
+    session: *const OwnedSession,
+    catalog: training.ExerciseCatalog,
+    policy: volume.CreditPolicy,
+    extra_working_set: ?model.Id,
+) (volume.CalculateError || error{InvalidPrescription})!volume.OwnedImpact {
+    var work = std.ArrayList(volume.ProposedWork).empty;
+    defer work.deinit(allocator);
+    for (session.prescription.recommendation.exercises) |exercise| {
+        const id = model.Id.parse(exercise.exerciseId) catch return error.InvalidPrescription;
+        for (exercise.sets) |set| {
+            if (work.items.len >= volume.max_contributions) return error.TooManyContributions;
+            try work.append(allocator, .{
+                .exercise_id = id,
+                .set_count = 1,
+                .kind = model.Id.parse(set.kind) catch return error.InvalidPrescription,
+            });
+        }
+    }
+    if (extra_working_set) |id| try work.append(allocator, .{ .exercise_id = id, .set_count = 1 });
+    return volume.estimate(allocator, catalog, work.items, policy);
+}
+
+fn composeChecked(
+    allocator: std.mem.Allocator,
+    intent: program_intent.PlannedSessionIntent,
+    context: problem_builder.SessionContext,
+    policy: hypertrophy.SessionPolicy,
+    options: planning.SolveOptions,
+    history: training.HistorySnapshot,
+    catalog: training.ExerciseCatalog,
+    evidence: CompositionEvidence,
+) Error!VolumeAwareResult {
+    const current = evidence.current_volume;
+    if (!current.policy_id.eql(policy.volume_policy.id) or
+        current.policy_version != policy.volume_policy.version)
         return .{ .volume_policy_mismatch = .{
-            .state_policy_id = current_volume.policy_id,
-            .state_policy_version = current_volume.policy_version,
+            .state_policy_id = current.policy_id,
+            .state_policy_version = current.policy_version,
             .requested_policy_id = policy.volume_policy.id,
             .requested_policy_version = policy.volume_policy.version,
         } };
-    }
-    var volume_aware_context = context;
-    volume_aware_context.volume_context = .{
-        .state = current_volume,
-        .policy = policy.volume_policy,
+    var adjusted = context;
+    adjusted.volume_context = .{ .state = current, .policy = policy.volume_policy };
+    var result = VolumeAwareResult{ .composition = if (evidence.readiness) |state|
+        try composeIntentWithRecovery(allocator, intent, adjusted, policy, state, evidence.recovery_policy, options, history)
+    else
+        try composeIntent(allocator, intent, adjusted, policy, options, history) };
+    errdefer result.deinit();
+    const session = sessionOf(&result) orelse return result;
+    var impact = prospective(allocator, session, catalog, policy.volume_policy, null) catch |err| {
+        if (err == error.OutOfMemory) return error.OutOfMemory;
+        result.deinit();
+        return invalid(@errorName(err));
     };
-    var composed = try composeIntent(
-        backing_allocator,
-        intent,
-        volume_aware_context,
-        policy,
-        options,
-        history,
-    );
-    errdefer composed.deinit();
-    const session = switch (composed) {
-        .successful, .constrained => |*value| value,
-        else => return .{ .composition = composed },
-    };
-    const exercises = session.prescription.recommendation.exercises;
-    var proposed_count: usize = 0;
-    for (exercises) |exercise| proposed_count = std.math.add(usize, proposed_count, exercise.sets.len) catch
-        return .{ .composition = composed };
-    const proposed = backing_allocator.alloc(volume.ProposedWork, proposed_count) catch
-        return error.OutOfMemory;
-    defer backing_allocator.free(proposed);
-    var proposed_index: usize = 0;
-    for (exercises) |exercise| {
-        const exercise_id = @import("primitives.zig").Id.parse(exercise.exerciseId) catch
-            return .{ .composition = composed };
-        for (exercise.sets) |set| {
-            proposed[proposed_index] = .{
-                .exercise_id = exercise_id,
-                .set_count = 1,
-                .kind = @import("primitives.zig").Id.parse(set.kind) catch
-                    return .{ .composition = composed },
-            };
-            proposed_index += 1;
-        }
-    }
-    var impact = volume.estimate(backing_allocator, catalog, proposed, policy.volume_policy) catch
-        return .{ .composition = composed };
     defer impact.deinit();
-    if (volume.firstCapConflict(current_volume, impact.muscles)) |conflict| {
-        composed.deinit();
+    if (volume.firstCapConflict(current, impact.muscles)) |conflict| {
+        result.deinit();
         return .{ .volume_conflict = .{
             .conflict = conflict,
             .policy_id = policy.volume_policy.id,
             .policy_version = policy.volume_policy.version,
         } };
     }
-    return .{ .composition = composed };
+    session.impact = try session.arena.allocator().dupe(volume.Impact, impact.muscles);
+    return result;
+}
+
+/// Trials are complete plans, including selection, eligibility, progression,
+/// duration and aggregate cap checks. Never edit a generated prescription.
+pub const max_budget_trials = 8;
+
+fn validateLanes(slots: []const model.Slot) !void {
+    if (slots.len > planning.solver.max_slots) return error.TooManySlots;
+    for (slots) |slot| {
+        var issues = @import("diagnostics.zig").IssueWriter.init(&.{});
+        switch (slot.progression.method) {
+            inline else => |method, tag| {
+                const methodology = switch (tag) {
+                    .double_progression => double_progression,
+                    .rpe_top_set_backoff => rpe,
+                };
+                if (tag == .double_progression and
+                    method.config.exerciseOverrides.len > planning.solver.max_catalog_exercises)
+                    return error.TooManyOverrides;
+                methodology.validateConfig(method.config, &issues) catch
+                    return error.InvalidProgressionConfig;
+                if (method.state) |state| {
+                    if (state.data.exercises.len > planning.solver.max_catalog_exercises)
+                        return error.TooManyStateExercises;
+                    methodology.validateState(method.config, state, &issues) catch
+                        return error.InvalidProgressionState;
+                }
+            },
+        }
+    }
+}
+
+/// Resolve the accepted window goal against actual completed credit. A budget
+/// is opt-in. Without one, honor the authored counts and still check caps.
+pub fn composeWithEvidence(
+    allocator: std.mem.Allocator,
+    intent: program_intent.PlannedSessionIntent,
+    context: problem_builder.SessionContext,
+    policy: hypertrophy.SessionPolicy,
+    options: planning.SolveOptions,
+    history: training.HistorySnapshot,
+    evidence: CompositionEvidence,
+) Error!VolumeAwareResult {
+    validateLanes(intent.slots) catch |err| return invalid(@errorName(err));
+    const current = evidence.current_volume;
+    if (current.muscles.len > volume.max_muscles or
+        policy.volume_targets.len > volume.max_muscles) return invalid("TooManyMuscles");
+    for (current.muscles, 0..) |observation, index| {
+        if (observation.target) |target| {
+            if (!volume.validTarget(target) or !target.muscle_id.eql(observation.muscle_id))
+                return invalid("InvalidTarget");
+        }
+        for (current.muscles[0..index]) |prior| {
+            if (prior.muscle_id.eql(observation.muscle_id)) return invalid("DuplicateMuscle");
+        }
+    }
+    if (current.scope == .program_window) {
+        const window = current.scope.program_window;
+        if (!window.instance_id.eql(intent.instance_id) or !window.block_id.eql(intent.block_id))
+            return invalid("VolumeWindowMismatch");
+    }
+    for (policy.volume_targets) |target| {
+        const observed = current.find(target.muscle_id) orelse return invalid("MissingVolumeTarget");
+        const accepted = observed.target orelse return invalid("MissingVolumeTarget");
+        if (target.hard_cap) |cap| {
+            if ((accepted.hard_cap orelse return invalid("MissingHardCap")) > cap)
+                return invalid("WeakenedHardCap");
+        }
+    }
+    if (evidence.readiness) |state| {
+        if (state.muscles.len > volume.max_muscles) return invalid("TooManyMuscles");
+        if (!std.mem.eql(u8, state.as_of.bytes, context.as_of.bytes) or
+            !state.source_volume_policy_id.eql(current.policy_id) or
+            state.source_volume_policy_version != current.policy_version)
+            return invalid("RecoveryContextMismatch");
+    }
+    var adjusted = context;
+    if (policy.hard_maximum_minutes != null or context.constraints.hard_maximum_minutes != null)
+        adjusted.constraints.unknown_duration_policy = .reject;
+    const budget = evidence.budget orelse return composeChecked(allocator, intent, adjusted, policy, options, history, context.catalog, evidence);
+    const observation = current.find(budget.muscle_id) orelse return invalid("MissingVolumeTarget");
+    const target = observation.target orelse return invalid("MissingVolumeTarget");
+    const goal = target.preferred_minimum orelse target.preferred_maximum orelse
+        target.minimum orelse return invalid("MissingVolumeGoal");
+    const remaining = @max(1, observation.remaining_exposures orelse 1);
+    const requested = std.math.divCeil(u64, goal -| observation.completed_credit, remaining) catch
+        return invalid("InvalidVolumeGoal");
+    var trials = Trials.init(intent, policy, budget) catch |err| return invalid(@errorName(err));
+    const limited = needsTemporaryLimit(evidence, budget.muscle_id);
+    const maximum = if (limited) budget.minimum_sets else budget.maximum_sets;
+    var best: ?VolumeAwareResult = null;
+    defer if (best) |*result| result.deinit();
+    var best_gap: u64 = std.math.maxInt(u64);
+    var exhausted = false;
+    var count = budget.minimum_sets;
+    while (count <= maximum) : (count += 1) {
+        trials.setCount(count, budget) catch |err| return invalid(@errorName(err));
+        var trial = try composeChecked(allocator, trials.intent(), adjusted, trials.policy(), options, history, context.catalog, evidence);
+        const session = sessionOf(&trial) orelse {
+            if (trial == .volume_policy_mismatch or
+                (trial == .composition and trial.composition == .invalid)) return trial;
+            if (trial == .composition and trial.composition == .search_exhausted) exhausted = true;
+            if (best == null) best = trial else trial.deinit();
+            continue;
+        };
+        const realization = measure(session, budget, trials.original, requested, remaining);
+        const gap = @abs(realization.residual_credit);
+        // Ties retain the smaller set budget. This also avoids adding sets for
+        // a substitution that does not contribute any credit to this muscle.
+        if (gap < best_gap) {
+            session.realization = realization;
+            if (best) |*old| old.deinit();
+            best = trial;
+            best_gap = gap;
+            if (gap == 0) break;
+        } else trial.deinit();
+    }
+    if (sessionOf(&best.?)) |session| {
+        explainLimit(allocator, session, adjusted, policy, evidence, limited, exhausted) catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
+            return invalid(@errorName(err));
+        };
+    }
+    const result = best.?;
+    best = null;
+    return result;
+}
+
+fn needsTemporaryLimit(evidence: CompositionEvidence, muscle_id: model.Id) bool {
+    const state = evidence.readiness orelse return false;
+    if (state.find(muscle_id)) |local| {
+        if (local.status == .substantially_fatigued) return true;
+    }
+    const threshold = evidence.recovery_policy.reduce_session_when_systemic_below;
+    if (threshold) |value| return (state.systemic.readiness orelse recovery.readiness_units) < value;
+    return state.systemic.status == .substantially_fatigued;
+}
+
+const Trials = struct {
+    source: program_intent.PlannedSessionIntent,
+    session_policy: hypertrophy.SessionPolicy,
+    slots: [planning.solver.max_slots]model.Slot = undefined,
+    estimates: [hypertrophy.max_duration_estimates]hypertrophy.CandidateDurationEstimate = undefined,
+    index: usize,
+    original: u8,
+
+    fn init(source: program_intent.PlannedSessionIntent, session_policy: hypertrophy.SessionPolicy, budget: SetBudget) !Trials {
+        if (source.slots.len > planning.solver.max_slots or
+            session_policy.duration_estimates.len > hypertrophy.max_duration_estimates or
+            budget.minimum_sets == 0 or budget.maximum_sets > 64 or
+            budget.minimum_sets > budget.maximum_sets or budget.minutes_per_set == 0 or
+            budget.maximum_sets - budget.minimum_sets >= max_budget_trials)
+            return error.InvalidSetBudget;
+        for (source.slots, 0..) |slot, i| {
+            if (!slot.id.eql(budget.slot_id)) continue;
+            if (slot.progression.method != .double_progression) return error.FixedPrescription;
+            const config = slot.progression.method.double_progression.config;
+            if (config.workingSets == 0 or config.workingSets > 64 or
+                config.advancementCriteria.minimumSuccessfulSets > budget.minimum_sets)
+                return error.IncompatibleSetBudget;
+            for (config.exerciseOverrides) |override| {
+                if (override.workingSets != null or
+                    (override.advancementCriteria orelse config.advancementCriteria).minimumSuccessfulSets >
+                        budget.minimum_sets) return error.IncompatibleSetOverride;
+            }
+            var trials = Trials{ .source = source, .session_policy = session_policy, .index = i, .original = @intCast(config.workingSets) };
+            @memcpy(trials.slots[0..source.slots.len], source.slots);
+            return trials;
+        }
+        return error.UnknownBudgetSlot;
+    }
+
+    fn setCount(self: *Trials, count: u8, budget: SetBudget) !void {
+        self.slots[self.index].progression.method.double_progression.config.workingSets = count;
+        for (self.session_policy.duration_estimates, 0..) |estimate, i| {
+            self.estimates[i] = estimate;
+            if (!estimate.slot_id.eql(budget.slot_id)) continue;
+            const delta = @as(i32, count) - self.original;
+            const minutes = @as(i32, estimate.minutes) + delta * budget.minutes_per_set;
+            if (minutes <= 0 or minutes > std.math.maxInt(u16)) return error.InvalidBudgetDuration;
+            self.estimates[i].minutes = @intCast(minutes);
+        }
+    }
+
+    fn intent(self: *Trials) program_intent.PlannedSessionIntent {
+        var value = self.source;
+        value.slots = self.slots[0..value.slots.len];
+        return value;
+    }
+
+    fn policy(self: *Trials) hypertrophy.SessionPolicy {
+        var value = self.session_policy;
+        value.duration_estimates = self.estimates[0..value.duration_estimates.len];
+        return value;
+    }
+};
+
+fn measure(session: *OwnedSession, budget: SetBudget, original: u8, requested: u64, remaining: u16) Realization {
+    var achieved: u64 = 0;
+    for (session.impact) |item| {
+        if (item.muscle_id.eql(budget.muscle_id)) achieved = item.credit;
+    }
+    var actual: u8 = 0;
+    for (session.plan.slots, session.prescription.recommendation.exercises) |slot, exercise| {
+        if (slot.slot_id.eql(budget.slot_id)) actual = @intCast(exercise.sets.len);
+    }
+    return .{
+        .muscle_id = budget.muscle_id,
+        .slot_id = budget.slot_id,
+        .original_sets = original,
+        .actual_sets = actual,
+        .requested_credit = requested,
+        .achieved_credit = achieved,
+        .residual_credit = @as(i64, @intCast(requested)) - @as(i64, @intCast(achieved)),
+        .binding = .exact,
+        .can_defer = achieved < requested and remaining > 1,
+        .impact = session.impact,
+    };
+}
+
+fn explainLimit(allocator: std.mem.Allocator, session: *OwnedSession, context: problem_builder.SessionContext, policy: hypertrophy.SessionPolicy, evidence: CompositionEvidence, limited: bool, exhausted: bool) !void {
+    const result = &session.realization.?;
+    const budget = evidence.budget.?;
+    if (result.residual_credit == 0) return;
+    if (result.actual_sets == 0) {
+        result.binding = .slot_omitted;
+    } else if (result.residual_credit < 0) {
+        result.binding = if (result.actual_sets == budget.minimum_sets) .minimum_work else .credit_granularity;
+    } else if (limited) {
+        result.binding = .recovery_limit;
+    } else if (result.actual_sets == budget.maximum_sets) {
+        result.binding = .maximum_sets;
+    } else {
+        const limit = @min(context.constraints.hard_maximum_minutes orelse std.math.maxInt(u16), policy.hard_maximum_minutes orelse std.math.maxInt(u16));
+        if (session.plan.metrics.estimated_duration_minutes) |minutes| {
+            if ((policy.hard_maximum_minutes != null or context.constraints.hard_maximum_minutes != null) and minutes + budget.minutes_per_set > limit) {
+                result.binding = .time_limit;
+                return;
+            }
+        }
+        for (session.plan.slots) |slot| {
+            if (!slot.slot_id.eql(budget.slot_id)) continue;
+            var additional = try prospective(allocator, session, context.catalog, policy.volume_policy, slot.exercise_id);
+            defer additional.deinit();
+            if (volume.firstCapConflict(evidence.current_volume, additional.muscles)) |cap| {
+                result.cap = cap;
+                result.binding = .hard_cap;
+                result.can_defer = false;
+                return;
+            }
+        }
+        result.binding = if (exhausted) .search_limit else .credit_granularity;
+    }
 }
 
 fn ownInfeasible(
@@ -505,4 +836,164 @@ fn testRpeConfig() rpe.Config {
 
 fn testOrigin() model.Origin {
     return .{ .definition_id = .{ .bytes = "program" }, .definition_version = 1, .definition_fingerprint = "fingerprint", .instance_id = .{ .bytes = "instance" }, .occurrence_id = .{ .bytes = "occurrence" }, .block_id = .{ .bytes = "block" }, .role_id = .{ .bytes = "role" }, .planning_state_revision = 1, .strategy = .fixed };
+}
+
+test "composer realizes mixed prescriptions under time, indirect caps and temporary fatigue" {
+    const allocator = std.testing.allocator;
+    const chest = try model.Id.parse("chest");
+    const triceps = try model.Id.parse("triceps");
+    const bench = training.Exercise{ .id = try .parse("bench"), .muscle_contributions = &.{
+        .{ .muscle_id = chest, .role = .primary },
+        .{ .muscle_id = triceps, .role = .secondary },
+    } };
+    const press = training.Exercise{ .id = try .parse("press"), .muscle_contributions = bench.muscle_contributions };
+    const catalog = training.ExerciseCatalog{ .exercises = &.{ bench, press } };
+    var lane = testLane("variable");
+    lane.method.double_progression.config.workingSets = 3;
+    const main_id = try model.Id.parse("main");
+    const slots = [_]model.Slot{
+        .{
+            .id = main_id,
+            .selection = .{ .fixed = bench.id },
+            .progression = .{
+                .state_id = try .parse("fixed"),
+                .method = .{ .rpe_top_set_backoff = .{ .config = testRpeConfig() } },
+            },
+        },
+        .{
+            .id = try .parse("accessory"),
+            .presence = .optional,
+            .selection = .{ .adaptive = .{
+                .universe = .{ .allowlist = .{ .exercise_ids = &.{press.id} } },
+            } },
+            .progression = lane,
+            .ordering = .{ .after_slot_ids = &.{main_id} },
+        },
+    };
+    const intent = program_intent.PlannedSessionIntent{
+        .definition_id = try .parse("program"),
+        .definition_version = 1,
+        .definition_fingerprint = "fingerprint",
+        .instance_id = try .parse("instance"),
+        .occurrence_id = try .parse("occurrence"),
+        .block_id = try .parse("block"),
+        .role_id = try .parse("role"),
+        .planning_state_revision = 1,
+        .strategy = .adaptive_hypertrophy,
+        .slots = &slots,
+    };
+    const context = problem_builder.SessionContext{ .as_of = try .parse("2026-08-10T12:00:00Z"), .catalog = catalog };
+    const budget = SetBudget{ .muscle_id = chest, .slot_id = slots[1].id, .minimum_sets = 2, .maximum_sets = 5, .minutes_per_set = 3 };
+    const Case = struct {
+        goal: u64 = 6,
+        cap: u64 = 4_000_000,
+        minutes: u16 = 45,
+        sets: u8,
+        binding: Binding,
+        fatigued: bool = false,
+        exposures: u16 = 1,
+    };
+    for ([_]Case{
+        .{ .sets = 4, .binding = .exact },
+        .{ .sets = 2, .goal = 4, .binding = .exact },
+        .{ .sets = 2, .goal = 2, .binding = .minimum_work },
+        .{ .sets = 5, .goal = 8, .binding = .maximum_sets },
+        .{ .sets = 3, .minutes = 30, .goal = 12, .exposures = 2, .binding = .time_limit },
+        .{ .sets = 3, .cap = 2_500_000, .binding = .hard_cap },
+        .{ .sets = 3, .minutes = 30, .binding = .time_limit },
+        .{ .sets = 2, .fatigued = true, .binding = .recovery_limit },
+    }) |case| {
+        const source = volume.TargetSource{ .kind = .program_strategy, .id = intent.definition_id };
+        const targets = [_]volume.Target{
+            .{
+                .muscle_id = chest,
+                .preferred_minimum = case.goal * volume.units_per_set,
+                .desired_exposures = case.exposures,
+                .source = source,
+            },
+            .{ .muscle_id = triceps, .hard_cap = case.cap, .source = source },
+        };
+        var current = try volume.calculate(allocator, .{ .catalog = catalog, .targets = &targets });
+        defer current.deinit();
+        var readiness = try recovery.evaluate(allocator, .{ .catalog = catalog, .history = .{}, .volume_state = current.state, .as_of = context.as_of });
+        defer readiness.deinit();
+        if (case.fatigued) {
+            readiness.state.systemic.status = .substantially_fatigued;
+            readiness.state.systemic.readiness = 100_000;
+        }
+        const policy = hypertrophy.SessionPolicy{ .volume_targets = &targets, .hard_maximum_minutes = case.minutes, .duration_estimates = &.{
+            .{ .slot_id = slots[0].id, .exercise_id = bench.id, .minutes = 20 },
+            .{ .slot_id = slots[1].id, .exercise_id = press.id, .minutes = 10 },
+        } };
+        var result = try composeWithEvidence(allocator, intent, context, policy, .{}, .{}, .{
+            .current_volume = current.state,
+            .readiness = readiness.state,
+            .budget = budget,
+        });
+        defer result.deinit();
+        const session = sessionOf(&result) orelse return error.TestUnexpectedResult;
+        const realized = session.realization.?;
+        try std.testing.expectEqual(case.binding, realized.binding);
+        try std.testing.expectEqual(case.sets, realized.actual_sets);
+        try std.testing.expectEqual((@as(u64, case.sets) + 2) * volume.units_per_set, realized.achieved_credit);
+        try std.testing.expectEqual(case.goal * volume.units_per_set / case.exposures, realized.requested_credit);
+        try std.testing.expectEqual(case.exposures > 1, realized.can_defer);
+        try std.testing.expect(session.plan.metrics.estimated_duration_minutes.? <= case.minutes);
+        try std.testing.expect(volume.firstCapConflict(current.state, realized.impact) == null);
+        if (case.binding == .hard_cap) try std.testing.expect(realized.cap.?.muscle_id.eql(triceps));
+        const exercises = session.prescription.recommendation.exercises;
+        try std.testing.expectEqualStrings("top", exercises[0].sets[0].kind);
+        try std.testing.expectEqualStrings("backoff", exercises[0].sets[1].kind);
+        try std.testing.expectEqual(case.sets, exercises[1].sets.len);
+        try std.testing.expectEqual(3, slots[1].progression.method.double_progression.config.workingSets);
+    }
+}
+
+test "composer fails closed when prospective impact is unavailable" {
+    const allocator = std.testing.allocator;
+    const exercise = training.Exercise{ .id = try .parse("press") };
+    const catalog = training.ExerciseCatalog{ .exercises = &.{exercise} };
+    const slot = model.Slot{
+        .id = try .parse("main"),
+        .selection = .{ .fixed = exercise.id },
+        .progression = testLane("fixed"),
+    };
+    const intent = program_intent.PlannedSessionIntent{
+        .definition_id = try .parse("program"),
+        .definition_version = 1,
+        .definition_fingerprint = "fingerprint",
+        .instance_id = try .parse("instance"),
+        .occurrence_id = try .parse("occurrence"),
+        .block_id = try .parse("block"),
+        .role_id = try .parse("role"),
+        .planning_state_revision = 1,
+        .strategy = .adaptive_hypertrophy,
+        .slots = &.{slot},
+    };
+    const context = problem_builder.SessionContext{
+        .as_of = try .parse("2026-08-10T12:00:00Z"),
+        .catalog = catalog,
+    };
+    var current = try volume.calculate(allocator, .{ .catalog = catalog });
+    defer current.deinit();
+    // The legacy entry point has a separate accounting catalog. A missing
+    // prescription in that catalog used to produce an unchecked success.
+    var result = try composeIntentWithVolume(allocator, intent, context, .{}, .{}, .{}, .{ .exercises = &.{} }, current.state);
+    defer result.deinit();
+    try std.testing.expectEqualStrings("MissingExercise", result.composition.invalid.code);
+
+    var budget = SetBudget{
+        .muscle_id = try .parse("chest"),
+        .slot_id = slot.id,
+        .minimum_sets = 1,
+        .maximum_sets = 8,
+        .minutes_per_set = 1,
+    };
+    _ = try Trials.init(intent, .{}, budget);
+    budget.maximum_sets += 1;
+    try std.testing.expectError(error.InvalidSetBudget, Trials.init(intent, .{}, budget));
+    budget.maximum_sets = 1;
+    _ = try Trials.init(intent, .{}, budget);
+    budget.minimum_sets = 0;
+    try std.testing.expectError(error.InvalidSetBudget, Trials.init(intent, .{}, budget));
 }

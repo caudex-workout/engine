@@ -1,3 +1,6 @@
+import type { AdaptiveRequest, AdaptiveResponse } from "../types/adaptation.js";
+export type * from "../types/adaptation.js";
+
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 export type JsonObject = { [key: string]: JsonValue };
@@ -1262,6 +1265,7 @@ export interface RuntimeFacade {
   completeForEvaluation(request: CompletionConversionRequest): CompletionConversionResult;
   calculateVolume(request: VolumeCalculateRequest): MuscleVolumeState;
   estimateVolume(request: VolumeEstimateRequest): VolumeEstimateImpact;
+  adaptVolume(request: AdaptiveRequest): AdaptiveResponse;
 }
 
 function invalidProgramRequest(request: ProgramRecommendationRequest): ProgramRecommendationResult | null {
@@ -1360,6 +1364,7 @@ export interface Caudex {
   completeForEvaluation(request: CompletionConversionRequest): CompletionConversionResult;
   calculateVolume(request: VolumeCalculateRequest): MuscleVolumeState;
   estimateVolume(request: VolumeEstimateRequest): VolumeEstimateImpact;
+  adaptVolume(request: AdaptiveRequest): AdaptiveResponse;
   listMethodologies(): DiscoveryRegistry;
   describeMethodology(id: string): MethodologyDescriptor;
   listCapabilities(): DiscoveryRegistry;
@@ -1386,6 +1391,14 @@ export async function createCaudex(
   return createFacade(exports, runtime, options);
 }
 
+// Accepted state is replayed verbatim. Never silently round a revision, credit, or ID.
+function checkAdaptiveNumber(_key: string, value: unknown): unknown {
+  if (typeof value === "number" && !Number.isSafeInteger(value)) {
+    throw new CaudexRuntimeError("Adaptive volume requires safe integer numbers.", STATUS_INVALID_REQUEST);
+  }
+  return value;
+}
+
 function createFacade(exports: WasmExports, runtime: number, options: CreateCaudexOptions): Caudex {
   let disposed = false;
   const clock = options.clock ?? { now: () => new Date().toISOString() };
@@ -1394,22 +1407,25 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
   const volatileActiveWorkouts = new Map<string, ActiveWorkoutRecord>();
   const execute = <Request, Result>(
     request: Request,
-    operation: "recommend" | "evaluate" | "recommendProgram" | "evaluateProgram" | "composeSession" | "rankExercises" | "findSubstitutes" | "validateProgramDefinition" | "instantiateProgram" | "resolvePlannedSession" | "proposeProgramAdvancement" | "applyTrackingCommand" | "applyTrackingBatch" | "instantiateRecommendation" | "instantiateTemplate" | "completeForEvaluation" | "calculateVolume" | "estimateVolume" | "listMethodologies" | "describeMethodology" | "validateMethodologyConfig" | "validateMethodologyState" | "listCapabilities" | "exportPortable" | "validatePortableImport",
+    operation: "recommend" | "evaluate" | "recommendProgram" | "evaluateProgram" | "composeSession" | "rankExercises" | "findSubstitutes" | "validateProgramDefinition" | "instantiateProgram" | "resolvePlannedSession" | "proposeProgramAdvancement" | "applyTrackingCommand" | "applyTrackingBatch" | "instantiateRecommendation" | "instantiateTemplate" | "completeForEvaluation" | "calculateVolume" | "estimateVolume" | "adaptVolume" | "listMethodologies" | "describeMethodology" | "validateMethodologyConfig" | "validateMethodologyState" | "listCapabilities" | "exportPortable" | "validatePortableImport",
     programmingResult: boolean,
   ): Result => {
     if (disposed) {
       throw new CaudexRuntimeError("The Caudex runtime has been disposed.");
     }
     let requestBytes: Uint8Array;
+    const validateNumber = operation === "adaptVolume" ? checkAdaptiveNumber : undefined;
     try {
-      requestBytes = new TextEncoder().encode(JSON.stringify({ schemaVersion: 1, operation, payload: request }));
-    } catch {
+      const envelope = { schemaVersion: 1, operation, payload: request };
+      requestBytes = new TextEncoder().encode(JSON.stringify(envelope, validateNumber));
+    } catch (cause) {
+      if (cause instanceof CaudexRuntimeError) throw cause;
       if (programmingResult) return invalidResult(
         request as RecommendationRequest | EvaluationRequest,
         "protocol.invalid_request",
         "The request is not JSON serializable.",
       ) as Result;
-      throw new CaudexRuntimeError("The tracking request is not JSON serializable.", STATUS_INVALID_REQUEST);
+      throw new CaudexRuntimeError(`The ${operation} request is not JSON serializable.`, STATUS_INVALID_REQUEST);
     }
 
     const requestPointer = exports.caudex_wasm_alloc(requestBytes.length);
@@ -1441,7 +1457,7 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
           request as RecommendationRequest | EvaluationRequest | ProgramRecommendationRequest | ProgramEvaluationRequest,
           sizingStatus,
         ) as Result;
-        throw new CaudexRuntimeError("The canonical tracking request was rejected by the runtime boundary.", sizingStatus);
+        throw new CaudexRuntimeError(`The canonical ${operation} request was rejected by the runtime boundary.`, sizingStatus);
       }
       const resultLength = new DataView(exports.memory.buffer).getUint32(requiredPointer, true);
       const resultPointer = exports.caudex_wasm_alloc(resultLength);
@@ -1453,7 +1469,7 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
           request as RecommendationRequest | EvaluationRequest,
           status,
         ) as Result;
-        throw new CaudexRuntimeError("The canonical tracking request was rejected by the runtime boundary.", status);
+        throw new CaudexRuntimeError(`The canonical ${operation} request was rejected by the runtime boundary.`, status);
       }
       const resultBytes = new Uint8Array(
         exports.memory.buffer,
@@ -1461,7 +1477,7 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
         resultLength,
       );
       try {
-        return JSON.parse(new TextDecoder().decode(resultBytes)) as Result;
+        return JSON.parse(new TextDecoder().decode(resultBytes), validateNumber) as Result;
       } finally {
         exports.caudex_wasm_free(resultPointer, resultLength);
       }
@@ -1515,6 +1531,7 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
     instantiateTemplate: (request) => execute(request, "instantiateTemplate", false),
     completeForEvaluation: (request) => execute(request, "completeForEvaluation", false),
     calculateVolume: (request) => execute<VolumeCalculateRequest, MuscleVolumeState>(request, "calculateVolume", false),
+    adaptVolume: (request) => execute<AdaptiveRequest, AdaptiveResponse>(request, "adaptVolume", false),
     estimateVolume: (request) => execute<VolumeEstimateRequest, VolumeEstimateImpact>(request, "estimateVolume", false),
   };
   const facade: Caudex = {
@@ -1626,6 +1643,7 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
     calculateVolume(request) {
       return execute<VolumeCalculateRequest, MuscleVolumeState>(request, "calculateVolume", false);
     },
+    adaptVolume: runtimeFacade.adaptVolume,
     estimateVolume(request) {
       return execute<VolumeEstimateRequest, VolumeEstimateImpact>(request, "estimateVolume", false);
     },

@@ -601,3 +601,38 @@ function displayName(identifier) {
 function formatJson(value) {
   return JSON.stringify(value, null, 2);
 }
+
+// Use the same two completed exposures as the direct and Node examples.
+document.querySelector("#adapt-run").addEventListener("click", async () => {
+  const summary = document.querySelector("#adapt-summary");
+  const output = document.querySelector("#adapt-output");
+  try {
+    const { evaluate, compose, workouts, prescribed } = await (await fetch("./adaptive.json")).json();
+    const run = (operation, key) => {
+      const { result } = caudex.adaptVolume({ version: 1, operation });
+      if (!(key in result)) throw new Error(formatJson(result));
+      return result[key];
+    };
+    const stimulus = document.querySelector("#adapt-stimulus").value;
+    const action = document.querySelector("#adapt-choice").value;
+    const history = { workouts };
+    const inputs = run({ prepare: {
+      snapshot: { ...compose.snapshot, history, prescribed },
+      instance_id: evaluate.instance_id, window: evaluate.window, muscle_id: evaluate.target.muscle_id,
+      exposures: evaluate.exposures.map(({ sequence, window, workout_id, performance, attribution, feedback }) => ({
+        sequence, window, workout_id, performance, attribution,
+        feedback: stimulus ? [{ ...feedback[0], stimulus }, feedback[1]] : [],
+      })),
+    } }, "prepared");
+    const proposal = run({ evaluate: inputs }, "proposal");
+    const accepted = run({ resolve: { inputs, proposal, choice: { action } } }, "accepted");
+    compose.constraints.hard_maximum_minutes = Number(document.querySelector("#adapt-time").value);
+    const session = run({ compose: { ...compose, prior_history: history, accepted: [accepted] } }, "session");
+    const work = session.realization;
+    summary.textContent = `${displayName(proposal.decision)} · ${displayName(proposal.reason)} · ${work.original_sets} → ${work.actual_sets} fly sets · ${volumeSets(work.achieved_credit)} of ${volumeSets(work.requested_credit)} chest sets · ${displayName(work.binding)}`;
+    output.textContent = formatJson({ inputs, proposal, accepted, session });
+  } catch (error) {
+    summary.textContent = error.message;
+    output.textContent = "";
+  }
+});

@@ -138,6 +138,7 @@ const Operation = enum {
     findSubstitutes,
     calculateVolume,
     estimateVolume,
+    adaptVolume,
 };
 
 const ExecutionRequest = struct {
@@ -180,6 +181,16 @@ fn executeDispatch(runtime: *Runtime, input: []const u8, out: *OwnedBuffer) Exec
         .findSubstitutes => executeExerciseSelection(runtime, writer.buffered(), out, true),
         .calculateVolume => executeVolumeCalculation(runtime, writer.buffered(), out),
         .estimateVolume => executeVolumeEstimate(runtime, writer.buffered(), out),
+        .adaptVolume => {
+            const bytes = caudex.adaptive_workflow.run(runtime.allocator(), writer.buffered()) catch |err| return switch (err) {
+                error.OutOfMemory => error.OutOfMemory,
+                error.OutputLimitReached => error.OutputLimitReached,
+                error.InvalidInput => error.InvalidRequest,
+            };
+            errdefer runtime.allocator().free(bytes);
+            if (bytes.len > max_result_bytes) return error.OutputLimitReached;
+            out.* = .{ .data = bytes.ptr, .len = bytes.len, .capacity = bytes.len };
+        },
     };
 }
 

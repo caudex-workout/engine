@@ -8,6 +8,7 @@ const primitives = @import("../primitives.zig");
 const progression = @import("../progression/root.zig");
 const intent = @import("intent.zig");
 const volume = @import("../volume.zig");
+const adaptation = @import("../adaptation.zig");
 
 pub const strategy_id = "caudex.adaptive-hypertrophy";
 pub const strategy_version: u32 = 1;
@@ -159,6 +160,54 @@ fn slotFor(work: Work, presence: intent.Presence) intent.Slot {
     };
 }
 
+fn validateVolumePolicy(policy: SessionPolicy) BuildError!void {
+    if (policy.volume_targets.len > max_volume_targets)
+        return error.TooManyVolumeTargets;
+    volume.validatePolicy(policy.volume_policy) catch return error.InvalidVolumePolicy;
+    for (policy.volume_targets, 0..) |target, index| {
+        if (!volume.validTarget(target)) return error.InvalidVolumeTarget;
+        for (policy.volume_targets[0..index]) |prior| {
+            if (prior.muscle_id.eql(target.muscle_id)) return error.DuplicateVolumeTarget;
+        }
+    }
+}
+
+/// Apply independent muscle decisions before accounting for this occurrence.
+/// The returned policy borrows the original request, accepted states and storage.
+/// Keep the authored policy separately for future resolutions.
+pub fn resolveVolumeTargets(
+    policy: SessionPolicy,
+    instance_id: primitives.Id,
+    window: u32,
+    as_of: primitives.Timestamp,
+    recovery_policy: @import("../recovery.zig").Policy,
+    accepted: []const adaptation.State,
+    storage: []volume.Target,
+) !SessionPolicy {
+    try validateVolumePolicy(policy);
+    _ = try primitives.Timestamp.parse(as_of.bytes);
+    if (accepted.len > policy.volume_targets.len) return error.UnknownTarget;
+    if (storage.len < policy.volume_targets.len) return error.OutputTooSmall;
+    const targets = storage[0..policy.volume_targets.len];
+    @memcpy(targets, policy.volume_targets);
+    for (accepted, 0..) |state, i| {
+        for (accepted[0..i]) |prior| if (prior.target.muscle_id.eql(state.target.muscle_id))
+            return error.DuplicateTarget;
+        if (!state.source.credit_id.eql(policy.volume_policy.id) or state.source.credit_version != policy.volume_policy.version or
+            !state.source.recovery_id.eql(recovery_policy.id) or state.source.recovery_version != recovery_policy.version)
+            return error.EvidencePolicyMismatch;
+        for (targets) |*target| {
+            if (!target.muscle_id.eql(state.target.muscle_id)) continue;
+            target.* = try adaptation.effectiveTarget(instance_id, target.*, state, window);
+            if (state.evaluated_at.unixSeconds() > as_of.unixSeconds()) return error.FutureState;
+            break;
+        } else return error.UnknownTarget;
+    }
+    var resolved = policy;
+    resolved.volume_targets = targets;
+    return resolved;
+}
+
 fn validate(request: Request) BuildError!void {
     if (request.primary_work.len == 0) return error.PrimaryWorkRequired;
     if (request.primary_work.len > max_primary_slots) return error.TooManyPrimarySlots;
@@ -168,15 +217,7 @@ fn validate(request: Request) BuildError!void {
         return error.TooManyAvailableEquipmentIds;
     if (request.policy.duration_estimates.len > max_duration_estimates)
         return error.TooManyDurationEstimates;
-    if (request.policy.volume_targets.len > max_volume_targets)
-        return error.TooManyVolumeTargets;
-    volume.validatePolicy(request.policy.volume_policy) catch return error.InvalidVolumePolicy;
-    for (request.policy.volume_targets, 0..) |target, index| {
-        if (!volume.validTarget(target)) return error.InvalidVolumeTarget;
-        for (request.policy.volume_targets[0..index]) |prior| {
-            if (prior.muscle_id.eql(target.muscle_id)) return error.DuplicateVolumeTarget;
-        }
-    }
+    try validateVolumePolicy(request.policy);
 
     for (request.policy.muscle_priorities, 0..) |priority, index| {
         if (priority.weight == 0) return error.InvalidMusclePriorityWeight;
@@ -362,4 +403,36 @@ test "adaptive hypertrophy rejects ambiguous lane routing" {
         .origin = undefined,
         .primary_work = &work,
     }, &slots));
+}
+
+test "adaptive overlays bind the authored target, instance, time and evidence policies" {
+    const testing = @import("std").testing;
+    const recovery_policy = @import("../recovery.zig").Policy.firstParty();
+    const instance: primitives.Id = .{ .bytes = "rotation" };
+    const now = try primitives.Timestamp.parse("2026-12-02T12:00:00Z");
+    const target: volume.Target = .{
+        .muscle_id = .{ .bytes = "chest" },
+        .preferred_minimum = 6 * volume.units_per_set,
+        .source = .{ .kind = .program_strategy, .id = .{ .bytes = "upper" } },
+    };
+    const policy: SessionPolicy = .{ .volume_targets = &.{target} };
+    const proposal = try adaptation.evaluate(.{
+        .instance_id = instance,
+        .target = target,
+        .window = 2,
+        .as_of = now,
+        .exposures = &.{},
+    });
+    const accepted = &.{proposal.proposed_state};
+    var storage: [1]volume.Target = undefined;
+    try testing.expectError(error.OutputTooSmall, resolveVolumeTargets(policy, instance, 2, now, recovery_policy, accepted, &.{}));
+    try testing.expectError(error.InvalidState, resolveVolumeTargets(policy, .{ .bytes = "other" }, 2, now, recovery_policy, accepted, &storage));
+    const yesterday = try primitives.Timestamp.parse("2026-12-01T12:00:00Z");
+    try testing.expectError(error.FutureState, resolveVolumeTargets(policy, instance, 2, yesterday, recovery_policy, accepted, &storage));
+    var other = policy;
+    other.volume_policy.version += 1;
+    try testing.expectError(error.EvidencePolicyMismatch, resolveVolumeTargets(other, instance, 2, now, recovery_policy, accepted, &storage));
+    var changed = target;
+    changed.hard_cap = 8 * volume.units_per_set;
+    try testing.expectError(error.InvalidState, resolveVolumeTargets(.{ .volume_targets = &.{changed} }, instance, 2, now, recovery_policy, accepted, &storage));
 }

@@ -117,6 +117,7 @@ try {
     );
   }
   await cp(fixturePath, join(project, "request.json"));
+  await cp("examples/browser/adaptive.json", join(project, "adaptive.json"));
 
   await writeFile(
     join(project, "node-smoke.mjs"),
@@ -125,6 +126,7 @@ import { createCaudex, lb, methodologies } from "@caudex-workout/engine";
 import {} from "@caudex-workout/engine/runtime";
 import {} from "@caudex-workout/engine/canonical";
 import canonicalSchema from "@caudex-workout/engine/schema/canonical" with { type: "json" };
+import adaptiveSchema from "@caudex-workout/engine/schema/adaptation" with { type: "json" };
 import discoverySchema from "@caudex-workout/engine/schema/discovery" with { type: "json" };
 
 const request = JSON.parse(await readFile(new URL("./request.json", import.meta.url)));
@@ -139,6 +141,11 @@ const ergonomic = program.recommend({ asOf: request.asOf, trainingContext: reque
 const result = caudex.recommendSession(request);
 const invalid = caudex.recommendSession({ ...request, schemaVersion: 2 });
 const discovered = caudex.listMethodologies();
+const { evaluate } = JSON.parse(await readFile(new URL("./adaptive.json", import.meta.url)));
+const response = caudex.adaptVolume({ version: 1, operation: { evaluate } });
+if (!adaptiveSchema.$defs.AdaptiveRequest || !response.result.proposal) {
+  throw new Error("npm clean-consumer packaging: adaptive schema or evaluation failed");
+}
 caudex.dispose();
 if (!result.ok || result.metadata.resultFingerprint !==
   "acc27989785258bff14df982a222e277e9b51bfed565c363d1f3300277fabe47") {
@@ -169,8 +176,13 @@ if (discoverySchema.$id !== "https://caudex.dev/schemas/discovery/v1/discovery.s
   type RecommendationRequest,
   type RecommendationResult,
 } from "@caudex-workout/engine";
-import type { RuntimeFacade } from "@caudex-workout/engine/runtime";
+import type { AdaptiveRequest, AdaptiveResponse, RuntimeFacade } from "@caudex-workout/engine/runtime";
 import type { Measurement } from "@caudex-workout/engine/canonical";
+
+function evaluateAdaptive(runtime: RuntimeFacade, request: AdaptiveRequest): AdaptiveResponse {
+  return runtime.adaptVolume(request);
+}
+void evaluateAdaptive;
 
 const methodology = methodologies.doubleProgression({
   repRange: { min: 8, max: 12 },

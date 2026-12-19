@@ -17,6 +17,12 @@ and releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Feedback-driven hypertrophy volume and fixed-volume control policies.
+  The additive Zig modules and ABI v2 `adaptVolume` operation support
+  accounting, recovery, explicit host decisions and budgeted composition.
+  See the [v1 contract](docs/contracts/adaptive-volume.md) for portable
+  snapshots and examples. Existing program state requires no migration.
+
 - Optional, replayable exercise-knowledge snapshots with normalized movement,
   multi-equipment, laterality, tracking, progression-capability, restriction,
   provenance, family, variant, substitute, and distinct progression-state

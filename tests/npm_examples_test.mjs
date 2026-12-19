@@ -43,18 +43,22 @@ try {
     resolve("examples/typescript-node/recommend-and-evaluate.ts"),
     join(project, "node-example.ts"),
   );
+  await mkdir(join(project, "typescript-node"));
+  await cp(resolve("examples/typescript-node/adaptive.ts"), join(project, "typescript-node/adaptive.ts"));
+  await cp(resolve("examples/browser"), join(project, "browser"), { recursive: true });
   await writeFile(
     join(project, "tsconfig.json"),
     JSON.stringify({
       compilerOptions: {
         strict: true,
+        resolveJsonModule: true,
         target: "ES2022",
         module: "NodeNext",
         moduleResolution: "NodeNext",
         outDir: "dist-node",
         lib: ["ES2022", "DOM"],
       },
-      files: ["node-example.ts"],
+      files: ["node-example.ts", "typescript-node/adaptive.ts"],
     }),
   );
   run(process.execPath, [
@@ -71,7 +75,7 @@ try {
   assertExampleResult(JSON.parse(nodeResult.stdout), "Node");
 
   const browser = join(project, "browser");
-  await cp(resolve("examples/browser"), browser, { recursive: true });
+  run(process.execPath, ["dist-node/typescript-node/adaptive.js"], project, true);
   await mkdir(join(browser, "dist"), { recursive: true });
   await mkdir(join(browser, "wasm"), { recursive: true });
   await cp(
@@ -115,6 +119,7 @@ try {
   click() { this.listeners.click?.(); this.clicked = true; }
 }
 const ids = [
+  "adapt-run", "adapt-choice", "adapt-time", "adapt-stimulus", "adapt-summary", "adapt-output",
   "request-editor", "methodology", "run-request", "copy-fixture",
   "download-fixture", "action-status", "result-status", "result-summary",
   "explanations", "explanation-count", "output",
@@ -151,6 +156,16 @@ Object.defineProperty(globalThis, "navigator", {
 URL.createObjectURL = () => "blob:fixture";
 URL.revokeObjectURL = () => {};
 await import("./browser/dist/app.js");
+const originalFetch = globalThis.fetch;
+globalThis.fetch = async () => ({ json: async () => (await import("./browser/adaptive.json", { with: { type: "json" } })).default });
+elements["adapt-choice"].value = "accept";
+for (const [stimulus, minutes, sets] of [["low", "45", 4], ["moderate", "45", 3], ["low", "32", 3]]) {
+  elements["adapt-stimulus"].value = stimulus;
+  elements["adapt-time"].value = minutes;
+  await elements["adapt-run"].listeners.click();
+  if (!elements["adapt-summary"].textContent.includes("→ " + sets + " fly sets")) throw new Error(elements["adapt-summary"].textContent);
+}
+globalThis.fetch = originalFetch;
 if (document.body.dataset.status !== "passed") {
   throw new Error(elements.output.textContent);
 }

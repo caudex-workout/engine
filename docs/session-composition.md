@@ -1,5 +1,9 @@
 # Session composition
 
+For accepted muscle targets and current readiness together, use
+[`composeWithEvidence`](contracts/adaptive-volume.md#realization). An explicit
+set budget lets a compatible double-progression lane realize a session share.
+
 Session composition is the deterministic boundary that turns an already
 resolved program occurrence into the workout an athlete can perform today.
 It preserves a strict distinction between program intent and the composed

@@ -39,12 +39,17 @@ pub const volume = @import("volume.zig");
 pub const progression = @import("progression/root.zig");
 pub const programs = @import("programs/root.zig");
 
+pub const adaptation = @import("adaptation.zig");
+pub const adaptive_workflow = @import("adaptive_workflow.zig");
+
 test "library test target is wired" {
     _ = athlete_profile;
     _ = exercise_selection;
     _ = planning;
     _ = progression;
     _ = programs;
+    _ = adaptation;
+    _ = adaptive_workflow;
     _ = recovery;
     _ = volume;
     try std.testing.expect(true);

@@ -20,6 +20,7 @@ import {
   type CompositionRequest,
   type ExerciseSelectionRequest,
   type ExerciseSubstitutionRequest,
+  type AdaptiveRequest,
   type VolumeCalculateRequest,
   type VolumeEstimateRequest,
 } from "../packages/npm/workout-engine/src/index.ts";
@@ -139,6 +140,116 @@ if (volumeImpact.muscles.find((muscle) => muscle.muscleId === "chest")?.credit !
     volumeImpact.muscles.find((muscle) => muscle.muscleId === "triceps")?.credit !== 1_500_000) {
   throw new Error("typed prospective volume did not use retrospective policy semantics");
 }
+const adaptive = JSON.parse(await readFile(new URL("../examples/browser/adaptive.json", import.meta.url), "utf8"));
+const measured = caudex.adaptVolume({
+  version: 1, operation: { observe: {
+    ...adaptive.compose.snapshot,
+    history: { workouts: [adaptive.workouts[0]] },
+    prescribed: [adaptive.prescribed[0]],
+  } },
+}).result;
+if (!("observed" in measured) ||
+    measured.observed.volume.muscles.find(m => m.muscle_id.bytes === "chest")?.completed_credit !== 6_000_000 ||
+    measured.observed.volume.muscles.find(m => m.muscle_id.bytes === "triceps")?.completed_credit !== 1_500_000 ||
+    measured.observed.recovery.muscles.find(m => m.muscle_id.bytes === "chest")?.readiness == null ||
+    measured.observed.recovery.systemic.readiness == null) {
+  throw new Error("WASM observation failed to derive local credit, indirect credit, or readiness");
+}
+const evaluateAdaptive = { version: 1, operation: { evaluate: adaptive.evaluate } } satisfies AdaptiveRequest;
+const evaluated = caudex.adaptVolume(evaluateAdaptive);
+if (!("proposal" in evaluated.result) ||
+    JSON.stringify(evaluated) !== JSON.stringify(caudex.runtime.adaptVolume(evaluateAdaptive))) {
+  throw new Error("typed adaptive evaluation was unavailable or non-deterministic");
+}
+const { proposal } = evaluated.result;
+if (proposal.decision !== "increase" || proposal.effective_delta !== 1_000_000 ||
+    proposal.evidence.favorable_run !== 2 || proposal.evidence.active_reports?.[0] !== 3 ||
+    proposal.evidence.active_reports[1] !== 3) {
+  throw new Error("adaptive WASM evaluation did not preserve exposure evidence or credit");
+}
+const resolveAdaptive = (action: "accept" | "reject") => caudex.adaptVolume({
+  version: 1, operation: { resolve: { inputs: adaptive.evaluate, proposal, choice: { action } } },
+}).result;
+const acceptedVolume = resolveAdaptive("accept");
+const rejectedVolume = resolveAdaptive("reject");
+if (!("accepted" in acceptedVolume) || !("accepted" in rejectedVolume) ||
+    acceptedVolume.accepted.target.preferred_minimum !== proposal.proposed.preferred_minimum ||
+    rejectedVolume.accepted.target.preferred_minimum !== proposal.current.preferred_minimum) {
+  throw new Error("adaptive WASM host decisions did not preserve target semantics");
+}
+const replayedVolume = caudex.adaptVolume({
+  version: 1, operation: { resolve: {
+    inputs: { ...adaptive.evaluate, state: acceptedVolume.accepted }, proposal, choice: { action: "accept" },
+  } },
+}).result;
+if (!("invalid" in replayedVolume) || replayedVolume.invalid !== "StaleProposal") {
+  throw new Error("adaptive WASM accepted a stale proposal");
+}
+const composeAdaptive = (state: typeof acceptedVolume.accepted) => caudex.adaptVolume({
+  version: 1, operation: { compose: { ...adaptive.compose, accepted: [state] } },
+}).result;
+const moreWork = composeAdaptive(acceptedVolume.accepted);
+const originalWork = composeAdaptive(rejectedVolume.accepted);
+if (!("session" in moreWork) || !("session" in originalWork) ||
+    moreWork.session.realization?.achieved_credit !== 7_000_000 ||
+    originalWork.session.realization?.achieved_credit !== 6_000_000 ||
+    moreWork.session.prescription.exercises.find(e => e.exerciseId === "fly")?.sets.length !== 4 ||
+    originalWork.session.prescription.exercises.find(e => e.exerciseId === "fly")?.sets.length !== 3 ||
+    moreWork.session.prescription.exercises.find(e => e.exerciseId === "bench")?.sets
+      .map(set => set.kind).join(",") !== "top,backoff,backoff") {
+  throw new Error("adaptive WASM acceptance did not change the prescription");
+}
+// The previous window still affects recovery. It contributes no credit to the
+// new window, and a transient restriction cannot rewrite the accepted target.
+const tired = structuredClone(adaptive.compose);
+tired.accepted = [acceptedVolume.accepted];
+tired.prior_history = { workouts: [{ ...adaptive.workouts[1], id: { bytes: "recent" }, started_at: tired.snapshot.as_of, completed_at: tired.snapshot.as_of }] };
+tired.snapshot.observations = [];
+const limited = caudex.adaptVolume({ version: 1, operation: { compose: tired } }).result;
+if (!("session" in limited) || limited.session.realization?.binding !== "recovery_limit" ||
+    limited.session.realization.requested_credit !== 7_000_000 ||
+    limited.session.realization.actual_sets !== 2 ||
+    limited.session.volume.muscles.find(m => m.muscle_id.bytes === "chest")?.completed_credit !== 0) {
+  throw new Error("cross-window recovery lost its temporary scope " + JSON.stringify(limited));
+}
+
+// A separate lower-body rotation has the same structure but different targets.
+const lower = JSON.parse(JSON.stringify(adaptive)
+  .replaceAll("chest", "quads").replaceAll("triceps", "glutes")
+  .replaceAll("bench", "squat").replaceAll("fly", "extension"));
+for (const event of lower.evaluate.exposures) {
+  event.feedback[1].soreness = "high";
+  event.feedback[1].recovery_timing = "still_sore";
+  event.performance = "missed";
+  event.volume.completed_credit = 5_000_000;
+  event.volume.completed_raw_sets = event.volume.direct_raw_sets = 5;
+}
+const local = caudex.adaptVolume({ version: 1, operation: { evaluate: lower.evaluate } }).result;
+if (!("proposal" in local) || local.proposal.decision !== "decrease" ||
+    !local.proposal.evidence.conflicting || local.proposal.reason !== "poor_tolerance") {
+  throw new Error("persistent soreness plus failed prescriptions must outrank weak stimulus");
+}
+const reduced = caudex.adaptVolume({ version: 1, operation: { resolve: {
+  inputs: lower.evaluate, proposal: local.proposal, choice: { action: "accept" },
+} } }).result;
+if (!("accepted" in reduced)) throw new Error("local reduction rejected");
+const lessWork = caudex.adaptVolume({ version: 1, operation: { compose: {
+  ...lower.compose, accepted: [reduced.accepted],
+} } }).result;
+if (!("session" in lessWork) || lessWork.session.realization?.actual_sets !== 2 ||
+    lessWork.session.realization.achieved_credit !== 5_000_000 ||
+    lessWork.session.volume.muscles.find(m => m.muscle_id.bytes === "glutes")?.target?.hard_cap !== 2_000_000) {
+  throw new Error("quad reduction must preserve unrelated caps and required squat work");
+}
+for (const invalid of [{}, { evaluate: { revision: Number.MAX_SAFE_INTEGER + 1 } }]) {
+  try {
+    caudex.adaptVolume({ version: 1, operation: invalid } as AdaptiveRequest);
+    throw new Error("adaptive volume accepted malformed or imprecise input");
+  } catch (error) {
+    if (!(error instanceof CaudexRuntimeError)) throw error;
+  }
+}
+
 const substitutionRequest = {
   schemaVersion: 1,
   exerciseId: "incline-dumbbell-press",
@@ -241,7 +352,8 @@ if (
   throw new Error(`TypeScript facade fingerprint differs from core fixtures: ${result.metadata.resultFingerprint}`);
 }
 const registry = caudex.listMethodologies();
-if (registry.methodologies.length !== 2 || !registry.supportedOperations.includes("applyTrackingCommand")) {
+if (registry.methodologies.length !== 2 || !registry.supportedOperations.includes("applyTrackingCommand") ||
+    !registry.supportedOperations.includes("adaptVolume")) {
   throw new Error("methodology discovery did not expose registry capabilities");
 }
 const descriptor = caudex.describeMethodology("caudex.double-progression");

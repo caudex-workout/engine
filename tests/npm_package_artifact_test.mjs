@@ -31,6 +31,8 @@ try {
     "NOTICE",
     "README.md",
     "dist/index.d.ts",
+    "dist/adaptation.d.ts",
+    "schemas/adaptation/v1/adaptation.schema.json",
     "dist/index.js",
     "dist/canonical.d.ts",
     "dist/application.js",

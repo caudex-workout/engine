@@ -27,6 +27,7 @@ and whether a proposal is accepted or stored.
 - [CLI and TUI reference client](apps/caudex-cli/README.md)
 - [Browser playground](examples/browser/README.md)
 - [Program planning](docs/programs.md)
+- [Feedback-driven volume and session budgets](docs/contracts/adaptive-volume.md) (unreleased)
 - [Architecture and contracts](#architecture)
 - [Contributor setup and checks](CONTRIBUTING.md)
 

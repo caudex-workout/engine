@@ -84,6 +84,18 @@
         <div id="volume-estimate" class="volume-estimate"></div>
         <details class="raw-result"><summary>Volume state and prospective impact JSON</summary><pre id="volume-output"></pre></details>
       </section>
+      <section class="volume-lab" aria-label="Adaptive chest volume">
+        <div class="panel-heading"><div><span class="step">06</span><h2>Adaptive chest volume</h2></div></div>
+        <p class="program-intro">Two completed upper-body sessions, each with three bench sets and three fly sets. Change the stimulus report for both and compare the next workout.</p>
+        <div class="actions">
+          <label>Chest stimulus <select id="adapt-stimulus"><option value="low">Low</option><option value="moderate">Moderate</option><option value="">No feedback</option></select></label>
+          <label>Host decision <select id="adapt-choice"><option value="accept">Accept</option><option value="reject">Reject</option></select></label>
+          <label>Time available <select id="adapt-time"><option value="45">45 min</option><option value="32">32 min</option></select></label>
+          <button id="adapt-run" type="button" class="primary">Compose next session</button>
+        </div>
+        <p id="adapt-summary" aria-live="polite"></p>
+        <details class="raw-result"><summary>Evidence, decision, accepted state and actual sets</summary><pre id="adapt-output"></pre></details>
+      </section>
     </main>
     <footer><span>Runs entirely in this browser</span><span>Deterministic · Stateless · Explainable</span></footer>
     <script type="module" src="./dist/app.js"></script>

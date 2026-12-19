@@ -125,6 +125,7 @@ const canonical_operations = [_][]const u8{
     "instantiateProgram",
     "resolvePlannedSession",
     "proposeProgramAdvancement",
+    "adaptVolume",
 };
 
 const rounding_choices = [_][]const u8{ "nearest", "up", "down" };
