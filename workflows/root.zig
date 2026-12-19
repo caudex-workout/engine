@@ -697,6 +697,82 @@ fn completionReject(storage: []tracking.Issue, issue: tracking.Issue) Completion
     return storage[0..1];
 }
 
+pub const ExecutionReference = struct {
+    membership_id: tracking.Id,
+    set_id: tracking.Id,
+};
+
+/// IDs follow the expanded prescription in membership order. The first
+/// plan.steps.len references map execution order back to those stable IDs.
+/// The plan must borrow the accepted recommendation's exercise slice.
+pub fn instantiateExecution(
+    result: caudex.canonical.RecommendationResult,
+    plan: caudex.session_composer.execution.Plan,
+    catalog: []const caudex.canonical.Exercise,
+    input: RecommendationInstantiation,
+    storage: InstantiationStorage,
+    references: []ExecutionReference,
+    issues: []tracking.Issue,
+) WorkflowError!InstantiationResult {
+    const source = result.recommendation orelse
+        return reject(issues, issue_codes.invalid_recommendation, "Execution requires an accepted recommendation.");
+    if (!result.ok or plan.conflict != null or source.exercises.ptr != plan.source.exercises.ptr or
+        source.exercises.len != plan.source.exercises.len or catalog.len > tracking_protocol.max_catalog_entries)
+        return reject(issues, issue_codes.invalid_recommendation, "Execution must be feasible and belong to the accepted recommendation.");
+
+    const exercises = plan.recommendation.exercises;
+    const count = recommendationSetCount(exercises) orelse
+        return reject(issues, issue_codes.invalid_recommendation, "Execution exceeds workflow limits.");
+    if (count == 0 or count != plan.steps.len)
+        return reject(issues, issue_codes.invalid_recommendation, "Execution must cover every prescribed set.");
+    if (references.len < count) return error.SetBufferTooSmall;
+
+    var starts: [max_template_exercises]usize = undefined;
+    var next = [_]usize{0} ** max_template_exercises;
+    var offset: usize = 0;
+    var metric_count: usize = 0;
+    for (exercises, 0..) |exercise, i| {
+        starts[i] = offset;
+        offset += exercise.sets.len;
+        for (exercise.sets) |set| {
+            if (set.targetMetrics.len > tracking_protocol.max_metrics_per_set)
+                return reject(issues, issue_codes.invalid_metric, "Execution exceeds the target metric bound.");
+            for (set.targetMetrics) |metric| {
+                if (metric.value.amount.len > 64 or metric.value.unit.len > 16)
+                    return reject(issues, issue_codes.invalid_metric, "Invalid execution measurement.");
+            }
+            metric_count += set.targetMetrics.len;
+        }
+    }
+    if (storage.metrics.len < metric_count) return error.MetricBufferTooSmall;
+    var expanded = result;
+    expanded.recommendation = plan.recommendation;
+    const instantiated = try instantiateRecommendation(expanded, catalog, input, storage, issues);
+    if (instantiated == .rejected) return instantiated;
+
+    for (plan.steps, references[0..count]) |step, *reference| {
+        const i = step.exercise_index;
+        if (i >= exercises.len or step.set_index >= exercises[i].sets.len or step.set_index != next[i])
+            return reject(issues, issue_codes.invalid_recommendation, "Invalid execution membership or local set order.");
+        next[i] += 1;
+        const set = &storage.sets[starts[i] + step.set_index];
+        if (!tracking.validMetrics(set.target_metrics))
+            return reject(issues, issue_codes.invalid_metric, "Invalid execution target metrics.");
+        if (step.group) |group| {
+            set.group = .{
+                .id = tracking.Id.parse(group.id.bytes) catch
+                    return reject(issues, issue_codes.invalid_identifier, "Invalid execution group ID."),
+                .kind = switch (group.kind) {
+                    .superset, .antagonist_pair => .superset,
+                    .circuit, .giant_set => .circuit,
+                },
+            };
+        }
+        reference.* = .{ .membership_id = storage.exercises[i].id, .set_id = set.id };
+    }
+    return instantiated;
+}
+
 pub fn instantiateRecommendation(result: caudex.canonical.RecommendationResult, catalog: []const caudex.canonical.Exercise, input: RecommendationInstantiation, storage: InstantiationStorage, issues: []tracking.Issue) WorkflowError!InstantiationResult {
     const recommendation = if (result.ok) result.recommendation else null;
     if (recommendation == null) return reject(issues, issue_codes.invalid_recommendation, "The recommendation result has no accepted recommendation.");

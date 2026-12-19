@@ -6,6 +6,7 @@
 //! and planner provenance supplied by the caller.
 
 const std = @import("std");
+pub const execution = @import("execution.zig");
 const planning = @import("planning/root.zig");
 const model = @import("planning/problem.zig");
 const programming = @import("programming.zig");
@@ -30,6 +31,41 @@ pub const OwnedSession = struct {
     prescription: programming.OwnedRecommendation,
     impact: []const volume.Impact = &.{},
     realization: ?Realization = null,
+    hard_maximum_minutes: ?u16 = null,
+
+    /// Final feasibility gate after progression has resolved the actual sets.
+    /// The execution borrows this session and the caller's catalog and IDs.
+    pub fn finalizeExecution(
+        self: *const OwnedSession,
+        allocator: std.mem.Allocator,
+        options: execution.Options,
+        catalog: training.ExerciseCatalog,
+        policy: volume.CreditPolicy,
+        current: ?volume.State,
+    ) !execution.Owned {
+        var bounded = options;
+        if (self.hard_maximum_minutes) |minutes| {
+            const limit = @as(u64, minutes) * 60;
+            bounded.budget_seconds = @min(limit, options.budget_seconds orelse limit);
+        }
+        if (current) |state| {
+            if (state.muscles.len > volume.max_muscles) return error.InvalidExecution;
+            if (!state.policy_id.eql(policy.id) or state.policy_version != policy.version)
+                return error.VolumePolicyMismatch;
+        }
+        var result = try execution.build(allocator, self.prescription.recommendation, bounded);
+        errdefer result.deinit();
+        var projected = try result.plan.project(allocator, catalog, policy);
+        defer projected.deinit();
+        result.plan.impact = try result.arena.allocator().dupe(volume.Impact, projected.muscles);
+        if (current) |state| {
+            if (result.plan.conflict == null) {
+                if (volume.firstCapConflict(state, projected.muscles)) |cap|
+                    result.plan.conflict = .{ .volume_cap = cap };
+            }
+        }
+        return result;
+    }
 
     pub fn deinit(self: *OwnedSession) void {
         self.prescription.deinit();
@@ -147,7 +183,8 @@ pub fn compose(
         .infeasible => |failure| .{ .unsatisfiable = try ownInfeasible(backing_allocator, failure) },
         .search_exhausted => |failure| .{ .search_exhausted = try ownSearchExhausted(backing_allocator, failure) },
         .resolved => |resolved| {
-            const owned = try ownPlan(backing_allocator, resolved.plan, resolved.prescription);
+            var owned = try ownPlan(backing_allocator, resolved.plan, resolved.prescription);
+            owned.hard_maximum_minutes = problem.constraints.hard_maximum_minutes;
             const constrained = owned.plan.workload.omitted_optional_slot_count != 0;
             return if (constrained) .{ .constrained = owned } else .{ .successful = owned };
         },
@@ -857,6 +894,10 @@ fn ownPlan(
     return .{ .arena = arena, .plan = plan, .prescription = owned_prescription };
 }
 
+test {
+    _ = execution;
+}
+
 test "composer preserves mixed progression and returns a complete session" {
     const first = training.Exercise{ .id = try .parse("press") };
     const second = training.Exercise{ .id = try .parse("row") };
@@ -871,6 +912,12 @@ test "composer preserves mixed progression and returns a complete session" {
     switch (result) {
         .successful => |*session| {
             defer session.deinit();
+            var executed = try session.finalizeExecution(std.testing.allocator, .{
+                .exercises = &.{ .{}, .{} },
+                .budget_seconds = 1,
+            }, problem.catalog, .firstParty(), null);
+            defer executed.deinit();
+            try std.testing.expect(executed.plan.conflict.? == .time_budget);
             try std.testing.expectEqual(@as(usize, 2), session.plan.slots.len);
             try std.testing.expectEqual(@as(usize, 2), session.prescription.recommendation.exercises.len);
         },
@@ -908,6 +955,49 @@ test "composer constrains optional work without rewriting requested workload" {
     try std.testing.expectEqual(@as(u8, 2), session.plan.workload.target_slot_count);
     try std.testing.expectEqual(@as(u8, 1), session.plan.workload.composed_slot_count);
     try std.testing.expectEqualStrings("accessory-slot", session.plan.omitted_slots[0].slot_id.bytes);
+
+    var over = try session.finalizeExecution(std.testing.allocator, .{
+        .exercises = &.{.{ .setup_seconds = 1201 }},
+        .budget_seconds = 3600,
+    }, problem.catalog, .firstParty(), null);
+    defer over.deinit();
+    try std.testing.expectEqual(1200, over.plan.conflict.?.time_budget.available_seconds);
+
+    const muscle = try model.Id.parse("chest");
+    const policy = volume.CreditPolicy.firstParty();
+    const state = volume.State{
+        .scope = .all_history,
+        .policy_id = policy.id,
+        .policy_version = policy.version,
+        .contributions = &.{},
+        .muscles = &.{.{
+            .muscle_id = muscle,
+            .target = .{
+                .muscle_id = muscle,
+                .hard_cap = 0,
+                .source = .{ .kind = .program_template, .id = try .parse("template") },
+            },
+        }},
+    };
+    const catalog = training.ExerciseCatalog{ .exercises = &.{.{
+        .id = main.id,
+        .muscle_contributions = &.{.{ .muscle_id = muscle, .role = .primary }},
+    }} };
+    var capped = try session.finalizeExecution(std.testing.allocator, .{
+        .exercises = &.{.{}},
+        .rest = .time_saving,
+    }, catalog, policy, state);
+    defer capped.deinit();
+    try std.testing.expectEqual(capped.plan.impact.?[0].credit, capped.plan.conflict.?.volume_cap.proposed);
+    var mismatch = policy;
+    mismatch.version += 1;
+    try std.testing.expectError(error.VolumePolicyMismatch, session.finalizeExecution(
+        std.testing.allocator,
+        .{ .exercises = &.{.{}} },
+        catalog,
+        mismatch,
+        state,
+    ));
 }
 
 test "composer reports an unavailable required exercise as unsatisfiable" {

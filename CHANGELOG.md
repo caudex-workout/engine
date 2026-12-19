@@ -17,6 +17,11 @@ and releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Add [ordered session execution](docs/contracts/workflows-v1.md#ordered-execution-in-zig)
+  to the Zig composer and workflows. Generate movement ramps, schedule
+  grouped sets with overlapping recovery, check duration and credit, and
+  map steps to host-owned tracking IDs. Existing wire formats are unchanged.
+
 - Extend active workouts with pause, resume, abandonment, substitutions,
   set duplication and revision, grouped and segmented efforts, and notes.
   The original prescription survives edits and replay. Zig tracking contract

@@ -533,3 +533,152 @@ test "completion document counts sets across memberships before conversion" {
         }
     }
 }
+
+test "uneven circuit references execute each set once and match projected credit" {
+    const execution = caudex.session_composer.execution;
+    const working: caudex.canonical.SetRecommendation = .{ .kind = "working", .targetMetrics = &.{
+        .{ .code = "repetitions", .value = .{ .amount = "8", .unit = "count" } },
+    } };
+    var result = recommendation;
+    result.recommendation = .{ .exercises = &.{
+        .{ .exerciseId = "press", .sets = &.{ working, working } },
+        .{ .exerciseId = "row", .sets = &.{working} },
+        .{ .exerciseId = "squat", .sets = &.{ working, working, working } },
+    } };
+    const group_id: tracking.Id = try .parse("rounds");
+    const groups = [_]execution.Group{.{ .first = 0, .count = 3, .id = group_id, .kind = .circuit }};
+    var blocked = try execution.build(std.testing.allocator, result.recommendation.?, .{
+        .exercises = &.{ .{}, .{ .availability = .unavailable }, .{} },
+        .groups = &groups,
+    });
+    defer blocked.deinit();
+    try std.testing.expectEqual(1, blocked.plan.conflict.?.unavailable_station);
+    var owned = try execution.build(std.testing.allocator, result.recommendation.?, .{
+        .exercises = &.{ .{}, .{}, .{} },
+        .groups = &groups,
+    });
+    defer owned.deinit();
+    const movements = [_]caudex.canonical.Exercise{ .{ .id = "press" }, .{ .id = "row" }, .{ .id = "squat" } };
+    const input: workflows.RecommendationInstantiation = .{
+        .scope = scope,
+        .created_at = timestamp,
+        .accepted_recommendation_id = try .parse("accepted"),
+        .ids = .{
+            .workout_id = try .parse("circuit"),
+            .membership_ids = &.{ try .parse("a"), try .parse("b"), try .parse("c") },
+            .set_ids = &.{ try .parse("a1"), try .parse("a2"), try .parse("b1"), try .parse("c1"), try .parse("c2"), try .parse("c3") },
+        },
+    };
+    var exercises: [3]tracking.ExerciseMembership = undefined;
+    var sets: [6]tracking.TrackedSet = undefined;
+    var prescribed: [3]tracking.PrescribedExercise = undefined;
+    var targets: [6]tracking.PrescribedSet = undefined;
+    var metrics: [6]tracking.Metric = undefined;
+    var issues: [1]tracking.Issue = undefined;
+    var refs: [6]workflows.ExecutionReference = undefined;
+    const buffers = storage(&exercises, &sets, &prescribed, &targets, &metrics);
+    try std.testing.expectError(error.SetBufferTooSmall, workflows.instantiateExecution(result, owned.plan, &movements, input, buffers, refs[0..5], &issues));
+    const unavailable = try workflows.instantiateExecution(result, blocked.plan, &movements, input, buffers, &refs, &issues);
+    try std.testing.expectEqualStrings(workflows.issue_codes.invalid_recommendation, unavailable.rejected[0].code);
+    const mismatch = try workflows.instantiateExecution(recommendation, owned.plan, &movements, input, buffers, &refs, &issues);
+    try std.testing.expectEqualStrings(workflows.issue_codes.invalid_recommendation, mismatch.rejected[0].code);
+    var malformed = owned.plan;
+    var steps: [6]execution.Step = undefined;
+    @memcpy(&steps, owned.plan.steps);
+    steps[1] = steps[0];
+    malformed.steps = &steps;
+    const duplicate = try workflows.instantiateExecution(result, malformed, &movements, input, buffers, &refs, &issues);
+    try std.testing.expectEqualStrings(workflows.issue_codes.invalid_recommendation, duplicate.rejected[0].code);
+    var workout = (try workflows.instantiateExecution(result, owned.plan, &movements, input, buffers, &refs, &issues)).accepted;
+    try std.testing.expectEqualStrings("result-fingerprint", workout.provenance.?.recommendation.result_fingerprint);
+    var revisions: [6][3]tracking.ExerciseMembership = undefined;
+    var revised_sets: [6][3]tracking.TrackedSet = undefined;
+    for (refs, [_][]const u8{ "a1", "b1", "c1", "a2", "c2", "c3" }, 0..) |ref, expected, i| {
+        try std.testing.expectEqualStrings(expected, ref.set_id.bytes);
+        workout = (try tracking.completeSet(.{ .workouts = &.{workout} }, .{
+            .metadata = .{ .command_id = ref.set_id, .occurred_at = timestamp },
+            .scope = scope,
+            .workout_id = workout.id,
+            .expected_revision = workout.revision,
+            .membership_id = ref.membership_id,
+            .set_id = ref.set_id,
+            .actual_metrics = metrics[0..1],
+            .status = .completed,
+            .completed_at = timestamp,
+        }, &revisions[i], &revised_sets[i], &issues)).accepted.workout;
+    }
+    workout = (try tracking.endWorkout(.{ .workouts = &.{workout} }, .{ .complete = .{
+        .metadata = .{ .command_id = try .parse("finish"), .occurred_at = timestamp },
+        .scope = scope,
+        .workout_id = workout.id,
+        .expected_revision = workout.revision,
+        .completed_at = timestamp,
+    } }, &issues)).accepted.workout;
+    var movements_for_history: [3]caudex.training.Exercise = undefined;
+    for (workout.exercises, workout.prescription, &movements_for_history) |member, original, *movement| {
+        for (member.sets, original.sets) |set, target| {
+            try std.testing.expect(set.id.eql(target.set_id));
+            try std.testing.expectEqual(.completed, set.status);
+            try std.testing.expectEqual(.circuit, set.group.?.kind);
+            try std.testing.expect(set.group.?.id.eql(group_id));
+        }
+        movement.* = .{ .id = member.exercise_id, .muscle_contributions = &.{} };
+    }
+    movements_for_history[0].muscle_contributions = &.{.{ .muscle_id = try .parse("chest"), .role = .primary }};
+    movements_for_history[1].muscle_contributions = &.{.{ .muscle_id = try .parse("back"), .role = .primary }};
+    movements_for_history[2].muscle_contributions = &.{.{ .muscle_id = try .parse("quads"), .role = .primary }};
+    const history_catalog: caudex.training.ExerciseCatalog = .{ .exercises = &movements_for_history };
+    var history_exercises: [3]caudex.training.CompletedExercise = undefined;
+    var history_sets: [6]caudex.training.CompletedSet = undefined;
+    const history = try workflows.completeForHistory(workout, history_catalog, &history_exercises, &history_sets, &issues);
+    const policy = caudex.volume.CreditPolicy.firstParty();
+    var actual = try caudex.volume.calculate(std.testing.allocator, .{
+        .catalog = history_catalog,
+        .history = .{ .workouts = &.{history.accepted} },
+        .policy = policy,
+    });
+    defer actual.deinit();
+    var projected = try owned.plan.project(std.testing.allocator, history_catalog, policy);
+    defer projected.deinit();
+    try std.testing.expectEqual(3, projected.muscles.len);
+    for (projected.muscles) |impact| {
+        try std.testing.expectEqual(impact.credit, actual.state.find(impact.muscle_id).?.completed_credit);
+    }
+}
+
+test "execution preserves generated ramp targets and host IDs around optional memberships" {
+    var owned = try caudex.session_composer.execution.build(std.testing.allocator, recommendation.recommendation.?, .{
+        .exercises = &.{.{ .demand = .moderate }},
+        .mobility = .{ .exercise_id = try .parse("reach"), .seconds = 30 },
+        .cooldown = .{ .exercise_id = try .parse("walk"), .seconds = 60 },
+    });
+    defer owned.deinit();
+    const movements = [_]caudex.canonical.Exercise{ .{ .id = "reach" }, .{ .id = "squat" }, .{ .id = "walk" } };
+    var members: [3]tracking.ExerciseMembership = undefined;
+    var sets: [4]tracking.TrackedSet = undefined;
+    var prescribed: [3]tracking.PrescribedExercise = undefined;
+    var targets: [4]tracking.PrescribedSet = undefined;
+    var metrics: [5]tracking.Metric = undefined;
+    var issues: [1]tracking.Issue = undefined;
+    var refs: [4]workflows.ExecutionReference = undefined;
+    const workout = (try workflows.instantiateExecution(recommendation, owned.plan, &movements, .{
+        .scope = scope,
+        .created_at = timestamp,
+        .accepted_recommendation_id = try .parse("accepted"),
+        .ids = .{
+            .workout_id = try .parse("workout"),
+            .membership_ids = &.{ try .parse("first"), try .parse("main"), try .parse("last") },
+            .set_ids = &.{ try .parse("prep"), try .parse("ramp"), try .parse("work"), try .parse("end") },
+        },
+    }, storage(&members, &sets, &prescribed, &targets, &metrics), &refs, &issues)).accepted;
+    try std.testing.expectEqualStrings("mobility", workout.exercises[0].sets[0].kind.bytes);
+    try std.testing.expectEqualStrings("cooldown", workout.exercises[2].sets[0].kind.bytes);
+    try std.testing.expectEqualStrings("main", refs[1].membership_id.bytes);
+    try std.testing.expectEqualStrings("ramp", refs[1].set_id.bytes);
+    try std.testing.expectEqualStrings("work", refs[2].set_id.bytes);
+    const main = workout.prescription[1].sets;
+    try std.testing.expectEqualStrings("warmup", main[0].kind.bytes);
+    try std.testing.expectEqualStrings("working", main[1].kind.bytes);
+    try std.testing.expectEqual(.lb, main[0].target_metrics[1].value.unit);
+    try std.testing.expectEqual(18500, main[1].target_metrics[0].value.value.mantissa);
+}

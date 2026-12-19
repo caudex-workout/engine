@@ -352,3 +352,17 @@ test "invalid work storage limits and arithmetic overflow are explicit" {
         ),
     );
 }
+
+/// Recovery deadlines share one timeline. Setup, travel and other efforts
+/// consume recovery time. A round break can overlap all three.
+pub const Timeline = struct {
+    elapsed: u64 = 0,
+    round_ready: u64 = 0,
+
+    pub fn advance(self: *Timeline, overhead: u64, ready: u64, active: u64) EstimateError!u64 {
+        const arrival = try checkedAdd(self.elapsed, overhead);
+        const start = @max(arrival, ready, self.round_ready);
+        self.elapsed = try checkedAdd(start, active);
+        return start - arrival;
+    }
+};
