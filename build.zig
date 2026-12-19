@@ -57,6 +57,7 @@ fn repositoryTestAssets(b: *std.Build) *std.Build.Module {
         "schemas/v0/evaluation-result.schema.json",                       "schemas/methodologies/double-progression-config-v1.schema.json",
         "schemas/methodologies/double-progression-state-v1.schema.json",  "schemas/methodologies/rpe-top-set-backoff-config-v1.schema.json",
         "schemas/methodologies/rpe-top-set-backoff-state-v1.schema.json", "src/progression/policy.zig",
+        "fixtures/tracking/edit-session-v1.json",
     };
     for (paths) |path| _ = files.addCopyFile(b.path(path), path);
     const source = files.add("root.zig",
@@ -112,6 +113,7 @@ fn repositoryTestAssets(b: *std.Build) *std.Build.Module {
         \\pub const rpe_state = @embedFile("fixtures/methodologies/rpe-top-set-backoff-state-v1.json");
         \\pub const double_progression_conformance = @embedFile("fixtures/methodologies/double-progression-conformance-v1.json");
         \\pub const tracking_start = @embedFile("fixtures/tracking/start-workout-v1.json");
+        \\pub const tracking_edit_session = @embedFile("fixtures/tracking/edit-session-v1.json");
         \\pub const tracking_snapshot = @embedFile("fixtures/tracking/snapshot-v1.json");
         \\pub const tracking_rejected_batch = @embedFile("fixtures/tracking/rejected-batch-v1.json");
         \\pub const squat_day = @embedFile("fixtures/templates/squat-day-v1.json");
@@ -403,6 +405,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "caudex", .module = module },
             .{ .name = "caudex_tracking", .module = tracking_module },
+            .{ .name = "caudex_tracking_protocol", .module = tracking_protocol_module },
             .{ .name = "caudex_workflows", .module = workflows_module },
         },
     });
@@ -1005,7 +1008,7 @@ pub fn build(b: *std.Build) void {
     cli_version.addArg("version");
     cli_version.expectStdOutEqual(
         "caudex 0.1.0\nengine: 0.1.0 (schema 1)\npersistence contract: 5\n" ++
-            "tracking contract: 6\nsqlite adapter: 0.1.0 (schema 1-13)\n",
+            "tracking contract: 7\nsqlite adapter: 0.1.0 (schema 1-14)\n",
     );
 
     const cli_database_human = b.addRunArtifact(cli);
@@ -1015,8 +1018,8 @@ pub fn build(b: *std.Build) void {
         \\Database: :memory:
         \\Kind: memory
         \\Adapter version: 0.1.0
-        \\Schema version: 13
-        \\Supported schema: 1-13
+        \\Schema version: 14
+        \\Supported schema: 1-14
         \\Compatibility: current
         \\
     );
@@ -1034,8 +1037,8 @@ pub fn build(b: *std.Build) void {
     cli_database_json.expectStdOutEqual(
         "{\"schemaVersion\":1,\"kind\":\"caudex.database.info\",\"data\":{" ++
             "\"databasePath\":\":memory:\",\"databaseKind\":\"memory\"," ++
-            "\"adapterVersion\":\"0.1.0\",\"databaseSchemaVersion\":13," ++
-            "\"minimumSchemaVersion\":1,\"latestSchemaVersion\":13," ++
+            "\"adapterVersion\":\"0.1.0\",\"databaseSchemaVersion\":14," ++
+            "\"minimumSchemaVersion\":1,\"latestSchemaVersion\":14," ++
             "\"compatibility\":\"current\"}}\n",
     );
 
@@ -1083,8 +1086,8 @@ pub fn build(b: *std.Build) void {
         "{\"schemaVersion\":1,\"kind\":\"caudex.database.info\",\"data\":{" ++
             "\"databasePath\":\".zig-cache/cwe112-broken-pipe.sqlite\"," ++
             "\"databaseKind\":\"file\",\"adapterVersion\":\"0.1.0\"," ++
-            "\"databaseSchemaVersion\":13,\"minimumSchemaVersion\":1," ++
-            "\"latestSchemaVersion\":13,\"compatibility\":\"current\"}}\n",
+            "\"databaseSchemaVersion\":14,\"minimumSchemaVersion\":1," ++
+            "\"latestSchemaVersion\":14,\"compatibility\":\"current\"}}\n",
     );
 
     const cli_workout_start_test = namedSystemCommand(b, "CLI workout start", &.{

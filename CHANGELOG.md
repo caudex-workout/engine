@@ -17,6 +17,13 @@ and releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Extend active workouts with pause, resume, abandonment, substitutions,
+  set duplication and revision, grouped and segmented efforts, and notes.
+  The original prescription survives edits and replay. Zig tracking contract
+  7 adds command and status tags. Tracking JSON v1 retains existing documents.
+  SQLite migration 014 stores lifecycle details. Upgrade readers before
+  writing the new statuses. See [tracking v1](docs/contracts/tracking-v1.md).
+
 - Add Zig `programs.schedule` continuations for missed, moved, shortened and
   extra sessions. Preserve occurrence identity across dates, recompose with
   temporary availability and check history before accepting advancement.

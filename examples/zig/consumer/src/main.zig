@@ -81,7 +81,7 @@ pub fn main() !void {
         return error.UnsupportedPersistenceContract;
     if (caudex_persistence.canonical != caudex.canonical)
         return error.PersistenceUsesDifferentCanonicalContract;
-    if (caudex_tracking.contract_version != 6)
+    if (caudex_tracking.contract_version != 7)
         return error.UnsupportedTrackingContract;
     if (caudex_portable.schema_version != 1)
         return error.UnsupportedPortableSchema;

@@ -464,6 +464,30 @@ await highLevel.completeSet({
   setId: firstSet.id,
   actual: firstSet.targetMetrics ?? [],
 });
+const pausing = highLevel.pause();
+let overlapRejected = false;
+try {
+  await highLevel.annotate({ notes: "overlap" });
+} catch (error) {
+  overlapRejected = error instanceof Error && error.message.includes("pending workout change");
+}
+await pausing;
+if (!overlapRejected) throw new Error("concurrent edit replaced the pending pause");
+const paused = await caudex.workflows.reloadActiveWorkout({
+  hostScopeKey: "scope-high-level", workoutId: highLevel.workout.id, catalog: request.catalog,
+});
+if (paused?.workout.status !== "paused") throw new Error("paused revision was lost on reload");
+await paused.resume();
+await paused.annotate({ notes: "resumed", extensions: [{ namespace: "host.display", value: "blue" }] });
+let staleRejected = false;
+try {
+  await highLevel.resume();
+} catch (error) {
+  staleRejected = error instanceof Error && error.message.includes("revision conflict");
+}
+if (!staleRejected || highLevel.workout.status !== "paused" || highLevel.workout.revision !== 3) {
+  throw new Error("failed persistence advanced a stale handle");
+}
 const programWorkout = await program.startWorkout(programResult, { acceptedRecommendationId: "accepted-program" });
 const programSet = programWorkout.workout.exercises?.[0]?.sets?.[0];
 if (!programSet) throw new Error("program did not instantiate its recommendation");
@@ -476,7 +500,7 @@ const reloaded = await caudex.workflows.reloadActiveWorkout({
   workoutId: highLevel.workout.id,
   catalog: request.catalog,
 });
-if (!reloaded || reloaded.workout.revision !== 2) {
+if (!reloaded || reloaded.workout.revision !== 5 || reloaded.workout.annotations?.notes !== "resumed") {
   throw new Error("high-level active workout did not persist and reload with its revision");
 }
 for (const membership of reloaded.workout.exercises ?? []) {
@@ -552,6 +576,35 @@ const batch = caudex.applyTrackingBatch(batchRequest);
 if (!batch.applied || batch.snapshot.workouts?.[0]?.revision !== 2) {
   throw new Error("atomic tracking batch did not return the final snapshot");
 }
+const edit = (expectedRevision: number) => ({
+  metadata: { commandId: `edit-${expectedRevision}`, occurredAt: "2026-08-04T12:02:00Z" },
+  scope: { hostScopeKey: "scope-1" }, workoutId: "workout-1", expectedRevision,
+});
+const target = { membershipId: "membership-1", setId: "drop-1" };
+const actualMetrics = [{ code: "load", value: { amount: "50", unit: "kg" } }];
+const logged = caudex.applyTrackingBatch({
+  schemaVersion: 1, snapshot: batch.snapshot, commands: [
+    { addSet: { ...edit(2), ...target, kind: "drop_set", anchor: { end: {} }, group: { id: "g", kind: "circuit" } } },
+    { completeSet: { ...edit(3), ...target, status: "partial", actualMetrics, completedAt: "2026-08-04T12:02:00Z",
+      effort: { side: "left", segments: [{ actualMetrics }, { actualMetrics }] } } },
+    startRequest.command,
+  ],
+});
+const restoredSet = logged.snapshot.workouts?.[0]?.exercises?.[0]?.sets?.[0];
+const startOutcome = logged.outcomes[2];
+if (!logged.applied || !("accepted" in startOutcome) || startOutcome.accepted.workout.revision !== 1 ||
+    logged.snapshot.workouts?.[0]?.revision !== 4 ||
+    restoredSet?.effort?.segments?.length !== 2 || restoredSet.group?.kind !== "circuit") {
+  throw new Error("replaying start lost recorded work or segment details");
+}
+const abandoned = caudex.applyTrackingCommand({
+  schemaVersion: 1, snapshot: logged.snapshot, command: { abandonWorkout: edit(4) },
+});
+if (abandoned.snapshot.workouts?.[0]?.status !== "abandoned" ||
+    abandoned.snapshot.workouts[0].exercises?.[0]?.sets?.[0]?.effort?.side !== "left") {
+  throw new Error("abandonment lost the recorded effort");
+}
+
 
 const templateInstantiation: TemplateInstantiationRequest = {
   schemaVersion: 1,

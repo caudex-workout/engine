@@ -583,7 +583,11 @@ export class IndexedDbPersistenceAdapter
       programOccurrences: programOccurrences.filter((row) => row.key.hostScopeKey === scope)
         .sort((left, right) => portableCompare(left.key.instanceId, right.key.instanceId) || portableCompare(left.key.occurrenceId, right.key.occurrenceId))
         .map((row) => ({ hostScopeKey: scope, occurrence: structuredClone(row.occurrence) })),
-      activeWorkouts: active.filter((row) => row.hostScopeKey === scope)
+      activeWorkouts: active.filter((row) => {
+        if (row.hostScopeKey !== scope) return false;
+        const status = row.snapshot.workouts?.find((workout) => workout.id === row.workoutId)?.status;
+        return status === "active" || status === "paused";
+      })
         .sort((left, right) => {
           const athlete = portableCompare(left.athleteId ?? left.snapshot.workouts?.find((workout) => workout.id === left.workoutId)?.scope.athleteId ?? "", right.athleteId ?? right.snapshot.workouts?.find((workout) => workout.id === right.workoutId)?.scope.athleteId ?? "");
           return athlete || portableCompare(left.workoutId, right.workoutId);
@@ -804,8 +808,8 @@ function validatePortableRequest(input: PortableImportRequest): PortableImportPl
     const workouts = record.snapshot.workouts ?? [];
     const workout = workouts[0];
     if (workouts.length !== 1 || workout?.id !== record.workoutId || workout.scope.hostScopeKey !== record.hostScopeKey ||
-        (workout.scope.athleteId ?? undefined) !== (record.athleteId ?? undefined) || workout.status !== "active")
-      add("portable.active_workout_inconsistent", "/document/activeWorkouts", "An active-workout record must contain exactly its matching active workout and scope.");
+        (workout.scope.athleteId ?? undefined) !== (record.athleteId ?? undefined) || (workout.status !== "active" && workout.status !== "paused"))
+      add("portable.active_workout_inconsistent", "/document/activeWorkouts", "An active-workout record must contain exactly its matching active or paused workout and scope.");
     for (const candidate of workouts) for (const exercise of candidate.exercises ?? [])
       if (!exerciseKeys.has(`${record.hostScopeKey}\0${exercise.exerciseId}`)) add("portable.catalog_reference_missing", "/document/activeWorkouts", "An active workout exercise has no catalog reference or embedded custom exercise.");
     for (const candidate of workouts) if (!isSafeRevision(candidate.revision)) add("portable.revision_invalid", "/document/activeWorkouts", "An active-workout revision must be a non-negative safe integer.");
@@ -820,6 +824,7 @@ function validatePortableRequest(input: PortableImportRequest): PortableImportPl
   };
   for (const record of collections.activeWorkouts) for (const workout of record.snapshot.workouts ?? []) for (const exercise of workout.exercises ?? []) for (const set of exercise.sets ?? []) {
     validateMetrics(set.targetMetrics, "/document/activeWorkouts"); validateMetrics(set.actualMetrics, "/document/activeWorkouts");
+    for (const segment of set.effort?.segments ?? []) validateMetrics(segment.actualMetrics, "/document/activeWorkouts");
   }
   for (const record of collections.completedWorkouts) {
     if (!validTimestamp(record.workout.startedAt) || !validTimestamp(record.workout.completedAt)) add("portable.timestamp_invalid", "/document/completedWorkouts", "A completed workout timestamp is invalid.");

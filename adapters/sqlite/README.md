@@ -69,7 +69,10 @@ explicit units. Accepted set commands store idempotency receipts in the same
 transaction; payload reuse conflicts and rejected transitions do not mutate
 the workout.
 
-Workout completion and broader history queries remain later capabilities.
+`completeWorkout` and `cancelWorkout` persist terminal decisions. Only completed
+workouts are returned by `listHistory` and `lastPerformance`. A `correctSet`
+command replaces the recorded performance, including any side or segment
+details, while keeping the set's group and duplication lineage.
 
 Schema version 11 adds the compositional programming portable records. Accepted
 program recommendations retain their complete canonical provenance, while
@@ -96,6 +99,23 @@ canonical JSON, definition fingerprints, and revision columns are verified
 when rows are loaded. Portable export and import preserve all three record
 kinds in definition-instance-occurrence dependency order, including custom
 definitions and active planning state.
+
+Schema version 14 adds optional workout, membership, and set metadata. Existing
+rows have no annotations, substitution or duplication lineage, group, or effort
+details until written. `pauseWorkout`, `resumeWorkout`, `abandonWorkout`,
+`swapExercise`, `duplicateSet`, `reviseSet`, and `annotate` use the same revision
+checks and atomic receipt writes as other tracking operations. The original
+prescription and provenance remain available alongside current targets and
+actuals after each edit and after reopening the database.
+
+Paused workouts remain selectable and travel with active workouts through
+portable export and import. Abandoned workouts remain readable by ID and are
+excluded from active selection and completed history. A retry of a start
+command returns its original receipt without restoring that earlier state.
+Other workout mutations replay the current persisted workout without applying
+the edit again. A command ID belongs to one operation within its host and
+athlete scope. Portable v1 transfers start receipts only. After a transfer,
+the expected revision still protects the imported state against stale edits.
 
 ## SQL and concurrency
 

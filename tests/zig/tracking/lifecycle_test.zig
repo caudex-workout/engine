@@ -544,3 +544,140 @@ fn expectCatalogRejected(result: tracking.CatalogCommandResult, code: []const u8
         .rejected => |rejected| try std.testing.expectEqualStrings(code, rejected.issues[0].code),
     }
 }
+
+test "pause freezes edits, permits abandonment and never reopens terminal sessions" {
+    var issues: [1]tracking.Issue = undefined;
+    const start = (try tracking.startWorkout(.{}, command, &issues)).accepted;
+    var edit: tracking.SessionCommand = .{
+        .metadata = metadata("pause"),
+        .scope = scope,
+        .workout_id = command.workout_id,
+        .expected_revision = 1,
+    };
+    const paused = (try tracking.applyCommand(.{ .workouts = &.{start.workout} }, .{ .pause_workout = edit }, &.{}, &.{}, &issues)).accepted.workout;
+    const snapshot: tracking.LifecycleSnapshot = .{ .workouts = &.{paused} };
+    var selected: [1]tracking.Workout = undefined;
+    const active = try tracking.selectActiveWorkouts(snapshot, .{ .scope = scope, .max_results = 1 }, &selected);
+    try std.testing.expectEqual(.paused, active.one.status);
+    try expectRejectedCode(try tracking.applyCommand(snapshot, .{ .resume_workout = edit }, &.{}, &.{}, &issues), tracking.issue_codes.revision_conflict);
+    edit.expected_revision = 2;
+    try expectRejectedCode(try tracking.applyCommand(snapshot, .{ .pause_workout = edit }, &.{}, &.{}, &issues), tracking.issue_codes.workout_not_active);
+    edit.metadata = metadata("abandon");
+    const ended = (try tracking.applyCommand(snapshot, .{ .abandon_workout = edit }, &.{}, &.{}, &issues)).accepted.workout;
+    try std.testing.expectEqual(.abandoned, ended.status);
+    try std.testing.expectEqual(3, ended.revision);
+    try std.testing.expectEqualStrings(edit.metadata.occurred_at.bytes, ended.completed_at.?.bytes);
+    edit.expected_revision = 3;
+    for ([_]tracking.WorkoutStatus{ .abandoned, .completed, .cancelled }) |status| {
+        var terminal = ended;
+        terminal.status = status;
+        const final: tracking.LifecycleSnapshot = .{ .workouts = &.{terminal} };
+        try expectRejectedCode(try tracking.applyCommand(final, .{ .resume_workout = edit }, &.{}, &.{}, &issues), tracking.issue_codes.workout_not_active);
+        try expectRejectedCode(try tracking.applyCommand(final, .{ .abandon_workout = edit }, &.{}, &.{}, &issues), tracking.issue_codes.workout_not_active);
+    }
+}
+
+test "annotation and nested effort limits are enforced in bytes and counts" {
+    const notes = "n" ** 4097;
+    const value = "x" ** 1025;
+    const key = "org." ++ "a" ** 125;
+    for (0..3) |i| {
+        const annotations: tracking.Annotations = .{
+            .notes = notes[0 .. 4095 + i],
+            .extensions = &.{.{ .namespace = key[0 .. 127 + i], .value = value[0 .. 1023 + i] }},
+        };
+        try std.testing.expectEqual(i < 2, tracking.validAnnotations(annotations));
+    }
+    var extensions: [17]tracking.Extension = undefined;
+    var keys: [17][12]u8 = undefined;
+    for (&extensions, 0..) |*entry, i| entry.* = .{ .namespace = try std.fmt.bufPrint(&keys[i], "org.{d}", .{i}), .value = "" };
+    for (15..18) |n| try std.testing.expectEqual(n <= 16, tracking.validAnnotations(.{ .extensions = extensions[0..n] }));
+    extensions[1] = extensions[0];
+    try std.testing.expect(!tracking.validAnnotations(.{ .extensions = extensions[0..2] }));
+    try std.testing.expect(!tracking.validAnnotations(.{ .extensions = &.{.{ .namespace = "unscoped", .value = "" }} }));
+    const distance: tracking.Metric = .{ .code = .{ .bytes = "distance" }, .value = .{ .value = .{ .mantissa = 100, .scale = 0 }, .unit = .m } };
+    const segments = [_]tracking.Segment{.{ .actual_metrics = &.{distance} }} ** 17;
+    for (15..18) |n| try std.testing.expectEqual(n <= 16, tracking.validEffort(.{ .segments = segments[0..n] }));
+    var wrong = distance;
+    wrong.value.unit = .s;
+    try std.testing.expect(!tracking.validEffort(.{ .segments = &.{.{ .actual_metrics = &.{wrong} }} }));
+}
+
+test "duplicate copies only prescription, respects capacity and rejects stale or recorded edits" {
+    const metric: tracking.Metric = .{ .code = .{ .bytes = "repetitions" }, .value = .{ .value = .{ .mantissa = 6, .scale = 0 }, .unit = .count } };
+    const source: tracking.TrackedSet = .{
+        .id = .{ .bytes = "original" },
+        .kind = .{ .bytes = "myoreps" },
+        .group = .{ .id = .{ .bytes = "g" }, .kind = .circuit },
+        .target_metrics = &.{metric},
+        .actual_metrics = &.{metric},
+        .status = .failed,
+        .effort = .{ .side = .right },
+        .recorded_at = command.started_at,
+    };
+    const member: tracking.ExerciseMembership = .{
+        .id = .{ .bytes = "m" },
+        .exercise_id = .{ .bytes = "press" },
+        .sets = &.{source},
+    };
+    const workout: tracking.Workout = .{
+        .id = command.workout_id,
+        .scope = scope,
+        .started_at = command.started_at,
+        .revision = 5,
+        .status = .active,
+        .exercises = &.{member},
+    };
+    const snapshot: tracking.LifecycleSnapshot = .{
+        .workouts = &.{workout},
+        .exercise_catalog = &.{.{ .exercise_id = .{ .bytes = "row" }, .availability = .active }},
+    };
+    var issues: [1]tracking.Issue = undefined;
+    var members: [1]tracking.ExerciseMembership = undefined;
+    var sets: [tracking.max_sets_per_exercise]tracking.TrackedSet = undefined;
+    const duplicate: tracking.Command = .{ .duplicate_set = .{
+        .metadata = metadata("copy"),
+        .scope = scope,
+        .workout_id = workout.id,
+        .expected_revision = 5,
+        .membership_id = member.id,
+        .set_id = source.id,
+        .new_set_id = .{ .bytes = "copy" },
+        .anchor = .end,
+    } };
+    const swap: tracking.Command = .{ .swap_exercise = .{
+        .metadata = metadata("swap"),
+        .scope = scope,
+        .workout_id = workout.id,
+        .expected_revision = 5,
+        .membership_id = member.id,
+        .exercise_id = .{ .bytes = "row" },
+    } };
+    try expectRejectedCode(try tracking.applyCommand(snapshot, swap, &members, &sets, &issues), tracking.issue_codes.invalid_set_transition);
+    const copied = (try tracking.applyCommand(snapshot, duplicate, &members, &sets, &issues)).accepted.workout;
+    const copy = copied.exercises[0].sets[1];
+    try std.testing.expectEqual(.open, copy.status);
+    try std.testing.expect(copy.effort == null and copy.recorded_at == null and copy.actual_metrics.len == 0);
+    try std.testing.expectEqual(.circuit, copy.group.?.kind);
+    try std.testing.expect(copy.duplicated_from.?.eql(source.id));
+    try std.testing.expectEqual(6, copy.target_metrics[0].value.value.mantissa);
+    try expectRejectedCode(try tracking.applyCommand(.{ .workouts = &.{copied} }, duplicate, &.{}, &.{}, &issues), tracking.issue_codes.revision_conflict);
+    try std.testing.expectEqual(.failed, copied.exercises[0].sets[0].status);
+
+    var full: [tracking.max_sets_per_exercise]tracking.TrackedSet = undefined;
+    var ids: [full.len][8]u8 = undefined;
+    for (&full, 0..) |*set, i| {
+        set.* = .{ .id = .{ .bytes = try std.fmt.bufPrint(&ids[i], "s{d}", .{i}) }, .kind = source.kind };
+    }
+    full[0] = source;
+    var large_member = member;
+    var large = workout;
+    for (full.len - 2..full.len + 1) |n| {
+        large_member.sets = full[0..n];
+        large.exercises = &.{large_member};
+        const result = try tracking.applyCommand(.{ .workouts = &.{large} }, duplicate, &members, &sets, &issues);
+        if (n == full.len) {
+            try expectRejectedCode(result, tracking.issue_codes.workout_limit_exceeded);
+        } else try std.testing.expectEqual(n + 1, result.accepted.workout.exercises[0].sets.len);
+    }
+}

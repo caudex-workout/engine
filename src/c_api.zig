@@ -1565,6 +1565,7 @@ fn trackingSnapshotStorage(allocator: std.mem.Allocator) error{OutOfMemory}!trac
         .workouts = allocator.alloc(tracking.Workout, tracking_protocol.max_workouts) catch return error.OutOfMemory,
         .receipts = allocator.alloc(tracking.StartReceipt, tracking_protocol.max_workouts) catch return error.OutOfMemory,
         .exercises = allocator.alloc(tracking.ExerciseMembership, tracking_workspace_items) catch return error.OutOfMemory,
+        .segments = allocator.alloc(tracking.Segment, tracking_workspace_items) catch return error.OutOfMemory,
         .sets = allocator.alloc(tracking.TrackedSet, tracking_workspace_items) catch return error.OutOfMemory,
         .metrics = allocator.alloc(tracking.Metric, tracking_workspace_items) catch return error.OutOfMemory,
         .prescription_exercises = allocator.alloc(tracking.PrescribedExercise, tracking_workspace_items) catch return error.OutOfMemory,
@@ -1580,6 +1581,7 @@ fn wireResultStorage(allocator: std.mem.Allocator) error{OutOfMemory}!tracking_p
             .workouts = allocator.alloc(tracking_protocol.TrackedWorkout, tracking_protocol.max_workouts + tracking_protocol.max_commands_per_batch) catch return error.OutOfMemory,
             .receipts = allocator.alloc(tracking_protocol.StartReceipt, tracking_protocol.max_workouts + tracking_protocol.max_commands_per_batch) catch return error.OutOfMemory,
             .exercises = allocator.alloc(tracking_protocol.ExerciseMembership, tracking_workspace_items) catch return error.OutOfMemory,
+            .segments = allocator.alloc(tracking_protocol.Segment, tracking_workspace_items) catch return error.OutOfMemory,
             .sets = allocator.alloc(tracking_protocol.TrackedSet, tracking_workspace_items) catch return error.OutOfMemory,
             .metrics = allocator.alloc(canonical.Metric, tracking_workspace_items) catch return error.OutOfMemory,
             .amountBytes = allocator.alloc([64]u8, tracking_workspace_items) catch return error.OutOfMemory,
@@ -1610,8 +1612,9 @@ fn executeTrackingCommand(runtime: *Runtime, input: []const u8, out: *OwnedBuffe
     defer arena.deinit();
     const allocator = arena.allocator();
     const snapshot = tracking_protocol.snapshotToDomain(document.value.snapshot, try trackingSnapshotStorage(allocator)) catch return error.InvalidRequest;
-    const metric_storage = allocator.alloc(tracking.Metric, tracking_protocol.max_metrics_per_set) catch return error.OutOfMemory;
-    const command = tracking_protocol.commandToDomain(document.value.command, metric_storage) catch return error.InvalidRequest;
+    const metric_storage = allocator.alloc(tracking.Metric, tracking_workspace_items) catch return error.OutOfMemory;
+    const segments = allocator.alloc(tracking.Segment, tracking.max_segments_per_set) catch return error.OutOfMemory;
+    const command = tracking_protocol.commandToDomainWithSegments(document.value.command, metric_storage, segments) catch return error.InvalidRequest;
     const batch = tracking.applyAtomicBatch(snapshot, &.{command}, .{
         .workouts = allocator.alloc(tracking.Workout, tracking_protocol.max_workouts + 1) catch return error.OutOfMemory,
         .start_receipts = allocator.alloc(tracking.StartReceipt, tracking_protocol.max_workouts + 1) catch return error.OutOfMemory,
@@ -1641,7 +1644,8 @@ fn executeTrackingBatch(runtime: *Runtime, input: []const u8, out: *OwnedBuffer)
     const snapshot = tracking_protocol.snapshotToDomain(document.value.snapshot, try trackingSnapshotStorage(allocator)) catch return error.InvalidRequest;
     const commands = allocator.alloc(tracking.Command, document.value.commands.len) catch return error.OutOfMemory;
     const metrics = allocator.alloc(tracking.Metric, tracking_workspace_items) catch return error.OutOfMemory;
-    const converted = tracking_protocol.batchCommandsToDomain(document.value.commands, commands, metrics) catch return error.InvalidRequest;
+    const segments = allocator.alloc(tracking.Segment, tracking_workspace_items) catch return error.OutOfMemory;
+    const converted = tracking_protocol.batchCommandsToDomainWithSegments(document.value.commands, commands, metrics, segments) catch return error.InvalidRequest;
     const result = tracking.applyAtomicBatch(snapshot, converted, .{
         .workouts = allocator.alloc(tracking.Workout, tracking_protocol.max_workouts + tracking_protocol.max_commands_per_batch) catch return error.OutOfMemory,
         .start_receipts = allocator.alloc(tracking.StartReceipt, tracking_protocol.max_workouts + tracking_protocol.max_commands_per_batch) catch return error.OutOfMemory,

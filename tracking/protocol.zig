@@ -11,8 +11,8 @@ pub const schema_version: u32 = 1;
 pub const max_commands_per_batch: usize = 128;
 pub const max_workouts: usize = 256;
 pub const max_catalog_entries: usize = 4096;
-pub const max_exercises_per_workout: usize = 128;
-pub const max_sets_per_exercise: usize = 256;
+pub const max_exercises_per_workout: usize = tracking.max_exercises_per_workout;
+pub const max_sets_per_exercise: usize = tracking.max_sets_per_exercise;
 pub const max_metrics_per_set: usize = 32;
 pub const max_tags_per_exercise: usize = 32;
 pub const max_issues_per_result: usize = 128;
@@ -23,7 +23,7 @@ pub const Limits = struct {
     max_commands: usize = max_commands_per_batch,
 };
 
-pub const WorkoutStatus = enum { active, completed, cancelled };
+pub const WorkoutStatus = enum { active, completed, cancelled, paused, abandoned };
 pub const SetStatus = enum { open, completed, partial, failed, skipped };
 pub const IssueCategory = enum { validation, not_found, conflict };
 pub const IssueSeverity = enum { warning, @"error" };
@@ -39,7 +39,24 @@ pub const CommandMetadata = struct {
     occurredAt: []const u8,
 };
 
+pub const Group = struct {
+    id: []const u8,
+    kind: tracking.GroupKind,
+};
+
+pub const Segment = struct {
+    actualMetrics: []const caudex.canonical.Metric,
+};
+
+pub const Effort = struct {
+    side: ?tracking.Side = null,
+    segments: []const Segment = &.{},
+};
+
 pub const TrackedSet = struct {
+    group: ?Group = null,
+    effort: ?Effort = null,
+    duplicatedFrom: ?[]const u8 = null,
     id: []const u8,
     kind: []const u8,
     targetMetrics: []const caudex.canonical.Metric = &.{},
@@ -49,6 +66,8 @@ pub const TrackedSet = struct {
 };
 
 pub const ExerciseMembership = struct {
+    substitutedFrom: ?[]const u8 = null,
+    annotations: ?tracking.Annotations = null,
     id: []const u8,
     exerciseId: []const u8,
     sets: []const TrackedSet = &.{},
@@ -108,6 +127,7 @@ pub const Provenance = union(enum) {
 };
 
 pub const TrackedWorkout = struct {
+    annotations: ?tracking.Annotations = null,
     id: []const u8,
     scope: Scope,
     revision: u64,
@@ -187,6 +207,7 @@ pub const ReorderExercise = struct {
 };
 
 pub const AddSet = struct {
+    group: ?Group = null,
     metadata: CommandMetadata,
     scope: Scope,
     workoutId: []const u8,
@@ -208,6 +229,7 @@ pub const SetRevision = struct {
 };
 
 pub const CompleteSet = struct {
+    effort: ?Effort = null,
     metadata: CommandMetadata,
     scope: Scope,
     workoutId: []const u8,
@@ -247,6 +269,55 @@ pub const CompleteWorkout = struct {
     completedAt: []const u8,
 };
 
+pub const CancelWorkout = struct {
+    metadata: CommandMetadata,
+    scope: Scope,
+    workoutId: []const u8,
+    expectedRevision: u64,
+    cancelledAt: []const u8,
+};
+
+pub const SwapExercise = struct {
+    metadata: CommandMetadata,
+    scope: Scope,
+    workoutId: []const u8,
+    expectedRevision: u64,
+    membershipId: []const u8,
+    exerciseId: []const u8,
+};
+
+pub const DuplicateSet = struct {
+    metadata: CommandMetadata,
+    scope: Scope,
+    workoutId: []const u8,
+    expectedRevision: u64,
+    membershipId: []const u8,
+    setId: []const u8,
+    newSetId: []const u8,
+    anchor: Anchor,
+};
+
+pub const ReviseSet = struct {
+    metadata: CommandMetadata,
+    scope: Scope,
+    workoutId: []const u8,
+    expectedRevision: u64,
+    membershipId: []const u8,
+    setId: []const u8,
+    kind: []const u8,
+    targetMetrics: []const caudex.canonical.Metric = &.{},
+    group: ?Group = null,
+};
+
+pub const Annotate = struct {
+    metadata: CommandMetadata,
+    scope: Scope,
+    workoutId: []const u8,
+    expectedRevision: u64,
+    membershipId: ?[]const u8 = null,
+    annotations: tracking.Annotations,
+};
+
 /// The union tag is the stable explicit operation discriminator.
 pub const Command = union(enum) {
     startWorkout: StartWorkout,
@@ -260,6 +331,14 @@ pub const Command = union(enum) {
     removeSet: SetRevision,
     reorderSet: ReorderSet,
     completeWorkout: CompleteWorkout,
+    cancelWorkout: CancelWorkout,
+    swapExercise: SwapExercise,
+    duplicateSet: DuplicateSet,
+    reviseSet: ReviseSet,
+    annotate: Annotate,
+    pauseWorkout: WorkoutRevision,
+    resumeWorkout: WorkoutRevision,
+    abandonWorkout: WorkoutRevision,
 };
 
 pub const CommandRequest = struct {
@@ -400,29 +479,52 @@ pub fn validateSnapshot(snapshot: TrackingSnapshot) error{SnapshotLimitExceeded}
 /// Snapshot and command collection violations intentionally share one bounded
 /// protocol error so every valid JSON document is rejected at the boundary.
 pub fn validateCommand(command: Command) error{SnapshotLimitExceeded}!void {
-    const metric_count = switch (command) {
-        .addSet => |value| value.targetMetrics.len,
-        .completeSet => |value| value.actualMetrics.len,
-        .startWorkout,
-        .addExercise,
-        .removeExercise,
-        .reorderExercise,
-        .skipSet,
-        .reopenSet,
-        .removeSet,
-        .reorderSet,
-        .completeWorkout,
-        => 0,
-    };
-    if (metric_count > max_metrics_per_set) return error.SnapshotLimitExceeded;
+    switch (command) {
+        .addSet => |value| try validateMetricCount(value.targetMetrics.len),
+        .reviseSet => |value| try validateMetricCount(value.targetMetrics.len),
+        .completeSet => |value| {
+            try validateMetricCount(value.actualMetrics.len);
+            try validateEffortBounds(value.effort);
+        },
+        .annotate => |value| try validateAnnotationBounds(value.annotations),
+        else => {},
+    }
+}
+
+fn validateMetricCount(count: usize) error{SnapshotLimitExceeded}!void {
+    if (count > max_metrics_per_set) return error.SnapshotLimitExceeded;
+}
+
+fn validateEffortBounds(effort: ?Effort) error{SnapshotLimitExceeded}!void {
+    const value = effort orelse return;
+    if (value.segments.len > tracking.max_segments_per_set) return error.SnapshotLimitExceeded;
+    for (value.segments) |segment| try validateMetricCount(segment.actualMetrics.len);
+}
+
+fn validateAnnotationBounds(annotations: ?tracking.Annotations) error{SnapshotLimitExceeded}!void {
+    const value = annotations orelse return;
+    if (value.extensions.len > 16 or (value.notes != null and value.notes.?.len > 4096))
+        return error.SnapshotLimitExceeded;
+    for (value.extensions) |extension| {
+        if (extension.namespace.len > 128 or extension.value.len > 1024)
+            return error.SnapshotLimitExceeded;
+    }
 }
 
 fn validateWorkoutBounds(workout: TrackedWorkout) error{SnapshotLimitExceeded}!void {
     if (workout.exercises.len > max_exercises_per_workout) return error.SnapshotLimitExceeded;
     if (workout.prescription.len > max_exercises_per_workout) return error.SnapshotLimitExceeded;
+    if (workout.annotations) |value| if (!tracking.validAnnotations(value)) return error.SnapshotLimitExceeded;
     for (workout.exercises) |exercise| {
+        if (exercise.annotations) |value| if (!tracking.validAnnotations(value)) return error.SnapshotLimitExceeded;
         if (exercise.sets.len > max_sets_per_exercise) return error.SnapshotLimitExceeded;
         for (exercise.sets) |set| {
+            try validateEffortBounds(set.effort);
+            if (set.effort) |effort| {
+                if (set.status == .open or set.status == .skipped or
+                    (effort.segments.len != 0 and set.actualMetrics.len == 0)) return error.SnapshotLimitExceeded;
+                for (effort.segments) |segment| if (segment.actualMetrics.len == 0) return error.SnapshotLimitExceeded;
+            }
             if (set.targetMetrics.len > max_metrics_per_set or set.actualMetrics.len > max_metrics_per_set)
                 return error.SnapshotLimitExceeded;
         }
@@ -442,6 +544,8 @@ pub const CommandConversionError = ConversionError || caudex.primitives.Decimal.
     CommandBufferTooSmall,
     MetricBufferTooSmall,
     UnsupportedSetStatus,
+    SegmentBufferTooSmall,
+    SnapshotLimitExceeded,
 };
 
 pub const SnapshotConversionError = CommandConversionError || error{
@@ -454,6 +558,7 @@ pub const SnapshotConversionError = CommandConversionError || error{
 };
 
 pub const SnapshotConversionStorage = struct {
+    segments: []tracking.Segment = &.{},
     workouts: []tracking.Workout,
     receipts: []tracking.StartReceipt,
     exercises: []tracking.ExerciseMembership,
@@ -466,6 +571,7 @@ pub const SnapshotConversionStorage = struct {
 };
 
 pub const WireSnapshotStorage = struct {
+    segments: []Segment = &.{},
     workouts: []TrackedWorkout,
     receipts: []StartReceipt,
     exercises: []ExerciseMembership,
@@ -479,6 +585,7 @@ pub const WireSnapshotStorage = struct {
 };
 
 const WireOffsets = struct {
+    segment: usize = 0,
     exercise: usize = 0,
     set: usize = 0,
     metric: usize = 0,
@@ -507,6 +614,7 @@ fn snapshotFromDomainAt(value: tracking.LifecycleSnapshot, storage: WireSnapshot
             &offsets.prescription_exercise,
             &offsets.prescription_set,
             &offsets.tag,
+            &offsets.segment,
         );
     }
     for (value.start_receipts, 0..) |receipt, index| {
@@ -515,7 +623,12 @@ fn snapshotFromDomainAt(value: tracking.LifecycleSnapshot, storage: WireSnapshot
         storage.receipts[index] = .{
             .command = startWorkoutFromDomain(receipt.command),
             .disposition = dispositionFromDomain(receipt.accepted.disposition),
-            .workout = storage.workouts[workout_index],
+            // Older snapshots may share one revision. A start receipt must
+            // not advance when the host edits the live workout.
+            .workout = if (receipt.accepted.workout.revision == value.workouts[workout_index].revision)
+                storage.workouts[workout_index]
+            else
+                try workoutFromDomain(receipt.accepted.workout, storage, &offsets.exercise, &offsets.set, &offsets.metric, &offsets.prescription_exercise, &offsets.prescription_set, &offsets.tag, &offsets.segment),
         };
     }
     for (value.exercise_catalog, 0..) |entry, index| {
@@ -565,6 +678,7 @@ pub fn batchResultFromDomain(result: tracking.BatchResult, original: tracking.Li
                     &offsets.prescription_exercise,
                     &offsets.prescription_set,
                     &offsets.tag,
+                    &offsets.segment,
                 );
                 const warnings = try issuesFromDomain(
                     accepted.issues,
@@ -630,6 +744,7 @@ pub fn commandResultFromDomain(result: tracking.CommandResult, snapshot: trackin
                 &offsets.prescription_exercise,
                 &offsets.prescription_set,
                 &offsets.tag,
+                &offsets.segment,
             );
             storage.accepted[0] = .{
                 .commandId = accepted.command_id.bytes,
@@ -680,7 +795,7 @@ fn issuesFromDomain(values: []const tracking.Issue, storage: BatchResultStorage,
     return storage.issues[issue_start..issue_end];
 }
 
-fn workoutFromDomain(value: tracking.Workout, storage: WireSnapshotStorage, exercise_offset: *usize, set_offset: *usize, metric_offset: *usize, prescribed_exercise_offset: *usize, prescribed_set_offset: *usize, tag_offset: *usize) SnapshotConversionError!TrackedWorkout {
+fn workoutFromDomain(value: tracking.Workout, storage: WireSnapshotStorage, exercise_offset: *usize, set_offset: *usize, metric_offset: *usize, prescribed_exercise_offset: *usize, prescribed_set_offset: *usize, tag_offset: *usize, segment_offset: *usize) SnapshotConversionError!TrackedWorkout {
     const exercise_end = std.math.add(usize, exercise_offset.*, value.exercises.len) catch return error.SnapshotLimitExceeded;
     if (exercise_end > storage.exercises.len) return error.ExerciseBufferTooSmall;
     const exercise_start = exercise_offset.*;
@@ -693,6 +808,9 @@ fn workoutFromDomain(value: tracking.Workout, storage: WireSnapshotStorage, exer
             const actuals = try metricsFromDomain(set.actual_metrics, storage, metric_offset);
             storage.sets[set_index] = .{
                 .id = set.id.bytes,
+                .group = groupFromDomain(set.group),
+                .duplicatedFrom = if (set.duplicated_from) |id| id.bytes else null,
+                .effort = try effortFromDomain(set.effort, storage, metric_offset, segment_offset),
                 .kind = set.kind.bytes,
                 .targetMetrics = targets,
                 .actualMetrics = actuals,
@@ -702,6 +820,8 @@ fn workoutFromDomain(value: tracking.Workout, storage: WireSnapshotStorage, exer
         }
         storage.exercises[exercise_index] = .{
             .id = exercise.id.bytes,
+            .annotations = exercise.annotations,
+            .substitutedFrom = if (exercise.substituted_from) |id| id.bytes else null,
             .exerciseId = exercise.exercise_id.bytes,
             .sets = storage.sets[set_start..set_end],
         };
@@ -742,6 +862,7 @@ fn workoutFromDomain(value: tracking.Workout, storage: WireSnapshotStorage, exer
         .scope = scopeFromDomain(value.scope),
         .revision = value.revision,
         .status = workoutStatusFromDomain(value.status),
+        .annotations = value.annotations,
         .startedAt = value.started_at.bytes,
         .completedAt = if (value.completed_at) |at| at.bytes else null,
         .exercises = storage.exercises[exercise_start..exercise_end],
@@ -751,7 +872,56 @@ fn workoutFromDomain(value: tracking.Workout, storage: WireSnapshotStorage, exer
     };
 }
 
-fn metricsFromDomain(values: []const tracking.Metric, storage: WireSnapshotStorage, offset: *usize) SnapshotConversionError![]const caudex.canonical.Metric {
+fn groupFromDomain(group: ?tracking.Group) ?Group {
+    const value = group orelse return null;
+    return .{ .id = value.id.bytes, .kind = value.kind };
+}
+
+fn groupToDomain(group: ?Group) tracking.Id.ParseError!?tracking.Group {
+    const value = group orelse return null;
+    return .{ .id = try tracking.Id.parse(value.id), .kind = value.kind };
+}
+
+fn effortFromDomain(
+    effort: ?tracking.Effort,
+    storage: anytype,
+    metric_offset: *usize,
+    segment_offset: *usize,
+) error{ MetricBufferTooSmall, SegmentBufferTooSmall, SnapshotLimitExceeded }!?Effort {
+    const value = effort orelse return null;
+    if (value.segments.len > tracking.max_segments_per_set) return error.SnapshotLimitExceeded;
+    const start = segment_offset.*;
+    const end = std.math.add(usize, start, value.segments.len) catch return error.SnapshotLimitExceeded;
+    if (end > storage.segments.len) return error.SegmentBufferTooSmall;
+    for (value.segments, storage.segments[start..end]) |segment, *wire| {
+        wire.* = .{ .actualMetrics = try metricsFromDomain(segment.actual_metrics, storage, metric_offset) };
+    }
+    segment_offset.* = end;
+    return .{ .side = value.side, .segments = storage.segments[start..end] };
+}
+
+fn effortToDomain(
+    effort: ?Effort,
+    metrics: []tracking.Metric,
+    segments: []tracking.Segment,
+    metric_offset: *usize,
+    segment_offset: *usize,
+) CommandConversionError!?tracking.Effort {
+    const value = effort orelse return null;
+    try validateEffortBounds(value);
+    const start = segment_offset.*;
+    const end = std.math.add(usize, start, value.segments.len) catch return error.SnapshotLimitExceeded;
+    if (end > segments.len) return error.SegmentBufferTooSmall;
+    for (value.segments, segments[start..end]) |segment, *typed| {
+        typed.* = .{ .actual_metrics = try metricsToDomain(segment.actualMetrics, metrics[metric_offset.*..]) };
+        metric_offset.* += segment.actualMetrics.len;
+    }
+    segment_offset.* = end;
+    return .{ .side = value.side, .segments = segments[start..end] };
+}
+
+fn metricsFromDomain(values: []const tracking.Metric, storage: anytype, offset: *usize) error{ MetricBufferTooSmall, SnapshotLimitExceeded }![]const caudex.canonical.Metric {
+    try validateMetricCount(values.len);
     const end = std.math.add(usize, offset.*, values.len) catch return error.SnapshotLimitExceeded;
     if (end > storage.metrics.len or end > storage.amountBytes.len) return error.MetricBufferTooSmall;
     const start = offset.*;
@@ -787,6 +957,7 @@ pub fn snapshotToDomain(value: TrackingSnapshot, storage: SnapshotConversionStor
     var prescription_exercise_offset: usize = 0;
     var prescription_set_offset: usize = 0;
     var tag_offset: usize = 0;
+    var segment_offset: usize = 0;
     for (value.workouts, 0..) |workout, workout_index| {
         storage.workouts[workout_index] = try workoutToDomain(
             workout,
@@ -797,6 +968,7 @@ pub fn snapshotToDomain(value: TrackingSnapshot, storage: SnapshotConversionStor
             &prescription_exercise_offset,
             &prescription_set_offset,
             &tag_offset,
+            &segment_offset,
         );
     }
     for (value.startReceipts, 0..) |receipt, receipt_index| {
@@ -808,7 +980,10 @@ pub fn snapshotToDomain(value: TrackingSnapshot, storage: SnapshotConversionStor
             .accepted = .{
                 .command_id = command.metadata.command_id,
                 .disposition = dispositionToDomain(receipt.disposition),
-                .workout = storage.workouts[workout_index],
+                .workout = if (receipt.workout.revision == value.workouts[workout_index].revision)
+                    storage.workouts[workout_index]
+                else
+                    try workoutToDomain(receipt.workout, storage, &exercise_offset, &set_offset, &metric_offset, &prescription_exercise_offset, &prescription_set_offset, &tag_offset, &segment_offset),
             },
         };
     }
@@ -825,7 +1000,7 @@ pub fn snapshotToDomain(value: TrackingSnapshot, storage: SnapshotConversionStor
     };
 }
 
-fn workoutToDomain(value: TrackedWorkout, storage: SnapshotConversionStorage, exercise_offset: *usize, set_offset: *usize, metric_offset: *usize, prescribed_exercise_offset: *usize, prescribed_set_offset: *usize, tag_offset: *usize) SnapshotConversionError!tracking.Workout {
+fn workoutToDomain(value: TrackedWorkout, storage: SnapshotConversionStorage, exercise_offset: *usize, set_offset: *usize, metric_offset: *usize, prescribed_exercise_offset: *usize, prescribed_set_offset: *usize, tag_offset: *usize, segment_offset: *usize) SnapshotConversionError!tracking.Workout {
     const exercise_end = std.math.add(usize, exercise_offset.*, value.exercises.len) catch return error.SnapshotLimitExceeded;
     if (exercise_end > storage.exercises.len) return error.ExerciseBufferTooSmall;
     const exercise_start = exercise_offset.*;
@@ -844,6 +1019,9 @@ fn workoutToDomain(value: TrackedWorkout, storage: SnapshotConversionStorage, ex
             metric_offset.* = actual_end;
             storage.sets[set_index] = .{
                 .id = try tracking.Id.parse(set.id),
+                .group = try groupToDomain(set.group),
+                .duplicated_from = if (set.duplicatedFrom) |id| try tracking.Id.parse(id) else null,
+                .effort = try effortToDomain(set.effort, storage.metrics, storage.segments, metric_offset, segment_offset),
                 .kind = try tracking.Id.parse(set.kind),
                 .target_metrics = targets,
                 .actual_metrics = actuals,
@@ -853,6 +1031,8 @@ fn workoutToDomain(value: TrackedWorkout, storage: SnapshotConversionStorage, ex
         }
         storage.exercises[exercise_index] = .{
             .id = try tracking.Id.parse(exercise.id),
+            .annotations = exercise.annotations,
+            .substituted_from = if (exercise.substitutedFrom) |id| try tracking.Id.parse(id) else null,
             .exercise_id = try tracking.Id.parse(exercise.exerciseId),
             .sets = storage.sets[set_start..set_end],
         };
@@ -896,6 +1076,7 @@ fn workoutToDomain(value: TrackedWorkout, storage: SnapshotConversionStorage, ex
         .scope = try scopeToDomain(value.scope),
         .revision = value.revision,
         .status = workoutStatusToDomain(value.status),
+        .annotations = value.annotations,
         .started_at = try tracking.Timestamp.parse(value.startedAt),
         .completed_at = if (value.completedAt) |at| try tracking.Timestamp.parse(at) else null,
         .exercises = storage.exercises[exercise_start..exercise_end],
@@ -916,6 +1097,18 @@ fn findWireWorkout(workouts: []const TrackedWorkout, id: []const u8, scope: Scop
 }
 
 pub fn commandToDomain(value: Command, metric_storage: []tracking.Metric) CommandConversionError!tracking.Command {
+    return commandToDomainWithSegments(value, metric_storage, &.{});
+}
+
+/// All segment slices, including nested metrics, borrow caller-owned storage.
+pub fn commandToDomainWithSegments(
+    value: Command,
+    metric_storage: []tracking.Metric,
+    segments: []tracking.Segment,
+) CommandConversionError!tracking.Command {
+    try validateCommand(value);
+    var segment_offset: usize = 0;
+    var metric_offset: usize = 0;
     return switch (value) {
         .startWorkout => |command| .{ .start_workout = try startWorkoutToDomain(command) },
         .addExercise => |command| .{ .add_exercise = .{
@@ -945,19 +1138,25 @@ pub fn commandToDomain(value: Command, metric_storage: []tracking.Metric) Comman
             .set_id = try tracking.Id.parse(command.setId),
             .kind = try tracking.Id.parse(command.kind),
             .target_metrics = try metricsToDomain(command.targetMetrics, metric_storage),
+            .group = try groupToDomain(command.group),
             .anchor = try setAnchorToDomain(command.anchor),
         } },
-        .completeSet => |command| .{ .complete_set = .{
-            .metadata = try metadataToDomain(command.metadata),
-            .scope = try scopeToDomain(command.scope),
-            .workout_id = try tracking.Id.parse(command.workoutId),
-            .expected_revision = command.expectedRevision,
-            .membership_id = try tracking.Id.parse(command.membershipId),
-            .set_id = try tracking.Id.parse(command.setId),
-            .actual_metrics = try metricsToDomain(command.actualMetrics, metric_storage),
-            .status = try completedSetStatusToDomain(command.status),
-            .completed_at = try tracking.Timestamp.parse(command.completedAt),
-        } },
+        .completeSet => |command| blk: {
+            const actuals = try metricsToDomain(command.actualMetrics, metric_storage);
+            metric_offset = actuals.len;
+            break :blk .{ .complete_set = .{
+                .metadata = try metadataToDomain(command.metadata),
+                .scope = try scopeToDomain(command.scope),
+                .workout_id = try tracking.Id.parse(command.workoutId),
+                .expected_revision = command.expectedRevision,
+                .membership_id = try tracking.Id.parse(command.membershipId),
+                .set_id = try tracking.Id.parse(command.setId),
+                .actual_metrics = actuals,
+                .effort = try effortToDomain(command.effort, metric_storage, segments, &metric_offset, &segment_offset),
+                .status = try completedSetStatusToDomain(command.status),
+                .completed_at = try tracking.Timestamp.parse(command.completedAt),
+            } };
+        },
         .skipSet => |command| .{ .skip_set = .{
             .metadata = try metadataToDomain(command.metadata),
             .scope = try scopeToDomain(command.scope),
@@ -978,6 +1177,53 @@ pub fn commandToDomain(value: Command, metric_storage: []tracking.Metric) Comman
             .set_id = try tracking.Id.parse(command.setId),
             .anchor = try setAnchorToDomain(command.anchor),
         } },
+        .pauseWorkout => |command| .{ .pause_workout = try sessionToDomain(command) },
+        .resumeWorkout => |command| .{ .resume_workout = try sessionToDomain(command) },
+        .abandonWorkout => |command| .{ .abandon_workout = try sessionToDomain(command) },
+        .cancelWorkout => |command| .{ .cancel_workout = .{
+            .metadata = try metadataToDomain(command.metadata),
+            .scope = try scopeToDomain(command.scope),
+            .workout_id = try tracking.Id.parse(command.workoutId),
+            .expected_revision = command.expectedRevision,
+            .cancelled_at = try tracking.Timestamp.parse(command.cancelledAt),
+        } },
+        .swapExercise => |command| .{ .swap_exercise = .{
+            .metadata = try metadataToDomain(command.metadata),
+            .scope = try scopeToDomain(command.scope),
+            .workout_id = try tracking.Id.parse(command.workoutId),
+            .expected_revision = command.expectedRevision,
+            .membership_id = try tracking.Id.parse(command.membershipId),
+            .exercise_id = try tracking.Id.parse(command.exerciseId),
+        } },
+        .duplicateSet => |command| .{ .duplicate_set = .{
+            .metadata = try metadataToDomain(command.metadata),
+            .scope = try scopeToDomain(command.scope),
+            .workout_id = try tracking.Id.parse(command.workoutId),
+            .expected_revision = command.expectedRevision,
+            .membership_id = try tracking.Id.parse(command.membershipId),
+            .set_id = try tracking.Id.parse(command.setId),
+            .new_set_id = try tracking.Id.parse(command.newSetId),
+            .anchor = try setAnchorToDomain(command.anchor),
+        } },
+        .reviseSet => |command| .{ .revise_set = .{
+            .metadata = try metadataToDomain(command.metadata),
+            .scope = try scopeToDomain(command.scope),
+            .workout_id = try tracking.Id.parse(command.workoutId),
+            .expected_revision = command.expectedRevision,
+            .membership_id = try tracking.Id.parse(command.membershipId),
+            .set_id = try tracking.Id.parse(command.setId),
+            .kind = try tracking.Id.parse(command.kind),
+            .target_metrics = try metricsToDomain(command.targetMetrics, metric_storage),
+            .group = try groupToDomain(command.group),
+        } },
+        .annotate => |command| .{ .annotate = .{
+            .metadata = try metadataToDomain(command.metadata),
+            .scope = try scopeToDomain(command.scope),
+            .workout_id = try tracking.Id.parse(command.workoutId),
+            .expected_revision = command.expectedRevision,
+            .annotations = command.annotations,
+            .membership_id = if (command.membershipId) |id| try tracking.Id.parse(id) else null,
+        } },
         .completeWorkout => |command| .{ .complete_workout = .{
             .metadata = try metadataToDomain(command.metadata),
             .scope = try scopeToDomain(command.scope),
@@ -989,28 +1235,49 @@ pub fn commandToDomain(value: Command, metric_storage: []tracking.Metric) Comman
 }
 
 pub fn batchCommandsToDomain(values: []const Command, command_storage: []tracking.Command, metric_storage: []tracking.Metric) CommandConversionError![]const tracking.Command {
+    return batchCommandsToDomainWithSegments(values, command_storage, metric_storage, &.{});
+}
+
+pub fn batchCommandsToDomainWithSegments(
+    values: []const Command,
+    command_storage: []tracking.Command,
+    metric_storage: []tracking.Metric,
+    segments: []tracking.Segment,
+) CommandConversionError![]const tracking.Command {
+    var segment_offset: usize = 0;
     if (values.len == 0) return command_storage[0..0];
     if (values.len > max_commands_per_batch or command_storage.len < values.len)
         return error.CommandBufferTooSmall;
     var metric_offset: usize = 0;
     for (values, 0..) |command, index| {
+        try validateCommand(command);
         const metric_count = commandMetricCount(command);
         const metric_end = std.math.add(usize, metric_offset, metric_count) catch return error.MetricBufferTooSmall;
         if (metric_end > metric_storage.len) return error.MetricBufferTooSmall;
-        command_storage[index] = try commandToDomain(command, metric_storage[metric_offset..metric_end]);
+        command_storage[index] = try commandToDomainWithSegments(
+            command,
+            metric_storage[metric_offset..metric_end],
+            segments[segment_offset..],
+        );
+        if (command == .completeSet) {
+            if (command.completeSet.effort) |effort| segment_offset += effort.segments.len;
+        }
         metric_offset = metric_end;
     }
     return command_storage[0..values.len];
 }
 
 pub const CommandFormatStorage = struct {
+    segments: []Segment = &.{},
     metrics: []caudex.canonical.Metric,
     amountBytes: [][64]u8,
 };
 
-pub const CommandFormatError = error{ UnsupportedCommand, MetricBufferTooSmall, SnapshotLimitExceeded };
+pub const CommandFormatError = error{ UnsupportedCommand, MetricBufferTooSmall, SegmentBufferTooSmall, SnapshotLimitExceeded };
 
 pub fn commandFromDomain(value: tracking.Command, storage: CommandFormatStorage) CommandFormatError!Command {
+    var metric_offset: usize = 0;
+    var segment_offset: usize = 0;
     return switch (value) {
         .start_workout => |command| .{ .startWorkout = startWorkoutFromDomain(command) },
         .add_exercise => |command| .{ .addExercise = .{
@@ -1039,7 +1306,8 @@ pub fn commandFromDomain(value: tracking.Command, storage: CommandFormatStorage)
             .membershipId = command.membership_id.bytes,
             .setId = command.set_id.bytes,
             .kind = command.kind.bytes,
-            .targetMetrics = try commandMetricsFromDomain(command.target_metrics, storage),
+            .targetMetrics = try metricsFromDomain(command.target_metrics, storage, &metric_offset),
+            .group = groupFromDomain(command.group),
             .anchor = anchorFromSetDomain(command.anchor),
         } },
         .complete_set => |command| .{ .completeSet = .{
@@ -1049,7 +1317,8 @@ pub fn commandFromDomain(value: tracking.Command, storage: CommandFormatStorage)
             .expectedRevision = command.expected_revision,
             .membershipId = command.membership_id.bytes,
             .setId = command.set_id.bytes,
-            .actualMetrics = try commandMetricsFromDomain(command.actual_metrics, storage),
+            .actualMetrics = try metricsFromDomain(command.actual_metrics, storage, &metric_offset),
+            .effort = try effortFromDomain(command.effort, storage, &metric_offset, &segment_offset),
             .status = setStatusFromDomain(command.status),
             .completedAt = command.completed_at.bytes,
         } },
@@ -1073,6 +1342,53 @@ pub fn commandFromDomain(value: tracking.Command, storage: CommandFormatStorage)
             .setId = command.set_id.bytes,
             .anchor = anchorFromSetDomain(command.anchor),
         } },
+        .pause_workout => |command| .{ .pauseWorkout = sessionFromDomain(command) },
+        .resume_workout => |command| .{ .resumeWorkout = sessionFromDomain(command) },
+        .abandon_workout => |command| .{ .abandonWorkout = sessionFromDomain(command) },
+        .cancel_workout => |command| .{ .cancelWorkout = .{
+            .metadata = metadataFromDomain(command.metadata),
+            .scope = scopeFromDomain(command.scope),
+            .workoutId = command.workout_id.bytes,
+            .expectedRevision = command.expected_revision,
+            .cancelledAt = command.cancelled_at.bytes,
+        } },
+        .swap_exercise => |command| .{ .swapExercise = .{
+            .metadata = metadataFromDomain(command.metadata),
+            .scope = scopeFromDomain(command.scope),
+            .workoutId = command.workout_id.bytes,
+            .expectedRevision = command.expected_revision,
+            .membershipId = command.membership_id.bytes,
+            .exerciseId = command.exercise_id.bytes,
+        } },
+        .duplicate_set => |command| .{ .duplicateSet = .{
+            .metadata = metadataFromDomain(command.metadata),
+            .scope = scopeFromDomain(command.scope),
+            .workoutId = command.workout_id.bytes,
+            .expectedRevision = command.expected_revision,
+            .membershipId = command.membership_id.bytes,
+            .setId = command.set_id.bytes,
+            .newSetId = command.new_set_id.bytes,
+            .anchor = anchorFromSetDomain(command.anchor),
+        } },
+        .revise_set => |command| .{ .reviseSet = .{
+            .metadata = metadataFromDomain(command.metadata),
+            .scope = scopeFromDomain(command.scope),
+            .workoutId = command.workout_id.bytes,
+            .expectedRevision = command.expected_revision,
+            .membershipId = command.membership_id.bytes,
+            .setId = command.set_id.bytes,
+            .kind = command.kind.bytes,
+            .targetMetrics = try metricsFromDomain(command.target_metrics, storage, &metric_offset),
+            .group = groupFromDomain(command.group),
+        } },
+        .annotate => |command| .{ .annotate = .{
+            .metadata = metadataFromDomain(command.metadata),
+            .scope = scopeFromDomain(command.scope),
+            .workoutId = command.workout_id.bytes,
+            .expectedRevision = command.expected_revision,
+            .annotations = command.annotations,
+            .membershipId = if (command.membership_id) |id| id.bytes else null,
+        } },
         .complete_workout => |command| .{ .completeWorkout = .{
             .metadata = metadataFromDomain(command.metadata),
             .scope = scopeFromDomain(command.scope),
@@ -1080,33 +1396,25 @@ pub fn commandFromDomain(value: tracking.Command, storage: CommandFormatStorage)
             .expectedRevision = command.expected_revision,
             .completedAt = command.completed_at.bytes,
         } },
-        .log_set, .cancel_workout => error.UnsupportedCommand,
+        .log_set => error.UnsupportedCommand,
     };
 }
 
-fn commandMetricsFromDomain(values: []const tracking.Metric, storage: CommandFormatStorage) CommandFormatError![]const caudex.canonical.Metric {
-    var offset: usize = 0;
-    var empty_workouts: [0]TrackedWorkout = .{};
-    var empty_receipts: [0]StartReceipt = .{};
-    var empty_exercises: [0]ExerciseMembership = .{};
-    var empty_sets: [0]TrackedSet = .{};
-    var empty_prescribed_exercises: [0]PrescribedExercise = .{};
-    var empty_prescribed_sets: [0]PrescribedSet = .{};
-    var empty_tags: [0][]const u8 = .{};
-    const wire_storage: WireSnapshotStorage = .{
-        .workouts = &empty_workouts,
-        .receipts = &empty_receipts,
-        .exercises = &empty_exercises,
-        .sets = &empty_sets,
-        .metrics = storage.metrics,
-        .amountBytes = storage.amountBytes,
-        .prescription_exercises = &empty_prescribed_exercises,
-        .prescription_sets = &empty_prescribed_sets,
-        .tags = &empty_tags,
+fn sessionToDomain(command: WorkoutRevision) ConversionError!tracking.SessionCommand {
+    return .{
+        .metadata = try metadataToDomain(command.metadata),
+        .scope = try scopeToDomain(command.scope),
+        .workout_id = try tracking.Id.parse(command.workoutId),
+        .expected_revision = command.expectedRevision,
     };
-    return metricsFromDomain(values, wire_storage, &offset) catch |err| switch (err) {
-        error.MetricBufferTooSmall => error.MetricBufferTooSmall,
-        else => error.SnapshotLimitExceeded,
+}
+
+fn sessionFromDomain(command: tracking.SessionCommand) WorkoutRevision {
+    return .{
+        .metadata = metadataFromDomain(command.metadata),
+        .scope = scopeFromDomain(command.scope),
+        .workoutId = command.workout_id.bytes,
+        .expectedRevision = command.expected_revision,
     };
 }
 
@@ -1143,7 +1451,15 @@ fn anchorFromSetDomain(value: tracking.SetAnchor) Anchor {
 fn commandMetricCount(command: Command) usize {
     return switch (command) {
         .addSet => |value| value.targetMetrics.len,
-        .completeSet => |value| value.actualMetrics.len,
+        .reviseSet => |value| value.targetMetrics.len,
+        .completeSet => |value| blk: {
+            // validateCommand bounds this sum to 17 arrays of 32 metrics.
+            var count = value.actualMetrics.len;
+            if (value.effort) |effort| {
+                for (effort.segments) |segment| count += segment.actualMetrics.len;
+            }
+            break :blk count;
+        },
         else => 0,
     };
 }
@@ -1254,6 +1570,8 @@ pub fn workoutStatusFromDomain(value: tracking.WorkoutStatus) WorkoutStatus {
         .active => .active,
         .completed => .completed,
         .cancelled => .cancelled,
+        .paused => .paused,
+        .abandoned => .abandoned,
     };
 }
 
@@ -1262,6 +1580,8 @@ pub fn workoutStatusToDomain(value: WorkoutStatus) tracking.WorkoutStatus {
         .active => .active,
         .completed => .completed,
         .cancelled => .cancelled,
+        .paused => .paused,
+        .abandoned => .abandoned,
     };
 }
 

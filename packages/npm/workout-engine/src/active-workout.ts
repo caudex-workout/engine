@@ -9,6 +9,7 @@ import type {
   OrchestrationPersistence,
   SetResult,
   TrackingCommand,
+  TrackingEffort,
   TrackingCommandResult,
   TrackingSnapshot,
   TrackedWorkout,
@@ -39,19 +40,39 @@ export function createActiveWorkout(
     if (!workout) throw dependencies.runtimeError(`Active workout "${workoutId}" is absent from its snapshot.`);
     return workout;
   };
+  let saving = false;
   const apply = async (command: TrackingCommand): Promise<TrackedWorkout> => {
+    if (saving) throw dependencies.runtimeError("Await the pending workout change before editing again.");
     const before = currentWorkout();
     const result = dependencies.applyTracking(current, command);
-    current = result.snapshot;
     if ("rejected" in result.outcome) throw dependencies.trackingRejected(result.outcome.rejected.issues);
-    await dependencies.persistSnapshot(before.scope.hostScopeKey, workoutId, current, before.revision);
-    return result.outcome.accepted.workout;
+    saving = true;
+    try {
+      await dependencies.persistSnapshot(before.scope.hostScopeKey, workoutId, result.snapshot, before.revision);
+      current = result.snapshot;
+      return result.outcome.accepted.workout;
+    } finally {
+      saving = false;
+    }
   };
+  const revision = () => ({
+    metadata: { commandId: dependencies.ids.next("command"), occurredAt: dependencies.clock.now() },
+    scope: currentWorkout().scope, workoutId, expectedRevision: currentWorkout().revision,
+  });
   return {
+    pause: () => apply({ pauseWorkout: revision() }),
+    resume: () => apply({ resumeWorkout: revision() }),
+    abandon: () => apply({ abandonWorkout: revision() }),
+    cancel: () => apply({ cancelWorkout: { ...revision(), cancelledAt: dependencies.clock.now() } }),
+    swapExercise: (membershipId, exerciseId) => apply({ swapExercise: { ...revision(), membershipId, exerciseId } }),
+    duplicateSet: (membershipId, setId, newSetId, anchor) => apply({ duplicateSet: { ...revision(), membershipId, setId, newSetId, anchor } }),
+    reorderSet: (membershipId, setId, anchor) => apply({ reorderSet: { ...revision(), membershipId, setId, anchor } }),
+    reviseSet: (input) => apply({ reviseSet: { ...input, ...revision() } }),
+    annotate: (annotations, membershipId) => apply({ annotate: { ...revision(), annotations, membershipId } }),
     get snapshot() { return current; },
     get workout() { return currentWorkout(); },
     async completeSet(
-      inputOrSetId: string | { membershipId: string; setId: string; actual: Metric[]; status?: "completed" | "partial" | "failed" },
+      inputOrSetId: string | { effort?: TrackingEffort; membershipId: string; setId: string; actual: Metric[]; status?: "completed" | "partial" | "failed" },
       result?: SetResult,
     ) {
       const workout = currentWorkout();
@@ -82,6 +103,7 @@ export function createActiveWorkout(
       return apply({ completeSet: {
         metadata: { commandId: dependencies.ids.next("command"), occurredAt: dependencies.clock.now() },
         scope: workout.scope, workoutId, expectedRevision: workout.revision, membershipId, setId,
+        effort: typeof inputOrSetId === "string" ? undefined : inputOrSetId.effort,
         actualMetrics: actual, status, completedAt: dependencies.clock.now(),
       } });
     },

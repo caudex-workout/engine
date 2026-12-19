@@ -15,7 +15,7 @@ const c = @cImport({
 });
 
 pub const adapter_version = "0.1.0";
-pub const schema_version: u32 = 13;
+pub const schema_version: u32 = 14;
 pub const minimum_schema_version: u32 = 1;
 
 pub const Options = struct {
@@ -208,11 +208,39 @@ pub const Adapter = opaque {
     }
 
     pub fn completeWorkout(self: *Adapter, allocator: std.mem.Allocator, command: tracking.CompleteWorkoutCommand) TrackingError!tracking.CommandResult {
-        return endTrackedWorkout(self, allocator, .{ .complete = command });
+        return changeTrackedWorkout(self, allocator, .{ .complete_workout = command });
     }
 
     pub fn cancelWorkout(self: *Adapter, allocator: std.mem.Allocator, command: tracking.CancelWorkoutCommand) TrackingError!tracking.CommandResult {
-        return endTrackedWorkout(self, allocator, .{ .cancel = command });
+        return changeTrackedWorkout(self, allocator, .{ .cancel_workout = command });
+    }
+
+    pub fn pauseWorkout(self: *Adapter, allocator: std.mem.Allocator, command: tracking.SessionCommand) TrackingError!tracking.CommandResult {
+        return changeTrackedWorkout(self, allocator, .{ .pause_workout = command });
+    }
+
+    pub fn resumeWorkout(self: *Adapter, allocator: std.mem.Allocator, command: tracking.SessionCommand) TrackingError!tracking.CommandResult {
+        return changeTrackedWorkout(self, allocator, .{ .resume_workout = command });
+    }
+
+    pub fn abandonWorkout(self: *Adapter, allocator: std.mem.Allocator, command: tracking.SessionCommand) TrackingError!tracking.CommandResult {
+        return changeTrackedWorkout(self, allocator, .{ .abandon_workout = command });
+    }
+
+    pub fn swapExercise(self: *Adapter, allocator: std.mem.Allocator, command: tracking.SwapExerciseCommand) TrackingError!tracking.CommandResult {
+        return changeTrackedWorkout(self, allocator, .{ .swap_exercise = command });
+    }
+
+    pub fn duplicateSet(self: *Adapter, allocator: std.mem.Allocator, command: tracking.DuplicateSetCommand) TrackingError!tracking.CommandResult {
+        return changeTrackedSets(self, allocator, .{ .duplicate = command });
+    }
+
+    pub fn reviseSet(self: *Adapter, allocator: std.mem.Allocator, command: tracking.ReviseSetCommand) TrackingError!tracking.CommandResult {
+        return changeTrackedSets(self, allocator, .{ .revise = command });
+    }
+
+    pub fn annotate(self: *Adapter, allocator: std.mem.Allocator, command: tracking.AnnotateCommand) TrackingError!tracking.CommandResult {
+        return changeTrackedWorkout(self, allocator, .{ .annotate = command });
     }
 
     pub fn readWorkout(
@@ -612,6 +640,10 @@ pub const Adapter = opaque {
             13,
             @embedFile("sqlite/migrations/013_program_planning.sql"),
         );
+        if (current < 14) try self.applyMigration(
+            14,
+            @embedFile("sqlite/migrations/014_workout_lifecycle.sql"),
+        );
     }
 
     fn applyMigration(
@@ -731,6 +763,36 @@ fn raw(self: *Adapter) *c.sqlite3 {
     return @ptrCast(@alignCast(self));
 }
 
+// Existing receipt tables are partitioned by operation. After the caller has
+// checked its own replay, prevent a command ID from crossing those boundaries.
+fn conflictingReceipt(
+    self: *Adapter,
+    allocator: std.mem.Allocator,
+    scope: tracking.Scope,
+    command_id: tracking.Id,
+) TrackingError!?tracking.RejectedCommand {
+    var statement = try self.prepare(
+        \\SELECT 1 FROM tracking_command_receipts WHERE host_scope_key=?1 AND athlete_id=?2 AND command_id=?3
+        \\UNION ALL SELECT 1 FROM tracking_set_command_receipts WHERE host_scope_key=?1 AND athlete_id=?2 AND command_id=?3
+        \\UNION ALL SELECT 1 FROM tracking_exercise_command_receipts WHERE host_scope_key=?1 AND athlete_id=?2 AND command_id=?3
+        \\UNION ALL SELECT 1 FROM tracking_workout_end_receipts WHERE host_scope_key=?1 AND athlete_id=?2 AND command_id=?3
+        \\UNION ALL SELECT 1 FROM tracking_correction_receipts WHERE host_scope_key=?1 AND athlete_id=?2 AND command_id=?3
+        \\LIMIT 1
+    );
+    defer statement.finalize();
+    try statement.bindText(1, scope.host_scope_key.bytes);
+    try statement.bindText(2, athleteKey(scope));
+    try statement.bindText(3, command_id.bytes);
+    if (!try statement.row()) return null;
+    const result = try ownRejected(allocator, .{ .command_id = command_id, .issues = &.{.{
+        .code = tracking.issue_codes.command_payload_conflict,
+        .category = .conflict,
+        .severity = .@"error",
+        .message = "The command ID was already used with another payload.",
+    }} });
+    return result.rejected;
+}
+
 fn startTrackedWorkout(
     self: *Adapter,
     allocator: std.mem.Allocator,
@@ -767,6 +829,10 @@ fn startTrackedWorkout(
         return owned;
     }
 
+    if (try conflictingReceipt(self, allocator, command.scope, command.metadata.command_id)) |rejected| {
+        try self.execute("ROLLBACK");
+        return .{ .rejected = rejected };
+    }
     const existing = try loadTrackedWorkout(
         self,
         allocator,
@@ -787,19 +853,24 @@ fn startTrackedWorkout(
         },
     };
 
-    const accepted = try ownAccepted(allocator, proposed);
-    try insertTrackedWorkout(self, allocator, accepted.workout);
+    try insertTrackedWorkout(self, allocator, proposed.workout);
+    const accepted = try readAccepted(self, allocator, proposed);
     try insertStartReceipt(self, command, accepted);
     try self.execute("COMMIT");
     return .{ .accepted = accepted };
 }
 
-fn endTrackedWorkout(
+fn changeTrackedWorkout(
     self: *Adapter,
     allocator: std.mem.Allocator,
-    command: tracking.EndWorkoutCommand,
+    command: tracking.Command,
 ) TrackingError!tracking.CommandResult {
-    const payload = try encodeAlloc(allocator, command);
+    // Preserve the receipt bytes written by the original end-workout API.
+    const payload = switch (command) {
+        .complete_workout => |value| try encodeAlloc(allocator, tracking.EndWorkoutCommand{ .complete = value }),
+        .cancel_workout => |value| try encodeAlloc(allocator, tracking.EndWorkoutCommand{ .cancel = value }),
+        else => try encodeAlloc(allocator, command),
+    };
     defer allocator.free(payload);
     const scope, const workout_id, const command_id = switch (command) {
         inline else => |value| .{ value.scope, value.workout_id, value.metadata.command_id },
@@ -819,13 +890,27 @@ fn endTrackedWorkout(
             return rejected;
         }
         const current = (try loadTrackedWorkout(self, allocator, scope, workout_id)) orelse return error.InvalidData;
-        const accepted = try ownAccepted(allocator, .{ .command_id = command_id, .disposition = .replayed, .workout = current });
+        const accepted = try ownResult(allocator, .{ .command_id = command_id, .disposition = .replayed, .workout = current });
         try self.execute("COMMIT");
         return .{ .accepted = accepted };
     }
+    if (try conflictingReceipt(self, allocator, scope, command_id)) |rejected| {
+        try self.execute("ROLLBACK");
+        return .{ .rejected = rejected };
+    }
     const current = try loadTrackedWorkout(self, allocator, scope, workout_id);
     var issue_storage: [1]tracking.Issue = undefined;
-    const decided = tracking.endWorkout(.{ .workouts = if (current) |value| &.{value} else &.{} }, command, &issue_storage) catch return error.InvalidData;
+    const entry = if (command == .swap_exercise)
+        try loadExerciseCatalogEntry(self, allocator, scope.host_scope_key, command.swap_exercise.exercise_id)
+    else
+        null;
+    const memberships = if (current) |value| value.exercises else &.{};
+    const exercises = try allocator.alloc(tracking.ExerciseMembership, memberships.len);
+    defer allocator.free(exercises);
+    const decided = tracking.applyCommand(.{
+        .workouts = if (current) |value| &.{value} else &.{},
+        .exercise_catalog = if (entry) |value| &.{value} else &.{},
+    }, command, exercises, &.{}, &issue_storage) catch return error.InvalidData;
     const proposed = switch (decided) {
         .accepted => |accepted| accepted,
         .rejected => |rejected| {
@@ -834,8 +919,8 @@ fn endTrackedWorkout(
             return owned;
         },
     };
-    const accepted = try ownAccepted(allocator, proposed);
-    try persistWorkoutState(self, allocator, accepted.workout);
+    try persistWorkoutState(self, allocator, proposed.workout);
+    const accepted = try readAccepted(self, allocator, proposed);
     try insertEndReceipt(self, scope, command_id, workout_id, payload);
     try self.execute("COMMIT");
     return .{ .accepted = accepted };
@@ -896,7 +981,7 @@ fn listTrackedActiveWorkouts(
 ) TrackingError!tracking.ActiveWorkoutSelection {
     var statement = try self.prepare(
         \\SELECT workout_id FROM tracking_workouts
-        \\WHERE host_scope_key = ?1 AND athlete_id = ?2 AND status = 'active'
+        \\WHERE host_scope_key = ?1 AND athlete_id = ?2 AND status IN ('active', 'paused')
         \\ORDER BY workout_id
     );
     defer statement.finalize();
@@ -1011,6 +1096,10 @@ fn correctTrackedSet(self: *Adapter, allocator: std.mem.Allocator, command: trac
         try self.execute("COMMIT");
         return .{ .accepted = .{ .command_id = try ownId(allocator, command.metadata.command_id), .disposition = .replayed, .workout = current } };
     }
+    if (try conflictingReceipt(self, allocator, command.scope, command.metadata.command_id)) |rejected| {
+        try self.execute("ROLLBACK");
+        return .{ .rejected = rejected };
+    }
     const current = (try loadTrackedWorkout(self, allocator, command.scope, command.workout_id)) orelse {
         var issues = [1]tracking.Issue{.{ .code = tracking.issue_codes.workout_not_found, .category = .not_found, .severity = .@"error", .message = "No workout matched the correction." }};
         const owned = try ownRejected(allocator, .{ .command_id = command.metadata.command_id, .issues = &issues });
@@ -1029,8 +1118,18 @@ fn correctTrackedSet(self: *Adapter, allocator: std.mem.Allocator, command: trac
     }
     const actuals = try encodeAlloc(allocator, command.actual_metrics);
     defer allocator.free(actuals);
+    const index = findTrackedMembership(current.exercises, command.membership_id) orelse return error.InvalidData;
+    const previous = for (current.exercises[index].sets) |set| {
+        if (set.id.eql(command.set_id)) break set;
+    } else return error.InvalidData;
+    // A correction replaces performance, including side and segment evidence.
+    const details = try encodeAlloc(allocator, SetLifecycle{
+        .group = previous.group,
+        .duplicated_from = previous.duplicated_from,
+    });
+    defer allocator.free(details);
     var set_update = try self.prepare(
-        \\UPDATE tracking_workout_sets SET actual_metrics_json = ?1, status = ?2, recorded_at = ?3
+        \\UPDATE tracking_workout_sets SET actual_metrics_json = ?1, status = ?2, recorded_at = ?3, lifecycle_json = ?9
         \\WHERE host_scope_key = ?4 AND athlete_id = ?5 AND workout_id = ?6 AND membership_id = ?7 AND set_id = ?8
     );
     defer set_update.finalize();
@@ -1042,6 +1141,7 @@ fn correctTrackedSet(self: *Adapter, allocator: std.mem.Allocator, command: trac
     try set_update.bindText(6, command.workout_id.bytes);
     try set_update.bindText(7, command.membership_id.bytes);
     try set_update.bindText(8, command.set_id.bytes);
+    try set_update.bindText(9, details);
     try set_update.done();
     var workout_update = try self.prepare("UPDATE tracking_workouts SET revision = revision + 1 WHERE host_scope_key = ?1 AND athlete_id = ?2 AND workout_id = ?3 AND revision = ?4");
     defer workout_update.finalize();
@@ -1133,7 +1233,7 @@ fn changeTrackedSets(
             scope,
             workout_id,
         )) orelse return error.InvalidData;
-        const accepted = try ownAccepted(allocator, .{
+        const accepted = try ownResult(allocator, .{
             .command_id = command_id,
             .disposition = .replayed,
             .workout = current,
@@ -1142,6 +1242,10 @@ fn changeTrackedSets(
         return .{ .accepted = accepted };
     }
 
+    if (try conflictingReceipt(self, allocator, scope, command_id)) |rejected| {
+        try self.execute("ROLLBACK");
+        return .{ .rejected = rejected };
+    }
     const workout = try loadTrackedWorkout(self, allocator, scope, workout_id);
     const workouts = if (workout) |value| &.{value} else &.{};
     const exercise_count = if (workout) |value| value.exercises.len else 0;
@@ -1160,7 +1264,7 @@ fn changeTrackedSets(
     const set_storage = try allocator.alloc(
         tracking.TrackedSet,
         set_count + switch (change) {
-            .add => @as(usize, 1),
+            .add, .duplicate => @as(usize, 1),
             else => 0,
         },
     );
@@ -1186,8 +1290,8 @@ fn changeTrackedSets(
             return owned;
         },
     };
-    const accepted = try ownAccepted(allocator, proposed);
-    try persistWorkoutState(self, allocator, accepted.workout);
+    try persistWorkoutState(self, allocator, proposed.workout);
+    const accepted = try readAccepted(self, allocator, proposed);
     try insertSetReceipt(self, scope, command_id, workout_id, payload);
     try self.execute("COMMIT");
     return .{ .accepted = accepted };
@@ -1267,7 +1371,7 @@ fn changeTrackedExercises(
             return owned;
         }
         const current = (try loadTrackedWorkout(self, allocator, change.scope(), change.workoutId())) orelse return error.InvalidData;
-        const accepted = try ownAccepted(allocator, .{
+        const accepted = try ownResult(allocator, .{
             .command_id = command_id,
             .disposition = .replayed,
             .workout = current,
@@ -1276,6 +1380,10 @@ fn changeTrackedExercises(
         return .{ .accepted = accepted };
     }
 
+    if (try conflictingReceipt(self, allocator, change.scope(), command_id)) |rejected| {
+        try self.execute("ROLLBACK");
+        return .{ .rejected = rejected };
+    }
     const workout = try loadTrackedWorkout(
         self,
         allocator,
@@ -1344,8 +1452,8 @@ fn changeTrackedExercises(
             return owned;
         },
     };
-    const accepted = try ownAccepted(allocator, proposed);
-    try persistWorkoutState(self, allocator, accepted.workout);
+    try persistWorkoutState(self, allocator, proposed.workout);
+    const accepted = try readAccepted(self, allocator, proposed);
     try insertExerciseReceipt(self, change.scope(), command_id, change.workoutId(), payload);
     try self.execute("COMMIT");
     return .{ .accepted = accepted };
@@ -1415,6 +1523,34 @@ fn loadExerciseCatalogEntry(
     };
 }
 
+const MembershipLifecycle = struct {
+    annotations: ?tracking.Annotations = null,
+    substituted_from: ?tracking.Id = null,
+};
+
+const SetLifecycle = struct {
+    effort: ?tracking.Effort = null,
+    group: ?tracking.Group = null,
+    duplicated_from: ?tracking.Id = null,
+};
+
+fn readLifecycle(comptime T: type, allocator: std.mem.Allocator, statement: Statement, index: c_int) TrackingError!?T {
+    const payload = column(statement.raw, index) orelse return null;
+    if (payload.len > 1024 * 1024) return error.InvalidData;
+    const value = try parseColumn(T, allocator, statement.raw, index);
+    if (T == tracking.Annotations) {
+        if (!tracking.validAnnotations(value)) return error.InvalidData;
+    } else if (T == MembershipLifecycle) {
+        if (value.annotations) |annotations| if (!tracking.validAnnotations(annotations)) return error.InvalidData;
+        if (value.substituted_from) |id| _ = tracking.Id.parse(id.bytes) catch return error.InvalidData;
+    } else if (T == SetLifecycle) {
+        if (value.effort) |effort| if (!tracking.validEffort(effort)) return error.InvalidData;
+        if (value.group) |group| _ = tracking.Id.parse(group.id.bytes) catch return error.InvalidData;
+        if (value.duplicated_from) |id| _ = tracking.Id.parse(id.bytes) catch return error.InvalidData;
+    }
+    return value;
+}
+
 fn persistWorkoutState(
     self: *Adapter,
     allocator: std.mem.Allocator,
@@ -1426,7 +1562,7 @@ fn persistWorkoutState(
     defer allocator.free(prescription);
     var update = try self.prepare(
         \\UPDATE tracking_workouts SET revision = ?1, status = ?2, completed_at = ?3,
-        \\ origin = ?7, provenance_json = ?8, prescription_json = ?9
+        \\ origin = ?7, provenance_json = ?8, prescription_json = ?9, annotations_json = ?10
         \\WHERE host_scope_key = ?4 AND athlete_id = ?5 AND workout_id = ?6
     );
     defer update.finalize();
@@ -1439,6 +1575,9 @@ fn persistWorkoutState(
     try update.bindText(7, workoutOriginText(workout.origin));
     if (provenance) |value| try update.bindText(8, value) else try update.bindNull(8);
     try update.bindText(9, prescription);
+    const annotations = if (workout.annotations) |value| try encodeAlloc(allocator, value) else null;
+    defer if (annotations) |value| allocator.free(value);
+    if (annotations) |value| try update.bindText(10, value) else try update.bindNull(10);
     try update.done();
 
     var delete_sets = try self.prepare(
@@ -1464,8 +1603,8 @@ fn persistWorkoutState(
     var insert = try self.prepare(
         \\INSERT INTO tracking_workout_exercises
         \\  (host_scope_key, athlete_id, workout_id, membership_id,
-        \\   exercise_id, ordinal)
-        \\VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        \\   exercise_id, ordinal, lifecycle_json)
+        \\VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
     );
     defer insert.finalize();
     for (workout.exercises, 0..) |membership, ordinal| {
@@ -1475,6 +1614,15 @@ fn persistWorkoutState(
         try insert.bindText(4, membership.id.bytes);
         try insert.bindText(5, membership.exercise_id.bytes);
         try insert.bindInt(6, ordinal);
+        const details = if (membership.annotations != null or membership.substituted_from != null)
+            try encodeAlloc(allocator, MembershipLifecycle{
+                .annotations = membership.annotations,
+                .substituted_from = membership.substituted_from,
+            })
+        else
+            null;
+        defer if (details) |value| allocator.free(value);
+        if (details) |value| try insert.bindText(7, value) else try insert.bindNull(7);
         try insert.done();
         try insert.reset();
     }
@@ -1483,8 +1631,8 @@ fn persistWorkoutState(
         \\INSERT INTO tracking_workout_sets
         \\  (host_scope_key, athlete_id, workout_id, membership_id, set_id,
         \\   kind, target_metrics_json, actual_metrics_json, status,
-        \\   recorded_at, ordinal)
-        \\VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        \\   recorded_at, ordinal, lifecycle_json)
+        \\VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
     );
     defer insert_set.finalize();
     for (workout.exercises) |membership| {
@@ -1507,6 +1655,16 @@ fn persistWorkoutState(
             else
                 try insert_set.bindNull(10);
             try insert_set.bindInt(11, ordinal);
+            const details = if (set.effort != null or set.group != null or set.duplicated_from != null)
+                try encodeAlloc(allocator, SetLifecycle{
+                    .effort = set.effort,
+                    .group = set.group,
+                    .duplicated_from = set.duplicated_from,
+                })
+            else
+                null;
+            defer if (details) |value| allocator.free(value);
+            if (details) |value| try insert_set.bindText(12, value) else try insert_set.bindNull(12);
             try insert_set.done();
             try insert_set.reset();
         }
@@ -1521,7 +1679,7 @@ fn loadTrackedWorkout(
 ) TrackingError!?tracking.Workout {
     var statement = try self.prepare(
         \\SELECT revision, status, started_at, completed_at, origin,
-        \\ provenance_json, prescription_json
+        \\ provenance_json, prescription_json, annotations_json
         \\FROM tracking_workouts
         \\WHERE host_scope_key = ?1 AND athlete_id = ?2 AND workout_id = ?3
     );
@@ -1562,6 +1720,7 @@ fn loadTrackedWorkout(
         .origin = origin,
         .provenance = provenance,
         .prescription = prescription,
+        .annotations = try readLifecycle(tracking.Annotations, allocator, statement, 7),
     };
 }
 
@@ -1572,7 +1731,7 @@ fn loadTrackedExercises(
     workout_id: tracking.Id,
 ) TrackingError![]const tracking.ExerciseMembership {
     var statement = try self.prepare(
-        \\SELECT membership_id, exercise_id
+        \\SELECT membership_id, exercise_id, lifecycle_json
         \\FROM tracking_workout_exercises
         \\WHERE host_scope_key = ?1 AND athlete_id = ?2 AND workout_id = ?3
         \\ORDER BY ordinal
@@ -1592,7 +1751,10 @@ fn loadTrackedExercises(
         };
         _ = tracking.Id.parse(membership_id.bytes) catch return error.InvalidData;
         _ = tracking.Id.parse(exercise_id.bytes) catch return error.InvalidData;
+        const details = try readLifecycle(MembershipLifecycle, allocator, statement, 2) orelse MembershipLifecycle{};
         try values.append(allocator, .{
+            .annotations = details.annotations,
+            .substituted_from = details.substituted_from,
             .id = membership_id,
             .exercise_id = exercise_id,
             .sets = try loadTrackedSets(
@@ -1616,7 +1778,7 @@ fn loadTrackedSets(
 ) TrackingError![]const tracking.TrackedSet {
     var statement = try self.prepare(
         \\SELECT set_id, kind, target_metrics_json, actual_metrics_json,
-        \\       status, recorded_at
+        \\       status, recorded_at, lifecycle_json
         \\FROM tracking_workout_sets
         \\WHERE host_scope_key = ?1 AND athlete_id = ?2 AND workout_id = ?3
         \\  AND membership_id = ?4
@@ -1631,7 +1793,11 @@ fn loadTrackedSets(
     errdefer values.deinit(allocator);
     while (try statement.row()) {
         const recorded = column(statement.raw, 5);
+        const details = try readLifecycle(SetLifecycle, allocator, statement, 6) orelse SetLifecycle{};
         try values.append(allocator, .{
+            .effort = details.effort,
+            .group = details.group,
+            .duplicated_from = details.duplicated_from,
             .id = .{ .bytes = try dupeColumn(allocator, statement.raw, 0) },
             .kind = .{ .bytes = try dupeColumn(allocator, statement.raw, 1) },
             .target_metrics = try parseColumn(
@@ -1779,83 +1945,21 @@ fn ownRejected(
     } };
 }
 
-fn ownAccepted(
-    allocator: std.mem.Allocator,
-    accepted: tracking.AcceptedCommand,
-) std.mem.Allocator.Error!tracking.AcceptedCommand {
+// Reload inside the transaction so returned state is allocator-owned, including
+// nested prescription, provenance, annotations, and recorded segments.
+fn readAccepted(self: *Adapter, allocator: std.mem.Allocator, proposed: tracking.AcceptedCommand) TrackingError!tracking.AcceptedCommand {
+    var result = proposed;
+    result.workout = try loadTrackedWorkout(self, allocator, proposed.workout.scope, proposed.workout.id) orelse return error.InvalidData;
+    return ownResult(allocator, result);
+}
+
+fn ownResult(allocator: std.mem.Allocator, accepted: tracking.AcceptedCommand) std.mem.Allocator.Error!tracking.AcceptedCommand {
     return .{
         .command_id = try ownId(allocator, accepted.command_id),
         .disposition = accepted.disposition,
-        .workout = .{
-            .id = try ownId(allocator, accepted.workout.id),
-            .scope = try ownScope(allocator, accepted.workout.scope),
-            .revision = accepted.workout.revision,
-            .status = accepted.workout.status,
-            .started_at = .{
-                .bytes = try allocator.dupe(
-                    u8,
-                    accepted.workout.started_at.bytes,
-                ),
-            },
-            .completed_at = if (accepted.workout.completed_at) |timestamp|
-                .{ .bytes = try allocator.dupe(u8, timestamp.bytes) }
-            else
-                null,
-            .exercises = try ownExerciseMemberships(
-                allocator,
-                accepted.workout.exercises,
-            ),
-        },
+        .workout = accepted.workout,
         .issues = try allocator.dupe(tracking.Issue, accepted.issues),
     };
-}
-
-fn ownExerciseMemberships(
-    allocator: std.mem.Allocator,
-    memberships: []const tracking.ExerciseMembership,
-) std.mem.Allocator.Error![]const tracking.ExerciseMembership {
-    const owned = try allocator.alloc(tracking.ExerciseMembership, memberships.len);
-    for (memberships, 0..) |membership, index| {
-        owned[index] = .{
-            .id = try ownId(allocator, membership.id),
-            .exercise_id = try ownId(allocator, membership.exercise_id),
-            .sets = try ownTrackedSets(allocator, membership.sets),
-        };
-    }
-    return owned;
-}
-
-fn ownTrackedSets(
-    allocator: std.mem.Allocator,
-    sets: []const tracking.TrackedSet,
-) std.mem.Allocator.Error![]const tracking.TrackedSet {
-    const owned = try allocator.alloc(tracking.TrackedSet, sets.len);
-    for (sets, 0..) |set, index| {
-        owned[index] = .{
-            .id = try ownId(allocator, set.id),
-            .kind = try ownId(allocator, set.kind),
-            .target_metrics = try ownMetrics(allocator, set.target_metrics),
-            .actual_metrics = try ownMetrics(allocator, set.actual_metrics),
-            .status = set.status,
-            .recorded_at = if (set.recorded_at) |timestamp|
-                .{ .bytes = try allocator.dupe(u8, timestamp.bytes) }
-            else
-                null,
-        };
-    }
-    return owned;
-}
-
-fn ownMetrics(
-    allocator: std.mem.Allocator,
-    metrics: []const tracking.Metric,
-) std.mem.Allocator.Error![]const tracking.Metric {
-    const owned = try allocator.alloc(tracking.Metric, metrics.len);
-    for (metrics, 0..) |metric, index| {
-        owned[index] = metric;
-        owned[index].code = try ownId(allocator, metric.code);
-    }
-    return owned;
 }
 
 fn ownId(
@@ -1885,6 +1989,8 @@ fn athleteKey(scope: tracking.Scope) []const u8 {
 fn workoutStatusText(status: tracking.WorkoutStatus) []const u8 {
     return switch (status) {
         .active => "active",
+        .paused => "paused",
+        .abandoned => "abandoned",
         .completed => "completed",
         .cancelled => "cancelled",
     };
@@ -1907,6 +2013,8 @@ fn parseWorkoutOrigin(value: []const u8) persistence.AdapterError!tracking.Worko
 
 fn parseWorkoutStatus(value: []const u8) persistence.AdapterError!tracking.WorkoutStatus {
     if (std.mem.eql(u8, value, "active")) return .active;
+    if (std.mem.eql(u8, value, "paused")) return .paused;
+    if (std.mem.eql(u8, value, "abandoned")) return .abandoned;
     if (std.mem.eql(u8, value, "completed")) return .completed;
     if (std.mem.eql(u8, value, "cancelled")) return .cancelled;
     return error.InvalidData;
@@ -2563,7 +2671,7 @@ fn exportPortableCallback(context: *anyopaque, allocator: std.mem.Allocator, que
     {
         var statement = try self.prepare(
             \\SELECT athlete_id, workout_id FROM tracking_workouts
-            \\WHERE host_scope_key = ?1 AND status = 'active'
+            \\WHERE host_scope_key = ?1 AND status IN ('active', 'paused')
             \\ORDER BY athlete_id, workout_id
         );
         defer statement.finalize();
@@ -2731,6 +2839,7 @@ fn portableSnapshotForWorkout(self: *Adapter, allocator: std.mem.Allocator, work
     }
     var set_count: usize = 0;
     var metric_count: usize = 0;
+    var segment_count: usize = 0;
     for (workout.exercises) |exercise| for (exercise.sets) |set| {
         set_count = std.math.add(usize, set_count, 1) catch return error.InvalidData;
         metric_count = checkedMetricCount(
@@ -2738,6 +2847,11 @@ fn portableSnapshotForWorkout(self: *Adapter, allocator: std.mem.Allocator, work
             set.target_metrics.len,
             set.actual_metrics.len,
         ) catch return error.InvalidData;
+        if (set.effort) |effort| {
+            segment_count = std.math.add(usize, segment_count, effort.segments.len) catch return error.InvalidData;
+            for (effort.segments) |segment|
+                metric_count = std.math.add(usize, metric_count, segment.actual_metrics.len) catch return error.InvalidData;
+        }
     };
     var prescription_set_count: usize = 0;
     var tag_count: usize = 0;
@@ -2755,6 +2869,7 @@ fn portableSnapshotForWorkout(self: *Adapter, allocator: std.mem.Allocator, work
         .receipts = try allocator.alloc(tracking_protocol.StartReceipt, receipts.items.len),
         .exercises = try allocator.alloc(tracking_protocol.ExerciseMembership, workout.exercises.len),
         .sets = try allocator.alloc(tracking_protocol.TrackedSet, set_count),
+        .segments = try allocator.alloc(tracking_protocol.Segment, segment_count),
         .metrics = try allocator.alloc(persistence.canonical.Metric, metric_count),
         .amountBytes = try allocator.alloc([64]u8, metric_count),
         .prescription_exercises = try allocator.alloc(tracking_protocol.PrescribedExercise, workout.prescription.len),
@@ -3003,7 +3118,7 @@ fn importPortableCallback(context: *anyopaque, allocator: std.mem.Allocator, req
         const workout = snapshot.workouts[0];
         if (!std.mem.eql(u8, workout.scope.host_scope_key.bytes, record.hostScopeKey) or
             !std.mem.eql(u8, athleteKey(workout.scope), athlete) or
-            !std.mem.eql(u8, workout.id.bytes, record.workoutId) or workout.status != .active) return error.InvalidData;
+            !std.mem.eql(u8, workout.id.bytes, record.workoutId) or (workout.status != .active and workout.status != .paused)) return error.InvalidData;
         try insertTrackedWorkout(self, allocator, workout);
         try persistWorkoutState(self, allocator, workout);
         for (snapshot.start_receipts) |receipt| try insertStartReceipt(self, receipt.command, receipt.accepted);
@@ -3098,10 +3213,11 @@ fn importPortableCallback(context: *anyopaque, allocator: std.mem.Allocator, req
     return plan;
 }
 
-fn portableSnapshotStorage(allocator: std.mem.Allocator, snapshot: tracking_protocol.TrackingSnapshot) std.mem.Allocator.Error!tracking_protocol.SnapshotConversionStorage {
+fn portableSnapshotStorage(allocator: std.mem.Allocator, snapshot: tracking_protocol.TrackingSnapshot) TrackingError!tracking_protocol.SnapshotConversionStorage {
     var exercise_count: usize = 0;
     var set_count: usize = 0;
     var metric_count: usize = 0;
+    var segment_count: usize = 0;
     var prescribed_exercise_count: usize = 0;
     var prescribed_set_count: usize = 0;
     var tag_count: usize = 0;
@@ -3110,7 +3226,14 @@ fn portableSnapshotStorage(allocator: std.mem.Allocator, snapshot: tracking_prot
         prescribed_exercise_count += workout.prescription.len;
         for (workout.exercises) |exercise| {
             set_count += exercise.sets.len;
-            for (exercise.sets) |set| metric_count += set.targetMetrics.len + set.actualMetrics.len;
+            for (exercise.sets) |set| {
+                metric_count = checkedMetricCount(metric_count, set.targetMetrics.len, set.actualMetrics.len) catch return error.InvalidData;
+                if (set.effort) |effort| {
+                    segment_count = std.math.add(usize, segment_count, effort.segments.len) catch return error.InvalidData;
+                    for (effort.segments) |segment|
+                        metric_count = std.math.add(usize, metric_count, segment.actualMetrics.len) catch return error.InvalidData;
+                }
+            }
         }
         for (workout.prescription) |exercise| {
             prescribed_set_count += exercise.sets.len;
@@ -3123,6 +3246,7 @@ fn portableSnapshotStorage(allocator: std.mem.Allocator, snapshot: tracking_prot
         .receipts = try allocator.alloc(tracking.StartReceipt, snapshot.startReceipts.len),
         .exercises = try allocator.alloc(tracking.ExerciseMembership, exercise_count),
         .sets = try allocator.alloc(tracking.TrackedSet, set_count),
+        .segments = try allocator.alloc(tracking.Segment, segment_count),
         .metrics = try allocator.alloc(tracking.Metric, metric_count),
         .prescription_exercises = try allocator.alloc(tracking.PrescribedExercise, prescribed_exercise_count),
         .prescription_sets = try allocator.alloc(tracking.PrescribedSet, prescribed_set_count),

@@ -201,7 +201,21 @@ await workout.completeSet({
 });
 ```
 
-Every mutation saves with the prior workout revision. Adapter conflicts are
+Call `await workout.pause()` before leaving a session. After
+`caudex.workflows.reloadActiveWorkout(...)`, call `await workout.resume()` on
+the returned handle. Use `swapExercise` before logging work on a membership.
+`duplicateSet`, `reorderSet` and `reviseSet` edit live targets while the original
+remains in `workout.workout.prescription`. An explicit `annotate` call replaces
+notes and namespaced extensions for the workout or a membership.
+
+The object form of `completeSet` accepts `effort.side` and ordered
+`effort.segments` with their own `actualMetrics`. Supply the aggregate
+performance in `actual` so the set is credited once. `abandon()` preserves a
+terminal snapshot without sending work to completed history. `cancel()`
+terminates an active session. Only `complete()` exports a completed workout.
+
+Await each mutation before starting another on the same handle. The handle
+advances only after saving with the prior workout revision. Adapter conflicts are
 allowed to propagate; they are never converted into success or silently
 retried. `reloadActiveWorkout()` works within an in-memory instance and uses
 the optional persistence capability across reloads. Methodology state is never

@@ -85,7 +85,15 @@ pub fn decodeCompletionDocument(allocator: std.mem.Allocator, input: []const u8,
     const parsed = try caudex.canonical_json.decodeValue(CompletionDocument, allocator, input, limits);
     errdefer parsed.deinit();
     if (parsed.value.schemaVersion != workflow_schema_version) return error.UnsupportedVersion;
-    if (parsed.value.workout.exercises.len > max_template_exercises) return error.InvalidWorkflowDocument;
+    if (parsed.value.catalog.len > tracking_protocol.max_catalog_entries)
+        return error.InvalidWorkflowDocument;
+    tracking_protocol.validateSnapshot(.{ .workouts = &.{parsed.value.workout} }) catch
+        return error.InvalidWorkflowDocument;
+    var remaining: usize = max_template_sets;
+    for (parsed.value.workout.exercises) |exercise| {
+        if (exercise.sets.len > remaining) return error.InvalidWorkflowDocument;
+        remaining -= exercise.sets.len;
+    }
     return parsed;
 }
 
@@ -319,6 +327,7 @@ pub const issue_codes = struct {
     pub const catalog_reference_missing = "workflow.catalog_reference_missing";
     pub const duplicate_identifier = "workflow.duplicate_identifier";
     pub const invalid_metric = "workflow.invalid_metric";
+    pub const completion_limit_exceeded = "workflow.completion_limit_exceeded";
     pub const workout_not_completed = "workflow.workout_not_completed";
     pub const actual_value_required = "workflow.actual_value_required";
     pub const provenance_inconsistent = "workflow.provenance_inconsistent";
@@ -352,6 +361,8 @@ pub const ModificationKind = enum {
     set_added,
     set_removed,
     set_reordered,
+    exercise_swapped,
+    set_revised,
 };
 
 pub const Modification = struct {
@@ -361,6 +372,16 @@ pub const Modification = struct {
     prescribed_index: ?u16 = null,
     current_index: ?u16 = null,
 };
+
+fn matchesPrescription(set: tracking.TrackedSet, prescribed: tracking.PrescribedSet) bool {
+    if (!set.kind.eql(prescribed.kind) or set.group != null or
+        set.target_metrics.len != prescribed.target_metrics.len) return false;
+    for (set.target_metrics, prescribed.target_metrics) |current, original| {
+        if (!current.code.eql(original.code) or !std.meta.eql(current.value, original.value))
+            return false;
+    }
+    return true;
+}
 
 pub fn collectModifications(workout: tracking.Workout, output: []Modification) error{OutputBufferTooSmall}![]const Modification {
     var written: usize = 0;
@@ -373,12 +394,29 @@ pub fn collectModifications(workout: tracking.Workout, output: []Modification) e
         if (current_index.? != prescribed_index)
             try appendModification(output, &written, .{ .kind = .exercise_reordered, .membership_id = prescribed.membership_id, .prescribed_index = @intCast(prescribed_index), .current_index = @intCast(current_index.?) });
         const current = workout.exercises[current_index.?];
+        if (!current.exercise_id.eql(prescribed.exercise_id))
+            try appendModification(output, &written, .{
+                .kind = .exercise_swapped,
+                .membership_id = current.id,
+                .prescribed_index = @intCast(prescribed_index),
+                .current_index = @intCast(current_index.?),
+            });
         for (prescribed.sets, 0..) |prescribed_set, prescribed_set_index| {
             const current_set_index = findSetIndex(current.sets, prescribed_set.set_id);
             if (current_set_index == null) {
                 try appendModification(output, &written, .{ .kind = .set_removed, .membership_id = prescribed.membership_id, .set_id = prescribed_set.set_id, .prescribed_index = @intCast(prescribed_set_index) });
             } else if (current_set_index.? != prescribed_set_index) {
                 try appendModification(output, &written, .{ .kind = .set_reordered, .membership_id = prescribed.membership_id, .set_id = prescribed_set.set_id, .prescribed_index = @intCast(prescribed_set_index), .current_index = @intCast(current_set_index.?) });
+            }
+            if (current_set_index) |index| {
+                if (!matchesPrescription(current.sets[index], prescribed_set))
+                    try appendModification(output, &written, .{
+                        .kind = .set_revised,
+                        .membership_id = current.id,
+                        .set_id = prescribed_set.set_id,
+                        .prescribed_index = @intCast(prescribed_set_index),
+                        .current_index = @intCast(index),
+                    });
             }
         }
         for (current.sets, 0..) |set, current_set_index| {
@@ -454,30 +492,125 @@ fn findPrescribedSetIndex(values: []const tracking.PrescribedSet, id: tracking.I
     return null;
 }
 
-pub fn completeForEvaluation(workout: tracking.Workout, catalog: []const caudex.canonical.Exercise, storage: CompletionStorage, issues: []tracking.Issue) CompletionError!CompletionResult {
+fn validateCompletion(workout: tracking.Workout, catalog_len: usize) ?tracking.Issue {
     if (workout.status != .completed or workout.completed_at == null)
-        return completionReject(issues, issue_codes.workout_not_completed, "Only a completed tracked workout can be converted for evaluation.");
+        return completionIssue(issue_codes.workout_not_completed, "Only a completed tracked workout can be exported.");
     if (!provenanceConsistent(workout))
-        return completionReject(issues, issue_codes.provenance_inconsistent, "Workout origin and provenance are inconsistent.");
+        return completionIssue(issue_codes.provenance_inconsistent, "Workout origin and provenance are inconsistent.");
+    const over_limit = completionIssue(issue_codes.completion_limit_exceeded, "The workout or catalog exceeds the workflow limits.");
+    if (catalog_len > tracking_protocol.max_catalog_entries or
+        workout.exercises.len > max_template_exercises or
+        workout.prescription.len > max_template_exercises) return over_limit;
+    for (workout.prescription) |prescribed| {
+        if (prescribed.tags.len > max_tags) return over_limit;
+    }
+    for (workout.exercises, 0..) |exercise, exercise_index| {
+        if (exercise.sets.len > tracking_protocol.max_sets_per_exercise) return over_limit;
+        for (workout.exercises[0..exercise_index]) |prior| {
+            if (prior.id.eql(exercise.id))
+                return completionIssue(issue_codes.duplicate_identifier, "Exercise membership IDs must be unique.");
+        }
+        for (exercise.sets, 0..) |set, set_index| {
+            if (!tracking.validMetrics(set.target_metrics) or !tracking.validMetrics(set.actual_metrics) or
+                (set.effort != null and !tracking.validEffort(set.effort.?)))
+                return completionIssue(issue_codes.invalid_metric, "A set has an invalid target or actual metric.");
+            if (setIdSeenBefore(workout.exercises, exercise_index, set_index, set.id))
+                return completionIssue(issue_codes.duplicate_identifier, "Set IDs must be unique within a workout.");
+            if (set.status == .open or
+                (set.status != .skipped and set.actual_metrics.len == 0))
+                return completionIssue(issue_codes.actual_value_required, "Every executed set requires actual performance values.");
+        }
+    }
+    return null;
+}
+
+fn completionIssue(code: []const u8, message: []const u8) tracking.Issue {
+    return .{ .code = code, .category = .validation, .severity = .@"error", .message = message };
+}
+
+fn exerciseNotes(
+    exercise: tracking.ExerciseMembership,
+    prescribed: ?tracking.PrescribedExercise,
+) ?[]const u8 {
+    if (exercise.annotations) |annotations| {
+        if (annotations.notes) |notes| return notes;
+    }
+    return if (prescribed) |value| value.notes else null;
+}
+
+pub const HistoryResult = union(enum) {
+    accepted: caudex.training.CompletedWorkout,
+    rejected: []const tracking.Issue,
+};
+
+/// Projects each stable set once. Metrics, IDs and notes borrow from workout.
+/// Hosts replace prior revisions of the same workout in their history snapshot.
+pub fn completeForHistory(
+    workout: tracking.Workout,
+    catalog: caudex.training.ExerciseCatalog,
+    exercises: []caudex.training.CompletedExercise,
+    sets: []caudex.training.CompletedSet,
+    issues: []tracking.Issue,
+) CompletionError!HistoryResult {
+    if (validateCompletion(workout, catalog.exercises.len)) |issue|
+        return .{ .rejected = try completionReject(issues, issue) };
+    if (exercises.len < workout.exercises.len) return error.ExerciseBufferTooSmall;
+    var offset: usize = 0;
+    for (workout.exercises, 0..) |exercise, index| {
+        if (catalog.find(exercise.exercise_id) == null)
+            return .{ .rejected = try completionReject(issues, missingExercise()) };
+        if (exercise.sets.len > sets.len - offset) return error.SetBufferTooSmall;
+        const start = offset;
+        for (exercise.sets) |set| {
+            sets[offset] = .{
+                .id = set.id,
+                .kind = set.kind,
+                .actual_metrics = set.actual_metrics,
+                .target_metrics = set.target_metrics,
+                .completed_at = set.recorded_at,
+                .status = switch (set.status) {
+                    .completed => .completed,
+                    .partial => .partial,
+                    .failed => .failed,
+                    .skipped => .skipped,
+                    .open => unreachable,
+                },
+            };
+            offset += 1;
+        }
+        const prescribed = findPrescription(workout.prescription, exercise.id);
+        exercises[index] = .{
+            .exercise_id = exercise.exercise_id,
+            .sets = sets[start..offset],
+            .tags = if (prescribed) |value| value.tags else &.{},
+            .notes = exerciseNotes(exercise, prescribed),
+        };
+    }
+    return .{ .accepted = .{
+        .id = workout.id,
+        .started_at = workout.started_at,
+        .completed_at = workout.completed_at.?,
+        .exercises = exercises[0..workout.exercises.len],
+    } };
+}
+
+fn missingExercise() tracking.Issue {
+    return completionIssue(issue_codes.catalog_reference_missing, "A tracked exercise is absent from the supplied catalog.");
+}
+
+pub fn completeForEvaluation(workout: tracking.Workout, catalog: []const caudex.canonical.Exercise, storage: CompletionStorage, issues: []tracking.Issue) CompletionError!CompletionResult {
+    if (validateCompletion(workout, catalog.len)) |issue|
+        return .{ .rejected = try completionReject(issues, issue) };
     if (storage.exercises.len < workout.exercises.len) return error.ExerciseBufferTooSmall;
     var set_offset: usize = 0;
     var metric_offset: usize = 0;
     var tag_offset: usize = 0;
     for (workout.exercises, 0..) |exercise, exercise_index| {
         if (!catalogContains(catalog, exercise.exercise_id.bytes))
-            return completionReject(issues, issue_codes.catalog_reference_missing, "A tracked exercise is absent from the supplied catalog.");
-        for (workout.exercises[0..exercise_index]) |prior| {
-            if (prior.id.eql(exercise.id))
-                return completionReject(issues, issue_codes.duplicate_identifier, "Exercise membership IDs must be unique.");
-        }
+            return .{ .rejected = try completionReject(issues, missingExercise()) };
         const set_end = std.math.add(usize, set_offset, exercise.sets.len) catch return error.SetBufferTooSmall;
         if (set_end > storage.sets.len) return error.SetBufferTooSmall;
         for (exercise.sets, set_offset..) |set, output_index| {
-            if (setIdSeenBefore(workout.exercises, exercise_index, output_index - set_offset, set.id))
-                return completionReject(issues, issue_codes.duplicate_identifier, "Set IDs must be unique within a workout.");
-            if (set.status == .open or
-                (set.status != .skipped and set.actual_metrics.len == 0))
-                return completionReject(issues, issue_codes.actual_value_required, "Every executed set requires actual performance values.");
             const actual = try formatMetrics(set.actual_metrics, storage, &metric_offset);
             const targets = try formatMetrics(set.target_metrics, storage, &metric_offset);
             storage.sets[output_index] = .{
@@ -508,7 +641,7 @@ pub fn completeForEvaluation(workout: tracking.Workout, catalog: []const caudex.
             .exerciseId = exercise.exercise_id.bytes,
             .sets = storage.sets[set_offset..set_end],
             .tags = tags,
-            .notes = if (prescribed) |value| value.notes else null,
+            .notes = exerciseNotes(exercise, prescribed),
         };
         set_offset = set_end;
     }
@@ -558,10 +691,10 @@ fn findPrescription(values: []const tracking.PrescribedExercise, membership_id: 
     return null;
 }
 
-fn completionReject(storage: []tracking.Issue, code: []const u8, message: []const u8) CompletionError!CompletionResult {
+fn completionReject(storage: []tracking.Issue, issue: tracking.Issue) CompletionError![]const tracking.Issue {
     if (storage.len == 0) return error.IssueBufferTooSmall;
-    storage[0] = .{ .code = code, .category = .validation, .severity = .@"error", .message = message };
-    return .{ .rejected = storage[0..1] };
+    storage[0] = issue;
+    return storage[0..1];
 }
 
 pub fn instantiateRecommendation(result: caudex.canonical.RecommendationResult, catalog: []const caudex.canonical.Exercise, input: RecommendationInstantiation, storage: InstantiationStorage, issues: []tracking.Issue) WorkflowError!InstantiationResult {

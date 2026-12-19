@@ -201,7 +201,13 @@ try {
     throw new Error("stale active-workout revision did not report a conflict");
   }
   const revised = structuredClone(active);
-  revised.snapshot.workouts[0].revision = 2;
+  Object.assign(revised.snapshot.workouts[0], {
+    revision: 2, status: "paused", annotations: { notes: "finish later" },
+  });
+  Object.assign(revised.snapshot.workouts[0].exercises[0].sets[0], {
+    status: "partial", actualMetrics: [{ code: "repetitions", value: { amount: "4", unit: "count" } }],
+    effort: { side: "left", segments: [{ actualMetrics: [{ code: "load", value: { amount: "165", unit: "lb" } }] }] },
+  });
   await adapter.saveActiveWorkout(revised, 1);
 
   const template = {
@@ -305,6 +311,11 @@ try {
     if (!applied.valid || (await importedAdapter.loadTemplate("athlete-1", "template-1"))?.template.displayName !== "Squat day" ||
         (await importedAdapter.loadActiveWorkout("athlete-1", "active-1"))?.snapshot.workouts?.[0]?.exercises?.[0]?.sets?.[0]?.targetMetrics?.[0]?.value.amount !== "185.00") {
       throw new Error("portable import did not round trip exact IndexedDB records");
+    }
+    const restored = (await importedAdapter.loadActiveWorkout("athlete-1", "active-1"))?.snapshot.workouts?.[0];
+    if (restored?.status !== "paused" || restored.annotations?.notes !== "finish later" ||
+        restored.exercises?.[0]?.sets?.[0]?.effort?.side !== "left") {
+      throw new Error("paused workout details were lost on import");
     }
     const rejectedConflict = await importedAdapter.importPortable({ schemaVersion: 1, mode: "merge", conflictPolicy: "reject", dryRun: false, document: exported });
     if (rejectedConflict.valid || rejectedConflict.issues[0]?.code !== "portable.conflict") {

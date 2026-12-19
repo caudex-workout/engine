@@ -313,14 +313,17 @@ fn validateDocument(document: Document, storage: []Issue, count: *usize) error{I
             !std.mem.eql(u8, record.snapshot.workouts[0].id, record.workoutId) or
             !std.mem.eql(u8, record.snapshot.workouts[0].scope.hostScopeKey, record.hostScopeKey) or
             !optionalStringsEqual(record.snapshot.workouts[0].scope.athleteId, record.athleteId) or
-            record.snapshot.workouts[0].status != .active)
-            try appendIssue(storage, count, "portable.active_workout_inconsistent", "/activeWorkouts", "An active-workout record must contain exactly its matching active workout and scope.");
+            (record.snapshot.workouts[0].status != .active and record.snapshot.workouts[0].status != .paused))
+            try appendIssue(storage, count, "portable.active_workout_inconsistent", "/activeWorkouts", "An active-workout record must contain exactly its matching active or paused workout and scope.");
         for (record.snapshot.workouts) |workout| {
             for (workout.exercises) |exercise| {
                 if (!hasExercise(document, record.hostScopeKey, exercise.exerciseId)) try appendIssue(storage, count, "portable.catalog_reference_missing", "/activeWorkouts", "An active workout exercise has no catalog reference or embedded custom exercise.");
                 for (exercise.sets) |set| {
                     try validateMetrics(set.targetMetrics, storage, count, "/activeWorkouts");
                     try validateMetrics(set.actualMetrics, storage, count, "/activeWorkouts");
+                    if (set.effort) |effort| for (effort.segments) |segment| {
+                        try validateMetrics(segment.actualMetrics, storage, count, "/activeWorkouts");
+                    };
                 }
             }
         }

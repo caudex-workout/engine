@@ -482,3 +482,125 @@ test "canonical rejected batch returns original snapshot and structured issue" {
     defer decoded.deinit();
     try std.testing.expectEqualStrings(tracking.issue_codes.revision_conflict, decoded.value.outcomes[0].rejected.issues[0].code);
 }
+
+test "session edits round-trip through JSON and a bounded atomic batch" {
+    const fixture = assets.tracking_edit_session;
+    const parsed = try protocol.decodeAtomicBatchRequest(std.testing.allocator, fixture, .{});
+    defer parsed.deinit();
+    var commands: [12]tracking.Command = undefined;
+    var metrics: [6]tracking.Metric = undefined;
+    var segments: [2]tracking.Segment = undefined;
+    try std.testing.expectError(error.SegmentBufferTooSmall, protocol.batchCommandsToDomainWithSegments(
+        parsed.value.commands,
+        &commands,
+        &metrics,
+        segments[0..1],
+    ));
+    const typed = try protocol.batchCommandsToDomainWithSegments(
+        parsed.value.commands,
+        &commands,
+        &metrics,
+        &segments,
+    );
+    var wire_metrics: [12]@import("caudex").canonical.Metric = undefined;
+    var amounts: [12][64]u8 = undefined;
+    var wire_segments: [2]protocol.Segment = undefined;
+    var expected: [8192]u8 = undefined;
+    var encoded: [8192]u8 = undefined;
+    for (typed, parsed.value.commands) |command, input| {
+        const wire = try protocol.commandFromDomain(command, .{
+            .metrics = &wire_metrics,
+            .amountBytes = &amounts,
+            .segments = &wire_segments,
+        });
+        try std.testing.expectEqualStrings(try protocol.encode(input, &expected), try protocol.encode(wire, &encoded));
+    }
+
+    var initial: [1]tracking.Workout = undefined;
+    var members: [1]tracking.ExerciseMembership = undefined;
+    var initial_sets: [1]tracking.TrackedSet = undefined;
+    var initial_metrics: [2]tracking.Metric = undefined;
+    var prescription: [1]tracking.PrescribedExercise = undefined;
+    var targets: [1]tracking.PrescribedSet = undefined;
+    var catalog: [1]tracking.ExerciseCatalogEntry = undefined;
+    const snapshot = try protocol.snapshotToDomain(parsed.value.snapshot, .{
+        .workouts = &initial,
+        .receipts = &.{},
+        .exercises = &members,
+        .sets = &initial_sets,
+        .metrics = &initial_metrics,
+        .prescription_exercises = &prescription,
+        .prescription_sets = &targets,
+        .tags = &.{},
+        .catalog = &catalog,
+    });
+    var workouts: [1]tracking.Workout = undefined;
+    var exercises: [12]tracking.ExerciseMembership = undefined;
+    var sets: [24]tracking.TrackedSet = undefined;
+    var issues: [12]tracking.Issue = undefined;
+    var outcomes: [12]tracking.AcceptedCommand = undefined;
+    const result = try tracking.applyAtomicBatch(snapshot, typed, .{
+        .workouts = &workouts,
+        .start_receipts = &.{},
+        .exercises = &exercises,
+        .sets = &sets,
+        .issues = &issues,
+        .outcomes = &outcomes,
+    });
+    try std.testing.expect(result == .accepted);
+    try std.testing.expectEqual(.paused, result.accepted.outcomes[0].workout.status);
+    var wire_workouts: [1]protocol.TrackedWorkout = undefined;
+    var wire_exercises: [1]protocol.ExerciseMembership = undefined;
+    var wire_sets: [2]protocol.TrackedSet = undefined;
+    var wire_prescription: [1]protocol.PrescribedExercise = undefined;
+    var wire_targets: [1]protocol.PrescribedSet = undefined;
+    var wire_catalog: [1]protocol.ExerciseCatalogEntry = undefined;
+    const wire = try protocol.snapshotFromDomain(result.accepted.snapshot, .{
+        .workouts = &wire_workouts,
+        .receipts = &.{},
+        .exercises = &wire_exercises,
+        .sets = &wire_sets,
+        .metrics = &wire_metrics,
+        .amountBytes = &amounts,
+        .segments = &wire_segments,
+        .prescription_exercises = &wire_prescription,
+        .prescription_sets = &wire_targets,
+        .tags = &.{},
+        .catalog = &wire_catalog,
+    });
+    const document: protocol.SnapshotDocument = .{ .schemaVersion = 1, .snapshot = wire };
+    const decoded = try protocol.decodeSnapshotDocument(std.testing.allocator, try protocol.encode(document, &encoded), .{});
+    defer decoded.deinit();
+    var restored_metrics: [12]tracking.Metric = undefined;
+    var restored_segments: [2]tracking.Segment = undefined;
+    var restored_sets: [2]tracking.TrackedSet = undefined;
+    const restored = try protocol.snapshotToDomain(decoded.value.snapshot, .{
+        .workouts = &initial,
+        .receipts = &.{},
+        .exercises = &members,
+        .sets = &restored_sets,
+        .metrics = &restored_metrics,
+        .segments = &restored_segments,
+        .prescription_exercises = &prescription,
+        .prescription_sets = &targets,
+        .tags = &.{},
+        .catalog = &catalog,
+    });
+    const session = restored.workouts[0];
+    try std.testing.expectEqual(.abandoned, session.status);
+    try std.testing.expectEqualStrings("opaque", session.annotations.?.extensions[0].value);
+    const member = session.exercises[0];
+    try std.testing.expectEqualStrings("Exercise note", member.annotations.?.notes.?);
+    try std.testing.expectEqualStrings("row", member.substituted_from.?.bytes);
+    try std.testing.expectEqualStrings("cable-row", member.exercise_id.bytes);
+    try std.testing.expectEqualStrings("a", member.sets[0].duplicated_from.?.bytes);
+    try std.testing.expectEqual(.left, member.sets[0].effort.?.side.?);
+    try std.testing.expectEqual(.partial, member.sets[0].status);
+    const drop = member.sets[1];
+    try std.testing.expectEqual(.superset, drop.group.?.kind);
+    try std.testing.expectEqual(8, session.prescription[0].sets[0].target_metrics[0].value.value.mantissa);
+    try std.testing.expectEqual(10, drop.target_metrics[0].value.value.mantissa);
+    try std.testing.expectEqual(9, drop.actual_metrics[0].value.value.mantissa);
+    try std.testing.expectEqual(6, drop.effort.?.segments[0].actual_metrics[0].value.value.mantissa);
+    try std.testing.expectEqual(3, drop.effort.?.segments[1].actual_metrics[0].value.value.mantissa);
+}

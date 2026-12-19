@@ -49,6 +49,49 @@
       },
       "additionalProperties": false
     },
+    "group": {
+      "type": "object", "required": ["id", "kind"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "enum": ["superset", "circuit"] }
+      },
+      "additionalProperties": false
+    },
+    "effort": {
+      "type": "object",
+      "properties": {
+        "side": { "enum": ["left", "right", "both"] },
+        "segments": {
+          "type": "array", "maxItems": 16,
+          "items": {
+            "type": "object", "required": ["actualMetrics"],
+            "properties": {
+              "actualMetrics": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/metric" } }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "type": "object",
+      "properties": {
+        "notes": { "type": "string", "maxLength": 4096 },
+        "extensions": {
+          "type": "array", "maxItems": 16,
+          "items": {
+            "type": "object", "required": ["namespace", "value"],
+            "properties": {
+              "namespace": { "type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)+$" },
+              "value": { "type": "string", "maxLength": 1024 }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "set": {
       "type": "object",
       "required": ["id", "kind", "status"],
@@ -58,6 +101,9 @@
         "targetMetrics": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/metric" } },
         "actualMetrics": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/metric" } },
         "status": { "enum": ["open", "completed", "partial", "failed", "skipped"] },
+        "group": { "$ref": "#/$defs/group" },
+        "duplicatedFrom": { "$ref": "#/$defs/id" },
+        "effort": { "$ref": "#/$defs/effort" },
         "recordedAt": { "$ref": "#/$defs/timestamp" }
       },
       "additionalProperties": false
@@ -68,6 +114,8 @@
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "exerciseId": { "$ref": "#/$defs/id" },
+        "annotations": { "$ref": "#/$defs/annotations" },
+        "substitutedFrom": { "$ref": "#/$defs/id" },
         "sets": { "type": "array", "maxItems": 256, "items": { "$ref": "#/$defs/set" } }
       },
       "additionalProperties": false
@@ -88,7 +136,8 @@
         "id": { "$ref": "#/$defs/id" },
         "scope": { "$ref": "#/$defs/scope" },
         "revision": { "type": "integer", "minimum": 0 },
-        "status": { "enum": ["active", "completed", "cancelled"] },
+        "status": { "enum": ["active", "completed", "cancelled", "paused", "abandoned"] },
+        "annotations": { "$ref": "#/$defs/annotations" },
         "startedAt": { "$ref": "#/$defs/timestamp" },
         "completedAt": { "$ref": "#/$defs/timestamp" },
         "exercises": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/membership" } },
@@ -196,6 +245,14 @@
         { "type": "object", "required": ["reopenSet"], "properties": { "reopenSet": { "$ref": "#/$defs/setRevision" } }, "additionalProperties": false },
         { "type": "object", "required": ["removeSet"], "properties": { "removeSet": { "$ref": "#/$defs/setRevision" } }, "additionalProperties": false },
         { "type": "object", "required": ["reorderSet"], "properties": { "reorderSet": { "$ref": "#/$defs/reorderSet" } }, "additionalProperties": false },
+        { "type": "object", "required": ["pauseWorkout"], "properties": { "pauseWorkout": { "$ref": "#/$defs/sessionCommand" } }, "additionalProperties": false },
+        { "type": "object", "required": ["resumeWorkout"], "properties": { "resumeWorkout": { "$ref": "#/$defs/sessionCommand" } }, "additionalProperties": false },
+        { "type": "object", "required": ["abandonWorkout"], "properties": { "abandonWorkout": { "$ref": "#/$defs/sessionCommand" } }, "additionalProperties": false },
+        { "type": "object", "required": ["cancelWorkout"], "properties": { "cancelWorkout": { "$ref": "#/$defs/cancelWorkout" } }, "additionalProperties": false },
+        { "type": "object", "required": ["swapExercise"], "properties": { "swapExercise": { "$ref": "#/$defs/swapExercise" } }, "additionalProperties": false },
+        { "type": "object", "required": ["duplicateSet"], "properties": { "duplicateSet": { "$ref": "#/$defs/duplicateSet" } }, "additionalProperties": false },
+        { "type": "object", "required": ["reviseSet"], "properties": { "reviseSet": { "$ref": "#/$defs/reviseSet" } }, "additionalProperties": false },
+        { "type": "object", "required": ["annotate"], "properties": { "annotate": { "$ref": "#/$defs/annotate" } }, "additionalProperties": false },
         { "type": "object", "required": ["completeWorkout"], "properties": { "completeWorkout": { "$ref": "#/$defs/completeWorkout" } }, "additionalProperties": false }
       ]
     },
@@ -206,6 +263,50 @@
     "workoutRevisionProperties": {
       "type": "object", "required": ["metadata", "scope", "workoutId", "expectedRevision"],
       "properties": { "metadata": { "$ref": "#/$defs/metadata" }, "scope": { "$ref": "#/$defs/scope" }, "workoutId": { "$ref": "#/$defs/id" }, "expectedRevision": { "type": "integer", "minimum": 0 } }
+    },
+    "sessionCommand": {
+      "allOf": [ { "$ref": "#/$defs/workoutRevisionProperties" } ], "unevaluatedProperties": false
+    },
+    "cancelWorkout": {
+      "allOf": [
+        { "$ref": "#/$defs/workoutRevisionProperties" },
+        { "type": "object", "required": ["cancelledAt"], "properties": { "cancelledAt": { "$ref": "#/$defs/timestamp" } } }
+      ], "unevaluatedProperties": false
+    },
+    "swapExercise": {
+      "allOf": [
+        { "$ref": "#/$defs/workoutRevisionProperties" },
+        { "type": "object", "required": ["membershipId", "exerciseId"], "properties": {
+          "membershipId": { "$ref": "#/$defs/id" }, "exerciseId": { "$ref": "#/$defs/id" }
+        } }
+      ], "unevaluatedProperties": false
+    },
+    "duplicateSet": {
+      "allOf": [
+        { "$ref": "#/$defs/workoutRevisionProperties" },
+        { "type": "object", "required": ["membershipId", "setId", "newSetId", "anchor"], "properties": {
+          "membershipId": { "$ref": "#/$defs/id" }, "setId": { "$ref": "#/$defs/id" },
+          "newSetId": { "$ref": "#/$defs/id" }, "anchor": { "$ref": "#/$defs/anchor" }
+        } }
+      ], "unevaluatedProperties": false
+    },
+    "reviseSet": {
+      "allOf": [
+        { "$ref": "#/$defs/workoutRevisionProperties" },
+        { "type": "object", "required": ["membershipId", "setId", "kind"], "properties": {
+          "membershipId": { "$ref": "#/$defs/id" }, "setId": { "$ref": "#/$defs/id" },
+          "kind": { "$ref": "#/$defs/id" }, "group": { "$ref": "#/$defs/group" },
+          "targetMetrics": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/metric" } }
+        } }
+      ], "unevaluatedProperties": false
+    },
+    "annotate": {
+      "allOf": [
+        { "$ref": "#/$defs/workoutRevisionProperties" },
+        { "type": "object", "required": ["annotations"], "properties": {
+          "membershipId": { "$ref": "#/$defs/id" }, "annotations": { "$ref": "#/$defs/annotations" }
+        } }
+      ], "unevaluatedProperties": false
     },
     "membershipRevision": {
       "allOf": [
@@ -226,10 +327,10 @@
       "allOf": [ { "$ref": "#/$defs/membershipRevision" }, { "type": "object", "required": ["anchor"], "properties": { "anchor": { "$ref": "#/$defs/anchor" } } } ], "unevaluatedProperties": false
     },
     "addSet": {
-      "allOf": [ { "$ref": "#/$defs/setRevision" }, { "type": "object", "required": ["kind", "anchor"], "properties": { "kind": { "$ref": "#/$defs/id" }, "targetMetrics": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/metric" } }, "anchor": { "$ref": "#/$defs/anchor" } } } ], "unevaluatedProperties": false
+      "allOf": [ { "$ref": "#/$defs/setRevision" }, { "type": "object", "required": ["kind", "anchor"], "properties": { "group": { "$ref": "#/$defs/group" }, "kind": { "$ref": "#/$defs/id" }, "targetMetrics": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/metric" } }, "anchor": { "$ref": "#/$defs/anchor" } } } ], "unevaluatedProperties": false
     },
     "completeSet": {
-      "allOf": [ { "$ref": "#/$defs/setRevision" }, { "type": "object", "required": ["actualMetrics", "completedAt"], "properties": { "actualMetrics": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/metric" } }, "status": { "enum": ["completed", "partial", "failed"] }, "completedAt": { "$ref": "#/$defs/timestamp" } } } ], "unevaluatedProperties": false
+      "allOf": [ { "$ref": "#/$defs/setRevision" }, { "type": "object", "required": ["actualMetrics", "completedAt"], "properties": { "effort": { "$ref": "#/$defs/effort" }, "actualMetrics": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/metric" } }, "status": { "enum": ["completed", "partial", "failed"] }, "completedAt": { "$ref": "#/$defs/timestamp" } } } ], "unevaluatedProperties": false
     },
     "timedSet": {
       "allOf": [ { "$ref": "#/$defs/setRevision" }, { "type": "object", "required": ["at"], "properties": { "at": { "$ref": "#/$defs/timestamp" } } } ], "unevaluatedProperties": false

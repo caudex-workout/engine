@@ -166,6 +166,7 @@ test "portable active workout preserves exact targets scope and start replay" {
     try std.testing.expectEqual(@as(u64, 3), loaded.revision);
     try std.testing.expectEqual(@as(i64, 18500), loaded.exercises[0].sets[0].target_metrics[0].value.value.mantissa);
     const replay = try destination.startWorkout(allocator, start);
+    try std.testing.expectEqual(1, replay.accepted.workout.revision);
     try std.testing.expectEqual(tracking.CommandDisposition.replayed, replay.accepted.disposition);
 }
 
@@ -663,4 +664,240 @@ fn databasePath(
         .{ temporary.sub_path, name },
         0,
     );
+}
+
+test "paused recommendation survives reopen, edits, replay and portable transfer" {
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const path = try databasePath(temporary, "lifecycle.sqlite");
+    defer std.testing.allocator.free(path);
+    const initial = loadMetric(185);
+    const revised = loadMetric(100);
+    const actual = loadMetric(90);
+    const membership: tracking.Id = .{ .bytes = "membership" };
+    const set: tracking.Id = .{ .bytes = "set" };
+    const copy: tracking.Id = .{ .bytes = "copy" };
+    const kind: tracking.Id = .{ .bytes = "working" };
+    const planned: tracking.Id = .{ .bytes = "squat" };
+    const replacement: tracking.Id = .{ .bytes = "split-squat" };
+    const id = start.workout_id;
+    const pause = session("pause", 1);
+    {
+        const writer = try sqlite.open(path, .{});
+        defer writer.close();
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const allocator = arena.allocator();
+        try writer.replaceCatalog(allocator, .{
+            .host_scope_key = scope.host_scope_key.bytes,
+            .as_of = start.started_at.bytes,
+        }, &.{ .{ .id = planned.bytes }, .{ .id = replacement.bytes } });
+        try writer.saveInstantiatedWorkout(allocator, .{
+            .id = id,
+            .scope = scope,
+            .revision = 1,
+            .status = .active,
+            .started_at = start.started_at,
+            .origin = .recommendation,
+            .provenance = .{ .recommendation = .{
+                .accepted_recommendation_id = .{ .bytes = "accepted" },
+                .input_fingerprint = "input",
+                .result_fingerprint = "result",
+                .methodology_id = .{ .bytes = "caudex.double-progression" },
+                .methodology_version = "1.0.0",
+                .methodology_config_version = 1,
+            } },
+            .prescription = &.{.{
+                .membership_id = membership,
+                .exercise_id = planned,
+                .sets = &.{.{ .set_id = set, .kind = kind, .target_metrics = &.{initial} }},
+            }},
+            .exercises = &.{.{
+                .id = membership,
+                .exercise_id = planned,
+                .sets = &.{.{ .id = set, .kind = kind, .target_metrics = &.{initial} }},
+            }},
+        });
+        try expectAccepted(try writer.pauseWorkout(allocator, pause), .applied, id.bytes);
+    }
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const db = try sqlite.open(path, .{});
+    defer db.close();
+    try expectAccepted(try db.pauseWorkout(allocator, pause), .replayed, id.bytes);
+    const selected = try db.listActiveWorkouts(allocator, .{ .scope = scope, .max_results = 1 });
+    try std.testing.expectEqual(.paused, selected.one.status);
+    try expectAccepted(try db.resumeWorkout(allocator, session("resume", 2)), .applied, id.bytes);
+    try expectAccepted(try db.swapExercise(allocator, .{
+        .metadata = metadata("swap"),
+        .scope = scope,
+        .workout_id = id,
+        .expected_revision = 3,
+        .membership_id = membership,
+        .exercise_id = replacement,
+    }), .applied, id.bytes);
+    const duplicate: tracking.DuplicateSetCommand = .{
+        .metadata = metadata("duplicate"),
+        .scope = scope,
+        .workout_id = id,
+        .expected_revision = 4,
+        .membership_id = membership,
+        .set_id = set,
+        .new_set_id = copy,
+        .anchor = .end,
+    };
+    try expectAccepted(try db.duplicateSet(allocator, duplicate), .applied, id.bytes);
+    try expectAccepted(try db.reorderSet(allocator, .{
+        .metadata = metadata("reorder"),
+        .scope = scope,
+        .workout_id = id,
+        .expected_revision = 5,
+        .membership_id = membership,
+        .set_id = copy,
+        .anchor = .beginning,
+    }), .applied, id.bytes);
+    var revision: tracking.ReviseSetCommand = .{
+        .metadata = metadata("revise"),
+        .scope = scope,
+        .workout_id = id,
+        .expected_revision = 6,
+        .membership_id = membership,
+        .set_id = set,
+        .kind = .{ .bytes = "drop_set" },
+        .target_metrics = &.{revised},
+        .group = .{ .kind = .circuit, .id = .{ .bytes = "circuit-1" } },
+    };
+    try expectAccepted(try db.reviseSet(allocator, revision), .applied, id.bytes);
+    const log: tracking.CompleteSetCommand = .{
+        .metadata = metadata("log"),
+        .scope = scope,
+        .workout_id = id,
+        .expected_revision = 7,
+        .membership_id = membership,
+        .set_id = set,
+        .status = .partial,
+        .actual_metrics = &.{actual},
+        .completed_at = metadata("log").occurred_at,
+        .effort = .{ .side = .left, .segments = &.{
+            .{ .actual_metrics = &.{actual} },
+            .{ .actual_metrics = &.{loadMetric(70)} },
+        } },
+    };
+    try expectAccepted(try db.logSet(allocator, log), .applied, id.bytes);
+    revision.metadata = metadata("stale");
+    try expectRejected(try db.reviseSet(allocator, revision), tracking.issue_codes.revision_conflict);
+    try expectAccepted(try db.annotate(allocator, .{
+        .metadata = metadata("workout-note"),
+        .scope = scope,
+        .workout_id = id,
+        .expected_revision = 8,
+        .annotations = .{ .notes = "Workout note" },
+    }), .applied, id.bytes);
+    try expectAccepted(try db.annotate(allocator, .{
+        .metadata = metadata("exercise-note"),
+        .scope = scope,
+        .workout_id = id,
+        .expected_revision = 9,
+        .membership_id = membership,
+        .annotations = .{ .extensions = &.{.{ .namespace = "example.host", .value = "opaque" }} },
+    }), .applied, id.bytes);
+    try expectAccepted(try db.pauseWorkout(allocator, session("pause-again", 10)), .applied, id.bytes);
+    try expectAccepted(try db.duplicateSet(allocator, duplicate), .replayed, id.bytes);
+    try expectAccepted(try db.logSet(allocator, log), .replayed, id.bytes);
+    const document = try db.portableStore().exportData(allocator, .{
+        .host_scope_key = scope.host_scope_key.bytes,
+        .exported_at = "2026-07-26T12:02:00Z",
+    });
+    try std.testing.expectEqual(1, document.activeWorkouts.len);
+    const target = try sqlite.openInMemory(.{});
+    defer target.close();
+    const imported = try target.portableStore().importData(allocator, .{
+        .schemaVersion = 1,
+        .document = document,
+        .mode = .merge,
+        .conflictPolicy = .reject,
+        .dryRun = false,
+    });
+    try std.testing.expect(imported.valid);
+    const loaded = (try target.readWorkout(allocator, .{ .scope = scope, .workout_id = id })).found;
+    try std.testing.expectEqual(11, loaded.revision);
+    try std.testing.expectEqual(.paused, loaded.status);
+    try std.testing.expectEqualStrings("Workout note", loaded.annotations.?.notes.?);
+    try std.testing.expectEqualStrings("result", loaded.provenance.?.recommendation.result_fingerprint);
+    try std.testing.expect(loaded.prescription[0].exercise_id.eql(planned));
+    try std.testing.expectEqualDeep(initial, loaded.prescription[0].sets[0].target_metrics[0]);
+    const exercise = loaded.exercises[0];
+    try std.testing.expectEqualStrings("opaque", exercise.annotations.?.extensions[0].value);
+    try std.testing.expect(exercise.substituted_from.?.eql(planned));
+    try std.testing.expect(exercise.exercise_id.eql(replacement));
+    try std.testing.expectEqual(2, exercise.sets.len);
+    try std.testing.expect(exercise.sets[0].id.eql(copy));
+    try std.testing.expect(exercise.sets[0].duplicated_from.?.eql(set));
+    try std.testing.expectEqual(.open, exercise.sets[0].status);
+    const logged = exercise.sets[1];
+    try std.testing.expectEqualDeep(revised, logged.target_metrics[0]);
+    try std.testing.expectEqualDeep(actual, logged.actual_metrics[0]);
+    try std.testing.expectEqual(.partial, logged.status);
+    try std.testing.expectEqual(.left, logged.effort.?.side.?);
+    try std.testing.expectEqual(.circuit, logged.group.?.kind);
+    try std.testing.expectEqualDeep(loadMetric(70), logged.effort.?.segments[1].actual_metrics[0]);
+    // Complete the source and abandon its independent, imported copy.
+    try expectAccepted(try db.resumeWorkout(allocator, session("resume-again", 11)), .applied, id.bytes);
+    try expectAccepted(try db.completeWorkout(allocator, .{
+        .metadata = metadata("finish"),
+        .scope = scope,
+        .workout_id = id,
+        .expected_revision = 12,
+        .completed_at = .{ .bytes = "2026-07-26T12:03:00Z" },
+    }), .applied, id.bytes);
+    const history = try db.listHistory(allocator, .{ .scope = scope, .exercise_id = replacement, .max_results = 1 });
+    try std.testing.expectEqual(1, history.workouts.len);
+    try std.testing.expectEqualDeep(logged, history.workouts[0].exercises[0].sets[1]);
+    try std.testing.expect((try db.lastPerformance(allocator, .{ .scope = scope, .exercise_id = planned })) == .not_found);
+    const corrected = try db.correctSet(allocator, .{
+        .metadata = metadata("correct"),
+        .scope = scope,
+        .workout_id = id,
+        .expected_revision = 13,
+        .membership_id = membership,
+        .set_id = set,
+        .actual_metrics = &.{loadMetric(85)},
+        .completed_at = .{ .bytes = "2026-07-26T12:04:00Z" },
+    });
+    const corrected_set = corrected.accepted.workout.exercises[0].sets[1];
+    try std.testing.expect(corrected_set.effort == null);
+    try std.testing.expectEqualDeep(logged.group, corrected_set.group);
+    try std.testing.expectEqualDeep(revised, corrected_set.target_metrics[0]);
+    const abandon = session("abandon", 11);
+    try expectAccepted(try target.abandonWorkout(allocator, abandon), .applied, id.bytes);
+    const replay = try target.abandonWorkout(allocator, abandon);
+    try expectAccepted(replay, .replayed, id.bytes);
+    try std.testing.expectEqual(.abandoned, replay.accepted.workout.status);
+    try std.testing.expectEqualDeep(logged, replay.accepted.workout.exercises[0].sets[1]);
+    try std.testing.expect((try target.listActiveWorkouts(allocator, .{ .scope = scope, .max_results = 1 })) == .none);
+    try std.testing.expectEqual(0, (try target.listHistory(allocator, .{ .scope = scope, .max_results = 1 })).workouts.len);
+}
+
+fn loadMetric(amount: i64) tracking.Metric {
+    return .{ .code = .{ .bytes = "load" }, .value = .{ .value = .{ .mantissa = amount, .scale = 0 }, .unit = .lb } };
+}
+
+fn session(command: []const u8, revision: u64) tracking.SessionCommand {
+    return .{ .metadata = metadata(command), .scope = scope, .workout_id = start.workout_id, .expected_revision = revision };
+}
+
+test "start replay leaves paused state intact and command IDs cannot cross receipt families" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const db = try sqlite.openInMemory(.{});
+    defer db.close();
+    try expectAccepted(try db.startWorkout(allocator, start), .applied, start.workout_id.bytes);
+    try expectRejected(try db.pauseWorkout(allocator, session(start.metadata.command_id.bytes, 1)), tracking.issue_codes.command_payload_conflict);
+    try expectAccepted(try db.pauseWorkout(allocator, session("pause", 1)), .applied, start.workout_id.bytes);
+    try expectAccepted(try db.startWorkout(allocator, start), .replayed, start.workout_id.bytes);
+    const current = (try db.readWorkout(allocator, .{ .scope = scope, .workout_id = start.workout_id })).found;
+    try std.testing.expectEqual(.paused, current.status);
+    try std.testing.expectEqual(2, current.revision);
 }

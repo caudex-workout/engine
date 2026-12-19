@@ -305,7 +305,7 @@ export type ProgramEvaluationResult =
   | { ok: true; evaluation: PerformanceEvaluation; nextProgramState?: ProgramStrategyState; progressionStateProposals: ProgressionStateProposal[]; explanations?: Explanation[]; warnings?: ValidationIssue[]; metadata: ProgramResultMetadata; issues?: never }
   | { ok: false; evaluation?: never; nextProgramState?: never; progressionStateProposals?: never; explanations?: Explanation[]; warnings?: ValidationIssue[]; issues: ValidationIssue[]; metadata: ProgramResultMetadata };
 
-export type TrackingWorkoutStatus = "active" | "completed" | "cancelled";
+export type TrackingWorkoutStatus = "active" | "paused" | "completed" | "cancelled" | "abandoned";
 export type TrackingSetStatus = "open" | "completed" | "partial" | "failed" | "skipped";
 export type TrackingAvailability = "active" | "archived";
 export interface TrackingIssue {
@@ -316,7 +316,20 @@ export interface TrackingIssue {
   message: string;
   relatedIds?: string[];
 }
+export interface TrackingAnnotations {
+  notes?: string;
+  extensions?: Array<{ namespace: string; value: string }>;
+}
+export interface TrackingEffort {
+  side?: "left" | "right" | "both";
+  segments?: Array<{ actualMetrics: Metric[] }>;
+}
+export type TrackingGroup = { id: string; kind: "superset" | "circuit" };
+export type SetAnchor = { beginning: Record<string, never> } | { end: Record<string, never> } | { before: string } | { after: string };
 export interface TrackedSet {
+  effort?: TrackingEffort;
+  group?: TrackingGroup;
+  duplicatedFrom?: string;
   id: string;
   kind: string;
   targetMetrics?: Metric[];
@@ -325,11 +338,14 @@ export interface TrackedSet {
   recordedAt?: string;
 }
 export interface ExerciseMembership {
+  annotations?: TrackingAnnotations;
+  substitutedFrom?: string;
   id: string;
   exerciseId: string;
   sets?: TrackedSet[];
 }
 export interface TrackedWorkout {
+  annotations?: TrackingAnnotations;
   id: string;
   scope: { hostScopeKey: string; athleteId?: string };
   revision: number;
@@ -346,7 +362,21 @@ export interface TrackingSnapshot {
   startReceipts?: JsonValue[];
   exerciseCatalog?: Array<{ exerciseId: string; availability: TrackingAvailability }>;
 }
+export interface WorkoutRevision {
+  metadata: { commandId: string; occurredAt: string };
+  scope: TrackedWorkout["scope"];
+  workoutId: string;
+  expectedRevision: number;
+}
 export type TrackingCommand =
+  | { pauseWorkout: WorkoutRevision }
+  | { resumeWorkout: WorkoutRevision }
+  | { abandonWorkout: WorkoutRevision }
+  | { cancelWorkout: WorkoutRevision & { cancelledAt: string } }
+  | { swapExercise: WorkoutRevision & { membershipId: string; exerciseId: string } }
+  | { duplicateSet: WorkoutRevision & { membershipId: string; setId: string; newSetId: string; anchor: SetAnchor } }
+  | { reviseSet: WorkoutRevision & { membershipId: string; setId: string; kind: string; targetMetrics?: Metric[]; group?: TrackingGroup } }
+  | { annotate: WorkoutRevision & { membershipId?: string; annotations: TrackingAnnotations } }
   | { startWorkout: Record<string, unknown> }
   | { addExercise: Record<string, unknown> }
   | { removeExercise: Record<string, unknown> }
@@ -506,8 +536,17 @@ export interface CreateCaudexOptions {
 export interface ActiveWorkout {
   readonly snapshot: TrackingSnapshot;
   readonly workout: TrackedWorkout;
+  pause(): Promise<TrackedWorkout>;
+  resume(): Promise<TrackedWorkout>;
+  abandon(): Promise<TrackedWorkout>;
+  cancel(): Promise<TrackedWorkout>;
+  swapExercise(membershipId: string, exerciseId: string): Promise<TrackedWorkout>;
+  duplicateSet(membershipId: string, setId: string, newSetId: string, anchor: SetAnchor): Promise<TrackedWorkout>;
+  reorderSet(membershipId: string, setId: string, anchor: SetAnchor): Promise<TrackedWorkout>;
+  reviseSet(input: { membershipId: string; setId: string; kind: string; targetMetrics?: Metric[]; group?: TrackingGroup }): Promise<TrackedWorkout>;
+  annotate(annotations: TrackingAnnotations, membershipId?: string): Promise<TrackedWorkout>;
   completeSet(setId: string, result: SetResult): Promise<TrackedWorkout>;
-  completeSet(input: { membershipId: string; setId: string; actual: Metric[]; status?: "completed" | "partial" | "failed" }): Promise<TrackedWorkout>;
+  completeSet(input: { effort?: TrackingEffort; membershipId: string; setId: string; actual: Metric[]; status?: "completed" | "partial" | "failed" }): Promise<TrackedWorkout>;
   complete(): Promise<CompletedWorkout>;
 }
 export interface SetResult { reps?: number; load?: MassMeasurement; rpe?: DecimalInput; rir?: DecimalInput; metrics?: readonly Metric[]; status?: "completed" | "partial" | "failed" }

@@ -7,7 +7,7 @@
 const std = @import("std");
 const caudex = @import("caudex");
 
-pub const contract_version: u32 = 6;
+pub const contract_version: u32 = 7;
 
 pub const Id = caudex.primitives.Id;
 pub const Timestamp = caudex.primitives.Timestamp;
@@ -21,6 +21,7 @@ pub const metric_codes = struct {
     pub const load = "load";
     pub const rir = "rir";
     pub const rpe = "rpe";
+    pub const distance = "distance";
     pub const duration = "duration";
 };
 
@@ -40,6 +41,8 @@ pub const WorkoutStatus = enum {
     active,
     completed,
     cancelled,
+    paused,
+    abandoned,
 };
 
 pub const SetStatus = enum {
@@ -50,7 +53,28 @@ pub const SetStatus = enum {
     skipped,
 };
 
+pub const Extension = struct { namespace: []const u8, value: []const u8 };
+pub const Annotations = struct {
+    notes: ?[]const u8 = null,
+    extensions: []const Extension = &.{},
+};
+pub const Side = enum { left, right, both };
+pub const max_exercises_per_workout = 128;
+pub const max_sets_per_exercise = 256;
+pub const max_segments_per_set = 16;
+pub const Segment = struct { actual_metrics: []const Metric };
+/// Segments describe one effort. Only the parent actuals contribute to history.
+pub const Effort = struct {
+    side: ?Side = null,
+    segments: []const Segment = &.{},
+};
+pub const GroupKind = enum { superset, circuit };
+pub const Group = struct { id: Id, kind: GroupKind };
+
 pub const TrackedSet = struct {
+    group: ?Group = null,
+    duplicated_from: ?Id = null,
+    effort: ?Effort = null,
     id: Id,
     kind: Id,
     target_metrics: []const Metric = &.{},
@@ -62,6 +86,8 @@ pub const TrackedSet = struct {
 pub const LoggedSet = TrackedSet;
 
 pub const ExerciseMembership = struct {
+    annotations: ?Annotations = null,
+    substituted_from: ?Id = null,
     id: Id,
     exercise_id: Id,
     sets: []const LoggedSet = &.{},
@@ -145,6 +171,7 @@ pub const ExerciseCatalogEntry = struct {
 
 /// Borrowed workout state returned by commands and queries.
 pub const Workout = struct {
+    annotations: ?Annotations = null,
     id: Id,
     scope: Scope,
     revision: u64,
@@ -192,6 +219,7 @@ pub const ReorderExerciseCommand = struct {
 };
 
 pub const AddSetCommand = struct {
+    group: ?Group = null,
     metadata: CommandMetadata,
     scope: Scope,
     workout_id: Id,
@@ -204,6 +232,7 @@ pub const AddSetCommand = struct {
 };
 
 pub const CompleteSetCommand = struct {
+    effort: ?Effort = null,
     metadata: CommandMetadata,
     scope: Scope,
     workout_id: Id,
@@ -270,7 +299,62 @@ pub const EndWorkoutCommand = union(enum) {
     cancel: CancelWorkoutCommand,
 };
 
+pub const SessionCommand = struct {
+    metadata: CommandMetadata,
+    scope: Scope,
+    workout_id: Id,
+    expected_revision: u64,
+};
+
+pub const SwapExerciseCommand = struct {
+    metadata: CommandMetadata,
+    scope: Scope,
+    workout_id: Id,
+    expected_revision: u64,
+    membership_id: Id,
+    exercise_id: Id,
+};
+
+pub const DuplicateSetCommand = struct {
+    metadata: CommandMetadata,
+    scope: Scope,
+    workout_id: Id,
+    expected_revision: u64,
+    membership_id: Id,
+    set_id: Id,
+    new_set_id: Id,
+    anchor: SetAnchor,
+};
+
+pub const ReviseSetCommand = struct {
+    metadata: CommandMetadata,
+    scope: Scope,
+    workout_id: Id,
+    expected_revision: u64,
+    membership_id: Id,
+    set_id: Id,
+    kind: Id,
+    target_metrics: []const Metric = &.{},
+    group: ?Group = null,
+};
+
+pub const AnnotateCommand = struct {
+    metadata: CommandMetadata,
+    scope: Scope,
+    workout_id: Id,
+    expected_revision: u64,
+    membership_id: ?Id = null,
+    annotations: Annotations,
+};
+
 pub const Command = union(enum) {
+    pause_workout: SessionCommand,
+    resume_workout: SessionCommand,
+    abandon_workout: SessionCommand,
+    swap_exercise: SwapExerciseCommand,
+    duplicate_set: DuplicateSetCommand,
+    revise_set: ReviseSetCommand,
+    annotate: AnnotateCommand,
     start_workout: StartWorkoutCommand,
     add_exercise: AddExerciseCommand,
     remove_exercise: RemoveExerciseCommand,
@@ -389,6 +473,8 @@ pub const SearchExercisesResult = union(enum) {
 pub const ListExercisesResult = SearchExercisesResult;
 
 pub const issue_codes = struct {
+    pub const workout_limit_exceeded = "tracking.workout_limit_exceeded";
+    pub const invalid_annotations = "tracking.invalid_annotations";
     pub const invalid_identifier = "tracking.invalid_identifier";
     pub const invalid_timestamp = "tracking.invalid_timestamp";
     pub const invalid_timestamp_order = "tracking.invalid_timestamp_order";
@@ -624,7 +710,8 @@ pub fn applyAtomicBatch(
                     accepted.workout.id,
                 );
                 if (existing) |index| {
-                    workspace.workouts[index] = accepted.workout;
+                    // A start receipt describes the original outcome, never a rollback.
+                    if (accepted.disposition == .applied) workspace.workouts[index] = accepted.workout;
                 } else {
                     workspace.workouts[workout_len] = accepted.workout;
                     workout_len += 1;
@@ -672,6 +759,9 @@ pub fn applyAtomicBatch(
 
 pub fn applyCommand(snapshot: LifecycleSnapshot, command: Command, exercises: []ExerciseMembership, sets: []TrackedSet, issues: []Issue) DecisionError!CommandResult {
     return switch (command) {
+        .pause_workout, .resume_workout, .abandon_workout, .swap_exercise, .annotate => applySessionEdit(snapshot, command, exercises, issues),
+        .duplicate_set => |value| applySetCommand(snapshot, .{ .duplicate = value }, exercises, sets, issues),
+        .revise_set => |value| applySetCommand(snapshot, .{ .revise = value }, exercises, sets, issues),
         .start_workout => |value| startWorkout(snapshot, value, issues),
         .add_exercise => |value| addExercise(snapshot, value, exercises, issues),
         .remove_exercise => |value| removeExercise(snapshot, value, exercises, issues),
@@ -698,6 +788,10 @@ fn countStarts(commands: []const Command) usize {
 
 fn commandWritesExercises(command: Command) bool {
     return switch (command) {
+        .annotate => |value| value.membership_id != null,
+        .swap_exercise,
+        .duplicate_set,
+        .revise_set,
         .add_exercise,
         .remove_exercise,
         .reorder_exercise,
@@ -737,6 +831,8 @@ fn findWorkoutIndex(workouts: []const Workout, scope: Scope, id: Id) ?usize {
 
 fn setCommandMembershipId(command: Command) ?Id {
     return switch (command) {
+        .duplicate_set => |value| value.membership_id,
+        .revise_set => |value| value.membership_id,
         .add_set => |value| value.membership_id,
         .log_set => |value| value.membership_id,
         .complete_set => |value| value.membership_id,
@@ -915,6 +1011,7 @@ pub fn endWorkout(
             .started_at = workout.started_at,
             .completed_at = ended_at,
             .exercises = workout.exercises,
+            .annotations = workout.annotations,
             .origin = workout.origin,
             .provenance = workout.provenance,
             .prescription = workout.prescription,
@@ -1081,7 +1178,8 @@ pub fn addExercise(
     exercise_storage: []ExerciseMembership,
     issue_storage: []Issue,
 ) DecisionError!CommandResult {
-    if (try validateExerciseCommand(
+    if (try validateWorkoutCommand(
+        .active,
         snapshot,
         command.metadata,
         command.scope,
@@ -1125,6 +1223,8 @@ pub fn addExercise(
             .message = "The exercise is archived and cannot be added.",
         });
     }
+    if (workout.exercises.len >= max_exercises_per_workout)
+        return reject(command.metadata.command_id, issue_storage, workoutLimitIssue());
     const insertion = resolveAnchor(workout.exercises, command.anchor, null);
     if (insertion == null) {
         return reject(command.metadata.command_id, issue_storage, .{
@@ -1159,7 +1259,8 @@ pub fn removeExercise(
     exercise_storage: []ExerciseMembership,
     issue_storage: []Issue,
 ) DecisionError!CommandResult {
-    if (try validateExerciseCommand(
+    if (try validateWorkoutCommand(
+        .active,
         snapshot,
         command.metadata,
         command.scope,
@@ -1204,7 +1305,8 @@ pub fn reorderExercise(
     exercise_storage: []ExerciseMembership,
     issue_storage: []Issue,
 ) DecisionError!CommandResult {
-    if (try validateExerciseCommand(
+    if (try validateWorkoutCommand(
+        .active,
         snapshot,
         command.metadata,
         command.scope,
@@ -1264,6 +1366,8 @@ pub fn reorderExercise(
 }
 
 pub const SetCommand = union(enum) {
+    duplicate: DuplicateSetCommand,
+    revise: ReviseSetCommand,
     add: AddSetCommand,
     complete: CompleteSetCommand,
     skip: SkipSetCommand,
@@ -1281,7 +1385,8 @@ pub fn applySetCommand(
     issue_storage: []Issue,
 ) DecisionError!CommandResult {
     const common = setCommandCommon(command);
-    if (try validateExerciseCommand(
+    if (try validateWorkoutCommand(
+        .active,
         snapshot,
         common.metadata,
         common.scope,
@@ -1304,7 +1409,7 @@ pub fn applySetCommand(
     const membership = workout.exercises[membership_index];
     const existing_index = findSet(membership.sets, common.set_id);
     const next_len = switch (command) {
-        .add => membership.sets.len + 1,
+        .add, .duplicate => std.math.add(usize, membership.sets.len, 1) catch return error.SetBufferTooSmall,
         .remove => if (existing_index == null)
             membership.sets.len
         else
@@ -1313,23 +1418,51 @@ pub fn applySetCommand(
     };
     if (exercise_storage.len < workout.exercises.len)
         return error.ExerciseBufferTooSmall;
+    if (next_len > max_sets_per_exercise)
+        return reject(common.metadata.command_id, issue_storage, workoutLimitIssue());
     if (set_storage.len < next_len) return error.SetBufferTooSmall;
 
     switch (command) {
-        .add => |add| {
-            if (!validId(add.kind) or !validMetrics(add.target_metrics))
-                return reject(common.metadata.command_id, issue_storage, .{
-                    .code = issue_codes.invalid_metric,
-                    .category = .validation,
-                    .severity = .@"error",
-                    .message = "A set kind or target metric is invalid.",
-                });
-            if (existing_index != null)
+        .revise => |edit| {
+            const index = existing_index orelse return reject(common.metadata.command_id, issue_storage, setNotFoundIssue());
+            if (membership.sets[index].status != .open)
+                return reject(common.metadata.command_id, issue_storage, transitionIssue());
+            if (!validId(edit.kind) or !validMetrics(edit.target_metrics) or !validGroup(edit.group))
+                return reject(common.metadata.command_id, issue_storage, invalidTargetIssue());
+            @memcpy(set_storage[0..next_len], membership.sets);
+            set_storage[index].kind = edit.kind;
+            set_storage[index].target_metrics = edit.target_metrics;
+            set_storage[index].group = edit.group;
+        },
+        .add, .duplicate => {
+            const add: AddSetCommand = switch (command) {
+                .add => |value| value,
+                .duplicate => |value| blk: {
+                    const source = membership.sets[existing_index orelse return reject(common.metadata.command_id, issue_storage, setNotFoundIssue())];
+                    if (!validId(value.new_set_id)) return reject(common.metadata.command_id, issue_storage, invalidIdIssue());
+                    break :blk .{
+                        .metadata = value.metadata,
+                        .scope = value.scope,
+                        .workout_id = value.workout_id,
+                        .expected_revision = value.expected_revision,
+                        .membership_id = value.membership_id,
+                        .set_id = value.new_set_id,
+                        .anchor = value.anchor,
+                        .kind = source.kind,
+                        .target_metrics = source.target_metrics,
+                        .group = source.group,
+                    };
+                },
+                else => unreachable,
+            };
+            if (!validId(add.kind) or !validMetrics(add.target_metrics) or !validGroup(add.group))
+                return reject(common.metadata.command_id, issue_storage, invalidTargetIssue());
+            if (setIdInUse(workout, add.set_id))
                 return reject(common.metadata.command_id, issue_storage, .{
                     .code = issue_codes.set_id_conflict,
                     .category = .conflict,
                     .severity = .@"error",
-                    .message = "The set ID already exists in this exercise.",
+                    .message = "The set ID is already in use in this workout.",
                 });
             const insertion = resolveSetAnchor(membership.sets, add.anchor, null) orelse
                 return reject(common.metadata.command_id, issue_storage, .{
@@ -1343,6 +1476,8 @@ pub fn applySetCommand(
                 .id = add.set_id,
                 .kind = add.kind,
                 .target_metrics = add.target_metrics,
+                .group = add.group,
+                .duplicated_from = if (command == .duplicate) common.set_id else null,
             };
             @memcpy(
                 set_storage[insertion + 1 .. next_len],
@@ -1358,7 +1493,11 @@ pub fn applySetCommand(
             {
                 return reject(common.metadata.command_id, issue_storage, transitionIssue());
             }
-            if (!validTimestamp(complete.completed_at) or
+            const effort_valid = if (complete.effort) |effort|
+                validEffort(effort) and (effort.segments.len == 0 or complete.actual_metrics.len != 0)
+            else
+                true;
+            if (!validTimestamp(complete.completed_at) or !effort_valid or
                 !validMetrics(complete.actual_metrics))
                 return reject(common.metadata.command_id, issue_storage, .{
                     .code = issue_codes.invalid_metric,
@@ -1367,6 +1506,7 @@ pub fn applySetCommand(
                     .message = "A completion timestamp or actual metric is invalid.",
                 });
             @memcpy(set_storage[0..membership.sets.len], membership.sets);
+            set_storage[index].effort = complete.effort;
             set_storage[index].actual_metrics = complete.actual_metrics;
             set_storage[index].status = complete.status;
             set_storage[index].recorded_at = complete.completed_at;
@@ -1395,6 +1535,7 @@ pub fn applySetCommand(
             @memcpy(set_storage[0..membership.sets.len], membership.sets);
             set_storage[index].status = .open;
             set_storage[index].recorded_at = null;
+            set_storage[index].effort = null;
             set_storage[index].actual_metrics = &.{};
         },
         .remove => {
@@ -1504,7 +1645,7 @@ pub fn validateCorrection(workout: Workout, command: CorrectSetCommand, issues: 
         return correctionReject(command.metadata.command_id, issues, setNotFoundIssue());
     if (workout.exercises[membership].sets[set].status == .open or (command.status != .completed and command.status != .partial and command.status != .failed))
         return correctionReject(command.metadata.command_id, issues, .{ .code = issue_codes.correction_invalid_transition, .category = .validation, .severity = .@"error", .message = "A correction must record a completed, partial, or failed set." });
-    return .{ .accepted = .{ .command_id = command.metadata.command_id, .disposition = .applied, .workout = .{ .id = workout.id, .scope = workout.scope, .revision = std.math.add(u64, workout.revision, 1) catch return error.RevisionOverflow, .status = workout.status, .started_at = workout.started_at, .completed_at = workout.completed_at, .exercises = workout.exercises, .origin = workout.origin, .provenance = workout.provenance, .prescription = workout.prescription } } };
+    return .{ .accepted = .{ .command_id = command.metadata.command_id, .disposition = .applied, .workout = .{ .id = workout.id, .scope = workout.scope, .revision = std.math.add(u64, workout.revision, 1) catch return error.RevisionOverflow, .status = workout.status, .started_at = workout.started_at, .completed_at = workout.completed_at, .exercises = workout.exercises, .annotations = workout.annotations, .origin = workout.origin, .provenance = workout.provenance, .prescription = workout.prescription } } };
 }
 
 fn correctionReject(command_id: Id, issues: []Issue, issue: Issue) DecisionError!CorrectionResult {
@@ -1526,7 +1667,7 @@ pub fn selectActiveWorkouts(
     var first: ?Workout = null;
     var written: usize = 0;
     for (snapshot.workouts) |workout| {
-        if (workout.status != .active or !scopesEqual(workout.scope, query.scope))
+        if ((workout.status != .active and workout.status != .paused) or !scopesEqual(workout.scope, query.scope))
             continue;
         matching += 1;
         if (first == null) first = workout;
@@ -1554,7 +1695,60 @@ fn reject(
     } };
 }
 
-fn validateExerciseCommand(
+fn applySessionEdit(snapshot: LifecycleSnapshot, command: Command, storage: []ExerciseMembership, issues: []Issue) DecisionError!CommandResult {
+    const common: SessionCommand = switch (command) {
+        inline .pause_workout, .resume_workout, .abandon_workout, .annotate, .swap_exercise => |v| .{
+            .metadata = v.metadata,
+            .workout_id = v.workout_id,
+            .scope = v.scope,
+            .expected_revision = v.expected_revision,
+        },
+        else => unreachable,
+    };
+    const id = common.metadata.command_id;
+    const existing = findWorkout(snapshot, common.scope, common.workout_id);
+    const paused = command == .resume_workout or (command == .abandon_workout and existing != null and existing.?.status == .paused);
+    if (try validateWorkoutCommand(if (paused) .paused else .active, snapshot, common.metadata, common.scope, common.workout_id, common.expected_revision, issues)) |result| return result;
+    var workout = existing.?;
+    if (common.metadata.occurred_at.unixSeconds() < workout.started_at.unixSeconds())
+        return reject(id, issues, .{ .code = issue_codes.invalid_timestamp_order, .category = .validation, .severity = .@"error", .message = "The command precedes the workout start." });
+    switch (command) {
+        .pause_workout => workout.status = .paused,
+        .resume_workout => workout.status = .active,
+        .abandon_workout => {
+            workout.status = .abandoned;
+            workout.completed_at = common.metadata.occurred_at;
+        },
+        .annotate, .swap_exercise => {
+            if (command == .annotate and !validAnnotations(command.annotate.annotations))
+                return reject(id, issues, .{ .code = issue_codes.invalid_annotations, .category = .validation, .severity = .@"error", .message = "Invalid notes or namespaced extensions." });
+            const member_id = if (command == .annotate) command.annotate.membership_id else command.swap_exercise.membership_id;
+            if (member_id) |membership_id| {
+                if (!validId(membership_id)) return reject(id, issues, invalidIdIssue());
+                const index = findMembership(workout.exercises, membership_id) orelse return reject(id, issues, .{ .code = issue_codes.membership_not_found, .category = .not_found, .severity = .@"error", .message = "The exercise membership does not exist." });
+                if (storage.len < workout.exercises.len) return error.ExerciseBufferTooSmall;
+                @memcpy(storage[0..workout.exercises.len], workout.exercises);
+                const member = &storage[index];
+                if (command == .swap_exercise) {
+                    const replacement = command.swap_exercise.exercise_id;
+                    if (!validId(replacement)) return reject(id, issues, invalidIdIssue());
+                    const entry = findCatalogEntry(snapshot, replacement) orelse return reject(id, issues, .{ .code = issue_codes.exercise_not_found, .category = .not_found, .severity = .@"error", .message = "The replacement exercise does not exist." });
+                    if (entry.availability != .active) return reject(id, issues, .{ .code = issue_codes.exercise_archived, .category = .conflict, .severity = .@"error", .message = "The replacement exercise is archived." });
+                    for (member.sets) |set| if (set.status != .open) return reject(id, issues, transitionIssue());
+                    member.substituted_from = member.substituted_from orelse member.exercise_id;
+                    member.exercise_id = replacement;
+                } else member.annotations = command.annotate.annotations;
+                workout.exercises = storage[0..workout.exercises.len];
+            } else workout.annotations = command.annotate.annotations;
+        },
+        else => unreachable,
+    }
+    workout.revision = std.math.add(u64, workout.revision, 1) catch return error.RevisionOverflow;
+    return .{ .accepted = .{ .command_id = id, .disposition = .applied, .workout = workout } };
+}
+
+fn validateWorkoutCommand(
+    required_status: WorkoutStatus,
     snapshot: LifecycleSnapshot,
     metadata: CommandMetadata,
     scope: Scope,
@@ -1588,12 +1782,12 @@ fn validateExerciseCommand(
             .severity = .@"error",
             .message = "No workout matched the requested scope and ID.",
         });
-    if (workout.status != .active) {
+    if (workout.status != required_status) {
         return try reject(metadata.command_id, issue_storage, .{
             .code = issue_codes.workout_not_active,
             .category = .conflict,
             .severity = .@"error",
-            .message = "Exercise ordering requires an active workout.",
+            .message = "The workout status does not allow this command.",
         });
     }
     if (workout.revision != expected_revision) {
@@ -1624,6 +1818,7 @@ fn acceptExerciseChange(
             .started_at = workout.started_at,
             .completed_at = workout.completed_at,
             .exercises = exercises,
+            .annotations = workout.annotations,
             .origin = workout.origin,
             .provenance = workout.provenance,
             .prescription = workout.prescription,
@@ -1682,6 +1877,14 @@ fn setCommandCommon(command: SetCommand) SetCommandCommon {
     };
 }
 
+fn setIdInUse(workout: Workout, id: Id) bool {
+    for (workout.exercises) |member| if (findSet(member.sets, id) != null) return true;
+    for (workout.prescription) |member| {
+        for (member.sets) |set| if (set.set_id.eql(id)) return true;
+    }
+    return false;
+}
+
 fn findSet(sets: []const TrackedSet, id: Id) ?usize {
     for (sets, 0..) |set, index| {
         if (set.id.eql(id)) return index;
@@ -1719,7 +1922,47 @@ fn resolveSetRelative(
     return null;
 }
 
-fn validMetrics(metrics: []const Metric) bool {
+fn validGroup(group: ?Group) bool {
+    return group == null or validId(group.?.id);
+}
+
+fn workoutLimitIssue() Issue {
+    return .{
+        .code = issue_codes.workout_limit_exceeded,
+        .category = .validation,
+        .severity = .@"error",
+        .message = "The edit would exceed the workout membership or set limit.",
+    };
+}
+
+fn invalidTargetIssue() Issue {
+    return .{ .code = issue_codes.invalid_metric, .category = .validation, .severity = .@"error", .message = "Invalid set kind, group or target metrics." };
+}
+
+pub fn validEffort(effort: Effort) bool {
+    if (effort.segments.len > max_segments_per_set) return false;
+    for (effort.segments) |segment| {
+        if (segment.actual_metrics.len == 0 or !validMetrics(segment.actual_metrics)) return false;
+    }
+    return true;
+}
+
+pub fn validAnnotations(value: Annotations) bool {
+    if (value.notes) |notes| if (notes.len > 4096 or !std.unicode.utf8ValidateSlice(notes)) return false;
+    if (value.extensions.len > 16) return false;
+    for (value.extensions, 0..) |entry, i| {
+        const key = entry.namespace;
+        if (key.len < 3 or key.len > 128 or key[0] == '.' or key[key.len - 1] == '.' or
+            std.mem.indexOfScalar(u8, key, '.') == null or std.mem.indexOf(u8, key, "..") != null or
+            entry.value.len > 1024 or !std.unicode.utf8ValidateSlice(entry.value)) return false;
+        for (key) |c| if (!std.ascii.isAlphanumeric(c) and c != '.' and c != '-' and c != '_') return false;
+        for (value.extensions[0..i]) |prior| if (std.mem.eql(u8, prior.namespace, key)) return false;
+    }
+    return true;
+}
+
+pub fn validMetrics(metrics: []const Metric) bool {
+    if (metrics.len > 32) return false;
     for (metrics) |metric| {
         if (!validId(metric.code) or metric.value.value.scale > Decimal.max_scale)
             return false;
@@ -1732,6 +1975,8 @@ fn validMetrics(metrics: []const Metric) bool {
             dimension != .rir) return false;
         if (std.mem.eql(u8, metric.code.bytes, metric_codes.rpe) and
             dimension != .rpe) return false;
+        if (std.mem.eql(u8, metric.code.bytes, metric_codes.distance) and
+            dimension != .distance) return false;
         if (std.mem.eql(u8, metric.code.bytes, metric_codes.duration) and
             dimension != .duration) return false;
     }
