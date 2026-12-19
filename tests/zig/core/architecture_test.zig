@@ -45,6 +45,7 @@ test "core source has no forbidden effect or dependency imports" {
         assets.src_training,             assets.src_adaptation,          assets.src_adaptive_workflow,  assets.src_recovery,         assets.src_planning_root,
         assets.src_planning_problem,     assets.src_planning_build,      assets.src_planning_solver,    assets.src_programs_root,    assets.src_programs_intent,
         assets.src_programs_hypertrophy, assets.src_programs_definition, assets.src_programs_lifecycle, assets.src_progression_root, assets.src_progression_policy,
+        assets.src_capability,
     };
     const forbidden = .{
         "std.fs",

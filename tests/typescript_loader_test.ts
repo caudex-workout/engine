@@ -141,6 +141,48 @@ if (volumeImpact.muscles.find((muscle) => muscle.muscleId === "chest")?.credit !
   throw new Error("typed prospective volume did not use retrospective policy semantics");
 }
 const adaptive = JSON.parse(await readFile(new URL("../examples/browser/adaptive.json", import.meta.url), "utf8"));
+const benchEstimate = {
+  exercise_id: { bytes: "bench" },
+  target_reps: 5,
+  target_rir: 2,
+  as_of: { bytes: "2026-08-16T12:00:00Z" },
+  catalog: { exercises: [{ id: { bytes: "bench" } }] },
+};
+const untested = caudex.adaptVolume({ version: 1, operation: { estimate: benchEstimate } }).result;
+if (!("capability" in untested) || untested.capability.e1rm_grams !== null ||
+    untested.capability.confidence !== "low" || !untested.capability.calibration) {
+  throw new Error("missing history must yield calibration without an invented reference");
+}
+const tested = caudex.runtime.adaptVolume({ version: 1, operation: { estimate: {
+  ...benchEstimate, catalog: adaptive.compose.snapshot.catalog, history: { workouts: adaptive.workouts },
+} } }).result;
+// Each session has a 190 lb top set at five reps and RPE 8, plus two backoffs.
+if (!("capability" in tested) || tested.capability.e1rm_grams !== 106_292 ||
+    tested.capability.evidence.filter(row => row.weight > 0).length !== 2 ||
+    tested.capability.reference_load !== null) {
+  throw new Error("WASM estimate lost unit conversion, session grouping or host acceptance");
+}
+const transferred = caudex.adaptVolume({ version: 1, operation: { estimate: {
+  ...benchEstimate,
+  catalog: { exercises: ["bench", "paused"].map(bytes => ({
+    id: { bytes }, knowledge: { familyId: "press", loadingMode: "external_load" as const },
+  })) },
+  observations: [{
+    id: "prior-test", exercise_id: "paused", kind: "estimated_one_rep_max",
+    value: { amount: "100", unit: "kg" }, observed_at: benchEstimate.as_of.bytes,
+  }],
+  transfer: { source_id: { bytes: "paused" }, percent: 90 },
+  accept_reference: true,
+} } }).result;
+if (!("capability" in transferred) || transferred.capability.e1rm_grams !== 90_000 ||
+    !transferred.capability.evidence[0]?.transferred || !transferred.capability.calibration ||
+    transferred.capability.reference_load !== null) {
+  throw new Error("a mapped profile estimate must stay qualified even when acceptance is requested");
+}
+const invalidTarget = caudex.adaptVolume({ version: 1, operation: { estimate: {
+  ...benchEstimate, target_reps: 0,
+} } }).result;
+if (!("invalid" in invalidTarget)) throw new Error("WASM estimate accepted a zero repetition target");
 const measured = caudex.adaptVolume({
   version: 1, operation: { observe: {
     ...adaptive.compose.snapshot,

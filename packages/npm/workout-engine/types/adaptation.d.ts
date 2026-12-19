@@ -849,12 +849,48 @@ export interface AdaptiveComposeRequest {
   options?: AdaptivePlanningProblemSolveOptions;
 }
 
+export type AdaptiveAthleteProfileCapabilityKind = "recent_performance" | "estimated_one_rep_max" | "assistance_capacity" | "exercise_familiarity" | "benchmark" | "custom";
+
+export interface AdaptiveAthleteProfileMeasurement {
+  amount: string;
+  unit: string;
+}
+
+export interface AdaptiveAthleteProfileCapabilityObservation {
+  id: string;
+  kind: AdaptiveAthleteProfileCapabilityKind;
+  exercise_id?: string | null;
+  value?: AdaptiveAthleteProfileMeasurement | null;
+  observed_at: string;
+  provenance?: AdaptiveAthleteProfileObservationProvenance;
+  custom_kind_id?: string | null;
+}
+
+export interface AdaptiveCapabilityTransfer {
+  source_id: AdaptivePrimitivesId;
+  percent: number;
+}
+
+export interface AdaptiveCapabilityRequest {
+  version?: 1;
+  exercise_id: AdaptivePrimitivesId;
+  target_reps: number;
+  target_rir: number;
+  as_of: AdaptivePrimitivesTimestamp;
+  catalog: AdaptiveTrainingExerciseCatalog;
+  history?: AdaptiveTrainingHistorySnapshot;
+  observations?: Array<AdaptiveAthleteProfileCapabilityObservation>;
+  transfer?: AdaptiveCapabilityTransfer | null;
+  accept_reference?: boolean;
+}
+
 export type AdaptiveRequestOperation =
   | { observe: AdaptiveObservationRequest }
   | { prepare: AdaptivePrepareRequest }
   | { evaluate: AdaptiveInputs }
   | { resolve: AdaptiveRequestOperationResolve }
-  | { compose: AdaptiveComposeRequest };
+  | { compose: AdaptiveComposeRequest }
+  | { estimate: AdaptiveCapabilityRequest };
 
 export interface AdaptiveRequest {
   version: 1;
@@ -1360,6 +1396,50 @@ export interface AdaptivePlanningProblemSearchExhausted {
   explored_state_count: number;
 }
 
+export type AdaptiveCapabilityReason = "included" | "missing_effort" | "partial" | "failed" | "skipped" | "unsupported_kind" | "incompatible_load" | "invalid_metrics" | "unusual_reps" | "unrelated" | "same_session" | "outlier" | "future" | "expired";
+
+export interface AdaptiveCapabilityEvidence {
+  source_id: string;
+  exercise_id: string | null;
+  exercise_index: number | null;
+  set_index: number | null;
+  age_days: number;
+  transferred: boolean;
+  e1rm_grams: number | null;
+  weight: number;
+  reason: AdaptiveCapabilityReason;
+}
+
+export type AdaptiveCapabilityEstimateConfidence = "low" | "moderate" | "high";
+
+export type AdaptiveCapabilityEstimateTrend = "unknown" | "stable" | "rising" | "falling";
+
+export interface AdaptiveCapabilityCalibration {
+  sets: number;
+  repetitions: number;
+  stop_at_rir: number;
+  requires_acceptance: boolean;
+}
+
+export interface AdaptiveCapabilityEstimate {
+  version: 1;
+  exercise_id: AdaptivePrimitivesId;
+  target_reps: number;
+  target_rir: number;
+  min_reps: number;
+  max_reps: number;
+  evidence: Array<AdaptiveCapabilityEvidence>;
+  confidence: AdaptiveCapabilityEstimateConfidence;
+  trend: AdaptiveCapabilityEstimateTrend;
+  stale: boolean;
+  newest_age_days: number | null;
+  e1rm_grams: number | null;
+  target_low_grams: number | null;
+  target_high_grams: number | null;
+  calibration: AdaptiveCapabilityCalibration | null;
+  reference_load: AdaptiveCanonicalMeasurement | null;
+}
+
 export type AdaptiveResult =
   | { observed: AdaptiveObserved }
   | { prepared: AdaptiveInputs }
@@ -1369,6 +1449,7 @@ export type AdaptiveResult =
   | { volume_conflict: AdaptiveSessionComposerVolumeConflict }
   | { unsatisfiable: AdaptivePlanningProblemInfeasiblePlan }
   | { search_exhausted: AdaptivePlanningProblemSearchExhausted }
+  | { capability: AdaptiveCapabilityEstimate }
   | { invalid: string };
 
 export interface AdaptiveResponse {

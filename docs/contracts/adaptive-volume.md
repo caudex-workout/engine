@@ -57,6 +57,7 @@ one property, with an empty object for a tag without a payload.
 
 | Operation | Result | Responsibility |
 | --- | --- | --- |
+| `estimate` | `capability` | [Estimate exercise capability](capability.md) independently of readiness and volume. |
 | `observe` | `observed` | Derive accounting, contribution rows, local/systemic readiness, confidence and factors from snapshots. |
 | `prepare` | `prepared` | Join exposure references with workouts and prescriptions. Compute each exposure's volume and the current readiness pair. |
 | `evaluate` | `proposal` | Evaluate prepared inputs or equivalent host-supplied summaries without applying a decision. |

@@ -34,6 +34,7 @@ fn repositoryTestAssets(b: *std.Build) *std.Build.Module {
         "src/primitives.zig",                                             "src/programming.zig",
         "src/program_planning.zig",                                       "src/session_composer.zig",
         "src/rpe_top_set_backoff.zig",                                    "src/training.zig",
+        "src/capability.zig",                                             "src/capability_test.zig",
         "src/volume.zig",                                                 "src/recovery.zig",
         "src/planning/root.zig",                                          "src/planning/problem.zig",
         "src/planning/build.zig",                                         "src/planning/solver.zig",
@@ -81,6 +82,7 @@ fn repositoryTestAssets(b: *std.Build) *std.Build.Module {
         \\pub const src_training = @embedFile("src/training.zig");
         \\pub const src_adaptation = @embedFile("src/adaptation.zig");
         \\pub const src_adaptive_workflow = @embedFile("src/adaptive_workflow.zig");
+        \\pub const src_capability = @embedFile("src/capability.zig");
         \\pub const src_recovery = @embedFile("src/recovery.zig");
         \\pub const src_planning_root = @embedFile("src/planning/root.zig");
         \\pub const src_planning_problem = @embedFile("src/planning/problem.zig");

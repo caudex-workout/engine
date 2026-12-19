@@ -2,6 +2,7 @@
 //! A request owns no history cursor. The host supplies the window membership.
 const std = @import("std");
 const adaptation = @import("adaptation.zig");
+const capability = @import("capability.zig");
 const volume = @import("volume.zig");
 const recovery = @import("recovery.zig");
 const composer = @import("session_composer.zig");
@@ -67,6 +68,7 @@ pub const Request = struct {
         evaluate: adaptation.Inputs,
         resolve: struct { inputs: adaptation.Inputs, proposal: adaptation.Proposal, choice: adaptation.Choice },
         compose: ComposeRequest,
+        estimate: capability.Request,
     },
 };
 pub const Session = struct {
@@ -87,6 +89,7 @@ pub const Result = union(enum) {
     volume_conflict: composer.VolumeConflict,
     unsatisfiable: planning.InfeasiblePlan,
     search_exhausted: planning.SearchExhausted,
+    capability: capability.Estimate,
     invalid: []const u8,
 };
 pub const Response = struct { version: u32 = 1, result: Result };
@@ -300,6 +303,7 @@ pub fn execute(arena: *std.heap.ArenaAllocator, request: Request) !Result {
         .prepare => |input| .{ .prepared = try prepare(arena.allocator(), input) },
         .observe => |input| .{ .observed = try observe(arena.allocator(), input) },
         .compose => |input| try compose(arena.allocator(), input),
+        .estimate => |input| .{ .capability = try capability.estimate(arena.allocator(), input) },
     };
 }
 

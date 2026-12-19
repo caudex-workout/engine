@@ -17,6 +17,10 @@ and releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Add [exercise capability estimates](docs/contracts/capability.md) to Zig and
+  the adaptive v1 protocol. Exhaustive consumers must handle the new
+  `estimate` operation and `capability` result. No stored state changes.
+
 - [Mixed exercise policies](docs/contracts/exercise-policy.md) for programmed
   sessions, including assistance, timed holds, percentage work, effort targets
   and structured techniques. Existing state needs no migration. Zig exhaustive

@@ -36,6 +36,12 @@ In builds with adaptive-volume support, `caudex.adaptVolume(request)` and
 at `@caudex-workout/engine/schema/adaptation`. Use version 1 and a single
 operation per request. Numeric values must be safe integers.
 
+Use `estimate` for a target exercise, reps and RIR. Inspect
+`result.capability.evidence` and the target range in grams. After review,
+repeat the same snapshot with `accept_reference: true` to obtain a reliable
+`reference_load` in kg for percentage work. A low-confidence result can offer
+a calibration set for host approval and never supplies a reference.
+
 Use `observe` to derive accounting and recovery from training snapshots.
 Use `prepare` to join feedback and exposure references to actual workouts.
 Pass the prepared inputs to `evaluate` and inspect `result.proposal` before calling

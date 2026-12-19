@@ -42,10 +42,16 @@ function describe(key, path) {
   for (let i = 0; i < args.length; i += 3) {
     const [field, childType, optional] = args.slice(i, i+3);
     const [schema, type] = describe(childType, name + title(field));
-    const version = field === "version" && ["AdaptiveRequest", "AdaptiveResponse"].includes(name);
+    const version = field === "version" && [
+      "AdaptiveRequest", "AdaptiveResponse", "AdaptiveCapabilityRequest", "AdaptiveCapabilityEstimate",
+    ].includes(name);
+    const defaultedInput = +optional && ![
+      "AdaptiveRequest", "AdaptiveResponse", "AdaptiveCapabilityEstimate",
+      "AdaptiveCapabilityEvidence", "AdaptiveCapabilityCalibration",
+    ].includes(name);
     properties[field] = version ? { const: 1 } : schema;
-    if (+optional === 0 || version) required.push(field);
-    fields.push(`${field}${+optional && !version ? "?" : ""}: ${version ? "1" : type}`);
+    if (!defaultedInput) required.push(field);
+    fields.push(`${field}${defaultedInput ? "?" : ""}: ${version ? "1" : type}`);
   }
   if (kind === "union") {
     defs[name] = {type: "object", properties, minProperties: 1, maxProperties: 1, additionalProperties: false};
@@ -66,6 +72,7 @@ for (const [name, fields] of Object.entries({
   AdaptiveExposure: { feedback: 16 },
   AdaptiveExposureRef: { feedback: 16 },
   AdaptiveObservationRequest: { observations: 512, targets: 128, prescribed: 256 },
+  AdaptiveCapabilityRequest: { observations: 128 },
   AdaptiveTrainingHistorySnapshot: { workouts: 256 },
   AdaptiveTrainingExerciseCatalog: { exercises: 512 },
   AdaptiveComposeRequest: { accepted: 128, slots: 16, durations: 64, priorities: 16 },
@@ -77,7 +84,16 @@ for (const [name, fields] of Object.entries({
 }
 Object.assign(defs.AdaptivePrimitivesId.properties.bytes, { minLength: 1, maxLength: 200 });
 Object.assign(defs.AdaptivePrimitivesTimestamp.properties.bytes, { format: "date-time", maxLength: 64 });
+const observation = defs.AdaptiveAthleteProfileCapabilityObservation.properties;
+observation.observed_at = defs.AdaptivePrimitivesTimestamp.properties.bytes;
+observation.id = defs.AdaptivePrimitivesId.properties.bytes;
+observation.exercise_id.anyOf[0] = observation.id;
 defs.AdaptiveConfig.properties.version = { const: 1 };
+for (const { properties } of [defs.AdaptiveCapabilityRequest, defs.AdaptiveCapabilityEstimate]) {
+  Object.assign(properties.target_reps, { minimum: 1, maximum: 12 });
+  properties.target_rir.maximum = 4;
+}
+Object.assign(defs.AdaptiveCapabilityTransfer.properties.percent, { minimum: 1, maximum: 200 });
 const schema = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
   $id: "https://caudex.dev/schemas/adaptation/v1/adaptation.schema.json",
