@@ -60,6 +60,7 @@ const oneOf = ["Request", "Response"].map(key => describe("adaptive_workflow." +
 // Narrow structural bounds where the domain contract is stricter than the
 // general wire collection limit. Output-only contribution rows use their own limit.
 for (const [name, fields] of Object.entries({
+  AdaptiveProgressionPolicyTechnique: { segments: 8 },
   AdaptiveInputs: { exposures: 32 },
   AdaptivePrepareRequest: { exposures: 32 },
   AdaptiveExposure: { feedback: 16 },

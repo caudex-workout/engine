@@ -22,3 +22,9 @@ The JSON schema is
 [`schemas/discovery/v1/discovery.schema.json`](../../schemas/discovery/v1/discovery.schema.json).
 The npm declarations describe the wire values but do not duplicate descriptor
 content; runtime metadata always comes from the Zig/WASM registry.
+
+Use `progressionMethods` for the complete set of program-lane choices.
+It includes [exercise policy](exercise-policy.md), which supports prescription
+and evaluation through program operations. The `methodologies` list retains
+the two standalone implementations. Description and validation accept IDs
+from either list.

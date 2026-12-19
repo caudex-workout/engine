@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://caudex.dev/schemas/methodologies/exercise-policy-config-v1.schema.json",
+  "title": "Caudex exercise policy configuration v1",
+  "$defs": {
+    "family": { "enum": ["dynamic_rir", "rep_target", "load_increment", "rep_increment", "set_increment", "fixed_double", "dynamic_double", "percentage", "strength_rpe", "top_backoff", "amrap", "timed"] },
+    "mode": { "enum": ["external", "bodyweight", "assisted", "weighted"] },
+    "mass": {
+      "type": "object",
+      "required": ["amount", "unit"],
+      "properties": {
+        "amount": { "type": "string", "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$", "maxLength": 40 },
+        "unit": { "enum": ["kg", "lb", "g"] }
+      },
+      "additionalProperties": false
+    }
+  },
+  "type": "object",
+  "required": ["family"],
+  "properties": {
+    "family": { "$ref": "#/$defs/family" },
+    "mode": { "$ref": "#/$defs/mode", "default": "external" },
+    "workingSets": { "type": "integer", "minimum": 1, "maximum": 32, "default": 1 },
+    "setBudget": { "type": "integer", "minimum": 1, "maximum": 32 },
+    "target": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 8 },
+    "maximum": { "type": "integer", "minimum": 0, "maximum": 65535, "default": 12 },
+    "initialLoad": { "$ref": "#/$defs/mass" },
+    "loadIncrement": { "$ref": "#/$defs/mass" },
+    "referenceLoad": { "$ref": "#/$defs/mass" },
+    "loadPercentage": { "type": "integer", "minimum": 1, "maximum": 100, "default": 80 },
+    "backoffPercentage": { "type": "integer", "minimum": 1, "maximum": 99, "default": 90 },
+    "targetRir": { "type": "integer", "minimum": 0, "maximum": 10, "default": 2 },
+    "targetRpeWhole": { "type": "integer", "minimum": 1, "maximum": 10, "default": 8 },
+    "technique": { "$ref": "../v0/canonical.schema.json#/$defs/exerciseTechnique" }
+  },
+  "allOf": [
+    {
+      "if": { "required": ["mode"], "properties": { "mode": { "const": "bodyweight" } } },
+      "then": {
+        "properties": {
+          "family": { "enum": ["rep_target", "rep_increment", "set_increment", "timed", "dynamic_rir"] },
+          "initialLoad": false, "loadIncrement": false, "referenceLoad": false
+        }
+      },
+      "else": {
+        "required": ["loadIncrement"],
+        "if": { "properties": { "family": { "enum": ["percentage", "amrap"] } } },
+        "then": { "required": ["referenceLoad"], "properties": { "initialLoad": false } },
+        "else": { "required": ["initialLoad"], "properties": { "referenceLoad": false } }
+      }
+    },
+    {
+      "if": { "properties": { "family": { "const": "timed" } } },
+      "then": { "required": ["mode"], "properties": { "mode": { "const": "bodyweight" }, "technique": false } }
+    }
+  ],
+  "additionalProperties": false
+}

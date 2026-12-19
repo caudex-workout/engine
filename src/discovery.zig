@@ -250,10 +250,48 @@ pub const program_preset_descriptors = [_]ProgramPresetDescriptor{
     },
 };
 
+const policy = @import("progression/policy.zig");
+
+fn choices(comptime T: type) []const []const u8 {
+    const fields = @typeInfo(T).@"enum".fields;
+    var names: [fields.len][]const u8 = undefined;
+    for (fields, 0..) |field, i| names[i] = field.name;
+    const result = names;
+    return &result;
+}
+
+const progression_descriptors = descriptors ++ [_]MethodologyDescriptor{.{
+    .id = policy.methodology_id,
+    .displayName = "Exercise policy",
+    .description = "Exercise-local targets, effort, load and duration within an assigned session lane.",
+    .methodologyVersion = "0.1.0",
+    .configurationSchemaVersion = policy.config_version,
+    .stateSchemaVersion = policy.state_schema_version,
+    .supportedOperations = &program_operations,
+    .configurationSchemaRef = "schemas/methodologies/exercise-policy-config-v1.schema.json",
+    .stateSchemaRef = "schemas/methodologies/exercise-policy-state-v1.schema.json",
+    .fields = &.{
+        .{ .name = "family", .description = "Rule for prescription and progression.", .fieldType = .enumeration, .required = true, .enumChoices = choices(policy.Family) },
+        .{ .name = "mode", .description = "How resistance changes difficulty.", .fieldType = .enumeration, .required = false, .enumChoices = choices(policy.Mode) },
+        .{ .name = "workingSets", .description = "Initial parent set count.", .fieldType = .integer, .required = false, .minimum = "1", .maximum = "32" },
+        .{ .name = "setBudget", .description = "Temporary cap on working sets.", .fieldType = .integer, .required = false, .minimum = "1", .maximum = "32" },
+        .{ .name = "target", .description = "Initial repetitions or seconds.", .fieldType = .integer, .required = false },
+        .{ .name = "maximum", .description = "Upper progression target.", .fieldType = .integer, .required = false },
+        .{ .name = "initialLoad", .description = "Starting resistance or assistance.", .fieldType = .measurement, .required = false, .exactDecimal = true, .unitDimension = "mass" },
+        .{ .name = "referenceLoad", .description = "Percentage or AMRAP reference.", .fieldType = .measurement, .required = false, .exactDecimal = true, .unitDimension = "mass" },
+        .{ .name = "loadIncrement", .description = "Rounding quantum and load step.", .fieldType = .measurement, .required = false, .exactDecimal = true, .unitDimension = "mass" },
+        .{ .name = "loadPercentage", .description = "Percent of reference load.", .fieldType = .integer, .required = false },
+        .{ .name = "backoffPercentage", .description = "Percent of top load.", .fieldType = .integer, .required = false },
+        .{ .name = "targetRir", .description = "Target repetitions in reserve.", .fieldType = .integer, .required = false },
+        .{ .name = "targetRpeWhole", .description = "Target perceived exertion.", .fieldType = .integer, .required = false },
+        .{ .name = "technique", .description = "Optional segments of the last parent set.", .fieldType = .object, .required = false },
+    },
+}};
+
 pub fn registry() RegistryDescriptor {
     return .{
         .methodologies = &descriptors,
-        .progressionMethods = &descriptors,
+        .progressionMethods = &progression_descriptors,
         .programStrategies = &program_strategy_descriptors,
         .programPresets = &program_preset_descriptors,
         .supportedOperations = &canonical_operations,
@@ -261,7 +299,7 @@ pub fn registry() RegistryDescriptor {
 }
 
 pub fn find(id: []const u8) ?*const MethodologyDescriptor {
-    for (&descriptors) |*descriptor| {
+    for (&progression_descriptors) |*descriptor| {
         if (std.mem.eql(u8, descriptor.id, id)) return descriptor;
     }
     return null;
@@ -275,11 +313,13 @@ pub fn findProgramPreset(id: []const u8) ?*const ProgramPresetDescriptor {
 }
 
 pub const Config = union(enum) {
+    policy: policy.Config,
     doubleProgression: double_progression.Config,
     rpeTopSetBackoff: rpe_top_set_backoff.Config,
 };
 
 pub const State = union(enum) {
+    policy: struct { config: policy.Config, state: policy.State },
     doubleProgression: struct { config: double_progression.Config, state: double_progression.State },
     rpeTopSetBackoff: struct { config: rpe_top_set_backoff.Config, state: rpe_top_set_backoff.State },
 };
@@ -287,6 +327,12 @@ pub const State = union(enum) {
 pub fn validateConfig(value: Config, issue_storage: []canonical.ValidationIssue) diagnostics.IssueWriter.AppendError![]const canonical.ValidationIssue {
     var issues: diagnostics.IssueWriter = .init(issue_storage);
     switch (value) {
+        .policy => |config| policy.validateConfig(config) catch try issues.append(.{
+            .code = "progression.policy.invalid_config",
+            .path = "/config",
+            .message = "Invalid exercise policy configuration or load reference.",
+            .severity = .@"error",
+        }),
         .doubleProgression => |config| try double_progression.validateConfig(config, &issues),
         .rpeTopSetBackoff => |config| try rpe_top_set_backoff.validateConfig(config, &issues),
     }
@@ -296,6 +342,12 @@ pub fn validateConfig(value: Config, issue_storage: []canonical.ValidationIssue)
 pub fn validateState(value: State, issue_storage: []canonical.ValidationIssue) diagnostics.IssueWriter.AppendError![]const canonical.ValidationIssue {
     var issues: diagnostics.IssueWriter = .init(issue_storage);
     switch (value) {
+        .policy => |input| policy.validateState(input.config, input.state) catch try issues.append(.{
+            .code = "progression.policy.invalid_state",
+            .path = "/state",
+            .message = "State is incompatible with this exercise policy.",
+            .severity = .@"error",
+        }),
         .doubleProgression => |input| try double_progression.validateState(input.config, input.state, &issues),
         .rpeTopSetBackoff => |input| try rpe_top_set_backoff.validateState(input.config, input.state, &issues),
     }
@@ -304,6 +356,8 @@ pub fn validateState(value: State, issue_storage: []canonical.ValidationIssue) d
 
 test "descriptors and typed validation share methodology sources" {
     try std.testing.expectEqual(@as(usize, 2), registry().methodologies.len);
+    try std.testing.expectEqual(3, registry().progressionMethods.len);
+    try std.testing.expectEqual(@typeInfo(policy.Family).@"enum".fields.len, find(policy.methodology_id).?.fields[0].enumChoices.len);
     const descriptor = find(double_progression.methodology_id).?;
     try std.testing.expectEqual(double_progression.config_version, descriptor.configurationSchemaVersion);
     try std.testing.expect(descriptor.fields.len >= 10);

@@ -171,9 +171,11 @@ cursor does not automatically opt fixed exercises into variable work.
 
 `session_composer.composeWithEvidence` divides outstanding preferred credit
 by remaining desired exposures, rounding up to a millionth. An unspecified
-frequency uses one share. Authorize one double-progression slot with 1–64
-sets and at most eight candidate counts. Its minimum must support the authored
-advancement criteria. Per-exercise set overrides are protected. Durations
+frequency uses one share. Authorize one flexible slot and at most eight candidate counts.
+Double progression permits 1–64 sets. Its minimum must support the authored
+advancement criteria. Per-exercise set overrides are protected.
+[Exercise policy](exercise-policy.md) permits 1–32 sets up to the current
+prescription, preserving a mandatory top set. Legacy RPE work stays fixed. Durations
 refer to the original set count, adjusted by explicit minutes per set. A hard
 time budget requires known duration. Substantially fatigued readiness limits
 the flexible slot to its minimum for this session. Required work remains

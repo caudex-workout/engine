@@ -697,8 +697,30 @@ const activeMixedEvaluation = caudex.evaluateProgram({ schemaVersion: 1, asOf: "
 if (!activeMixedEvaluation.ok || activeMixedEvaluation.progressionStateProposals.length !== 2) {
   throw new Error("mixed recommendation did not survive active-workout completion and evaluation");
 }
-if (registry.progressionMethods.length !== 2 || registry.programStrategies[0]?.id !== "caudex.fixed-session") {
+if (registry.progressionMethods.length !== 3 || !registry.progressionMethods.some(({ id }) => id === "caudex.exercise-policy") || registry.programStrategies[0]?.id !== "caudex.fixed-session") {
   throw new Error("capability discovery did not distinguish strategies from progression methods");
+}
+const exercisePolicy = { methodologyId: "caudex.exercise-policy", configurationSchemaVersion: 1 };
+const percentPolicy = caudex.validateMethodologyConfiguration({
+  ...exercisePolicy, config: {
+    family: "percentage", loadPercentage: 75,
+    referenceLoad: { amount: "100", unit: "kg" }, loadIncrement: { amount: "1", unit: "kg" },
+  },
+});
+if (!percentPolicy.valid) throw new Error("Valid exercise policy rejected");
+const invalidReference = caudex.validateMethodologyConfiguration({
+  ...exercisePolicy, config: { family: "percentage", loadIncrement: { amount: "2", unit: "kg" } },
+});
+if (invalidReference.valid || invalidReference.issues[0]?.code !== "progression.policy.invalid_config") {
+  throw new Error("Percentage progression requires a reference load");
+}
+const hold = { family: "timed", mode: "bodyweight", target: 30 };
+const holdState = { exerciseId: "hold", ...hold, target: 31, workingSets: 1 };
+for (const family of ["timed", "rep_increment"]) {
+  const validation = caudex.validateMethodologyState({
+    ...exercisePolicy, config: hold, state: { schemaVersion: 1, data: { ...holdState, family } },
+  });
+  if (validation.valid !== (family === "timed")) throw new Error("Policy state family mismatch");
 }
 const invalidMixed = caudex.recommendProgram({
   ...mixedRequest,

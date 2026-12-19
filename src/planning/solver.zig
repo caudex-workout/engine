@@ -539,6 +539,13 @@ fn candidateEligibleWithoutVolume(
         hasAnyMovement(exercise, constraints.excluded_movement_pattern_ids) or
         hasAnyEquipment(exercise, constraints.excluded_equipment_ids))
         return false;
+    if (slot.progression.method == .policy) {
+        if (slot.progression.method.compatibility(exercise) == .incompatible) return false;
+        // A host must explicitly reset an accepted lane before swapping exercises.
+        if (slot.progression.method.policy.state) |state| {
+            if (!std.mem.eql(u8, state.data.exerciseId, exercise.id.bytes)) return false;
+        }
+    }
     // The standalone selector owns shared exercise-local hard eligibility;
     // the planner adds slot-universe and whole-session constraints around it.
     const selection_role: exercise_selection.Role = switch (slot.selection) {
@@ -582,6 +589,14 @@ fn expectedQualifyingSetCount(
     policy: volume.CreditPolicy,
 ) ?u16 {
     return switch (lane.method) {
+        .policy => |method| blk: {
+            const count = progression.policy.setCount(method.config, method.state);
+            if (!progression.policy.isTopBackoff(method.config))
+                break :blk if (policyCountsKind(policy, "working")) count else 0;
+            const top: u16 = @intFromBool(policyCountsKind(policy, "top"));
+            const backoffs = if (policyCountsKind(policy, "backoff")) count -| 1 else 0;
+            break :blk top + backoffs;
+        },
         .double_progression => |method| blk: {
             var count = method.config.workingSets;
             for (method.config.exerciseOverrides) |override| {
@@ -1298,6 +1313,14 @@ fn fingerprintProblem(problem: model.PlanningProblem, out: *[64]u8) void {
     updateBytes(&hash, @tagName(problem.origin.strategy));
     updateBytes(&hash, problem.as_of.bytes);
     aggregateEntities(&hash, problem.catalog.exercises, fingerprintExercise);
+    // Preserve existing problem fingerprints when the extra capabilities
+    // cannot affect selection.
+    for (problem.slots) |slot| {
+        if (slot.progression.method == .policy) {
+            aggregateEntities(&hash, problem.catalog.exercises, fingerprintPolicyFacts);
+            break;
+        }
+    }
     aggregateEntities(&hash, problem.slots, fingerprintSlot);
     fingerprintConstraints(&hash, problem.constraints);
     aggregateEntities(&hash, problem.objectives, fingerprintObjective);
@@ -1394,6 +1417,15 @@ fn fingerprintExercise(hash: *std.crypto.hash.sha2.Sha256, exercise: training.Ex
     aggregateEntities(hash, exercise.muscle_contributions, fingerprintMuscleContribution);
 }
 
+fn fingerprintPolicyFacts(hash: *std.crypto.hash.sha2.Sha256, exercise: training.Exercise) void {
+    updateBytes(hash, exercise.id.bytes);
+    const knowledge = exercise.knowledge orelse return;
+    updateOptionalBytes(hash, if (knowledge.loadingMode) |mode| @tagName(mode) else null);
+    const caps = knowledge.progressionCapabilities orelse return;
+    const flags = [_]?bool{ caps.assistanceReduction, caps.effortTarget, caps.percentageOneRepMax, caps.amrap };
+    for (flags) |flag| hash.update(if (flag == null) "?" else if (flag.?) "1" else "0");
+}
+
 fn fingerprintEquipmentRequirement(
     hash: *std.crypto.hash.sha2.Sha256,
     requirement: @import("../canonical.zig").EquipmentRequirement,
@@ -1436,6 +1468,13 @@ fn fingerprintSlot(hash: *std.crypto.hash.sha2.Sha256, slot: model.Slot) void {
     }
     updateBytes(hash, slot.progression.state_id.bytes);
     updateBytes(hash, slot.progression.method.id());
+    if (slot.progression.method == .policy) {
+        const method = slot.progression.method.policy;
+        updateBytes(hash, @tagName(method.config.family));
+        updateBytes(hash, @tagName(method.config.mode));
+        updateU64(hash, progression.policy.setCount(method.config, method.state));
+        updateOptionalBytes(hash, if (method.state) |state| state.data.exerciseId else null);
+    }
     updateU64(hash, slot.ordering.priority_tier);
     aggregateIds(hash, slot.ordering.before_slot_ids);
     aggregateIds(hash, slot.ordering.after_slot_ids);
@@ -1740,4 +1779,43 @@ test "catalog and slot permutations preserve result and fingerprint" {
     try std.testing.expectEqualStrings(first.problem_fingerprint, second.problem_fingerprint);
     try std.testing.expectEqualStrings(first.slots[0].slot_id.bytes, second.slots[0].slot_id.bytes);
     try std.testing.expectEqualStrings(first.slots[0].exercise_id.bytes, second.slots[0].exercise_id.bytes);
+}
+
+test "adaptive policy selection requires a reset to swap and respects loading semantics" {
+    const exercises = [_]training.Exercise{
+        .{ .id = testId("a-assisted"), .knowledge = .{ .loadingMode = .assisted_bodyweight } },
+        .{ .id = testId("b-pull-up"), .knowledge = .{ .loadingMode = .bodyweight } },
+    };
+    var slots = [_]model.Slot{.{
+        .id = testId("pull"),
+        .selection = .{ .adaptive = .{} },
+        .progression = .{
+            .state_id = testId("pull-lane"),
+            .method = .{ .policy = .{
+                .config = .{ .family = .rep_increment, .mode = .bodyweight, .workingSets = 2 },
+                .state = .{ .data = .{
+                    .exerciseId = "previous-pull-up",
+                    .family = .rep_increment,
+                    .mode = .bodyweight,
+                    .load = null,
+                    .target = 9,
+                    .workingSets = 2,
+                } },
+            } },
+        },
+    }};
+    const slot = &slots[0];
+    const problem = testProblem(&exercises, &slots);
+    var storage: FixedWorkspace = .{};
+    var workspace = try storage.workspace(problem, .{});
+    try std.testing.expect((try solve(problem, .{}, &workspace)) == .infeasible);
+    slot.progression = slot.progression.reset(slot.progression.method);
+    const plan = (try solve(problem, .{}, &workspace)).resolved;
+    try std.testing.expectEqualStrings("b-pull-up", plan.slots[0].exercise_id.bytes);
+    try std.testing.expectEqualStrings("pull-lane", plan.slots[0].progression.state_id.bytes);
+    var original: [64]u8 = undefined;
+    @memcpy(&original, plan.problem_fingerprint);
+    slot.progression.method.policy.config.setBudget = 1;
+    const reduced = (try solve(problem, .{}, &workspace)).resolved;
+    try std.testing.expect(!std.mem.eql(u8, &original, reduced.problem_fingerprint));
 }

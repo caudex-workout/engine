@@ -200,3 +200,15 @@ issues decide when they are emitted.
 
 The catalog contains 31 representative codes in total. It is not an exhaustive
 enumeration and does not imply that CWE-004 implements any emitting behavior.
+
+## Exercise policy v1
+
+| Code | Severity | Meaning |
+| --- | --- | --- |
+| `progression.policy.invalid_config` | error | The policy configuration or load reference is invalid. |
+| `progression.policy.invalid_state` | error | Accepted state is incompatible with the configuration. |
+| `progression.policy.prescribed` | info | The configured family supplied the budgeted parent sets. |
+| `progression.policy.success` | info | All parent sets met their targets. A fixed target may still hold. |
+| `progression.policy.failure` | info | A set failed or missed its target. The family determines regression. |
+| `progression.policy.partial` | info | Incomplete or unmatched work held progression. |
+| `progression.policy.missing_effort` | info | Required RPE or RIR was absent, so progression held. |

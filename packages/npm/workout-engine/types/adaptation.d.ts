@@ -581,6 +581,64 @@ export type AdaptivePlanningProblemSelection =
   | { fixed: AdaptivePrimitivesId }
   | { adaptive: AdaptivePlanningProblemAdaptiveSelection };
 
+export type AdaptiveProgressionPolicyFamily = "dynamic_rir" | "rep_target" | "load_increment" | "rep_increment" | "set_increment" | "fixed_double" | "dynamic_double" | "percentage" | "strength_rpe" | "top_backoff" | "amrap" | "timed";
+
+export type AdaptiveProgressionPolicyMode = "external" | "bodyweight" | "assisted" | "weighted";
+
+export interface AdaptiveCanonicalMeasurement {
+  amount: string;
+  unit: string;
+}
+
+export type AdaptiveProgressionPolicyTechniqueKind = "drop_set" | "myoreps" | "rest_pause";
+
+export interface AdaptiveProgressionPolicySegment {
+  repetitions: number;
+  loadPercentage?: number;
+  restSeconds?: number;
+}
+
+export interface AdaptiveProgressionPolicyTechnique {
+  kind: AdaptiveProgressionPolicyTechniqueKind;
+  segments: Array<AdaptiveProgressionPolicySegment>;
+}
+
+export interface AdaptiveProgressionPolicyConfig {
+  family: AdaptiveProgressionPolicyFamily;
+  mode?: AdaptiveProgressionPolicyMode;
+  workingSets?: number;
+  setBudget?: number | null;
+  target?: number;
+  maximum?: number;
+  initialLoad?: AdaptiveCanonicalMeasurement | null;
+  loadIncrement?: AdaptiveCanonicalMeasurement | null;
+  referenceLoad?: AdaptiveCanonicalMeasurement | null;
+  loadPercentage?: number;
+  backoffPercentage?: number;
+  targetRir?: number;
+  targetRpeWhole?: number;
+  technique?: AdaptiveProgressionPolicyTechnique | null;
+}
+
+export interface AdaptiveProgressionPolicyStateData {
+  exerciseId: string;
+  family: AdaptiveProgressionPolicyFamily;
+  mode: AdaptiveProgressionPolicyMode;
+  load?: AdaptiveCanonicalMeasurement | null;
+  target: number;
+  workingSets: number;
+}
+
+export interface AdaptiveProgressionPolicyState {
+  schemaVersion?: number;
+  data: AdaptiveProgressionPolicyStateData;
+}
+
+export interface AdaptiveProgressionRootMethodPolicy {
+  config: AdaptiveProgressionPolicyConfig;
+  state?: AdaptiveProgressionPolicyState | null;
+}
+
 export interface AdaptiveDoubleProgressionRepRange {
   min: number;
   max: number;
@@ -589,11 +647,6 @@ export interface AdaptiveDoubleProgressionRepRange {
 export interface AdaptiveDoubleProgressionAdvancementCriteria {
   minimumSuccessfulSets: number;
   minimumRepetitions: number;
-}
-
-export interface AdaptiveCanonicalMeasurement {
-  amount: string;
-  unit: string;
 }
 
 export type AdaptiveDoubleProgressionFailureAction = "hold" | "regress";
@@ -705,6 +758,7 @@ export interface AdaptiveProgressionRootMethodRpeTopSetBackoff {
 }
 
 export type AdaptiveProgressionRootMethod =
+  | { policy: AdaptiveProgressionRootMethodPolicy }
   | { double_progression: AdaptiveProgressionRootMethodDoubleProgression }
   | { rpe_top_set_backoff: AdaptiveProgressionRootMethodRpeTopSetBackoff };
 
@@ -1000,6 +1054,7 @@ export interface AdaptiveCanonicalMetric {
 }
 
 export interface AdaptiveCanonicalSetRecommendation {
+  technique?: AdaptiveProgressionPolicyTechnique | null;
   kind: string;
   targetMetrics: Array<AdaptiveCanonicalMetric>;
   restDuration?: AdaptiveCanonicalMeasurement | null;

@@ -214,7 +214,32 @@ export interface Explanation {
   severity: Severity;
 }
 
+/** Exercise-local configuration for caudex.exercise-policy v1. */
+export type ExercisePolicyConfig = {
+  family: "dynamic_rir" | "rep_target" | "load_increment" | "rep_increment" | "set_increment"
+    | "fixed_double" | "dynamic_double" | "percentage" | "strength_rpe" | "top_backoff" | "amrap" | "timed";
+  mode?: "external" | "bodyweight" | "assisted" | "weighted";
+  workingSets?: number;
+  setBudget?: number;
+  target?: number;
+  maximum?: number;
+  initialLoad?: { amount: string; unit: string };
+  loadIncrement?: { amount: string; unit: string };
+  referenceLoad?: { amount: string; unit: string };
+  loadPercentage?: number;
+  backoffPercentage?: number;
+  targetRir?: number;
+  targetRpeWhole?: number;
+  technique?: ExerciseTechnique;
+};
+
+export type ExerciseTechnique = {
+  kind: "drop_set" | "myoreps" | "rest_pause";
+  segments: Array<{ repetitions: number; loadPercentage?: number; restSeconds?: number }>;
+};
+
 export interface SetRecommendation {
+  technique?: ExerciseTechnique;
   kind: string;
   targetMetrics: Metric[];
   restDuration?: Measurement;

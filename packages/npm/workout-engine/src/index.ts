@@ -617,7 +617,32 @@ export interface Explanation {
   severity: Severity;
 }
 
+/** Exercise-local configuration for caudex.exercise-policy v1. */
+export type ExercisePolicyConfig = {
+  family: "dynamic_rir" | "rep_target" | "load_increment" | "rep_increment" | "set_increment"
+    | "fixed_double" | "dynamic_double" | "percentage" | "strength_rpe" | "top_backoff" | "amrap" | "timed";
+  mode?: "external" | "bodyweight" | "assisted" | "weighted";
+  workingSets?: number;
+  setBudget?: number;
+  target?: number;
+  maximum?: number;
+  initialLoad?: { amount: string; unit: string };
+  loadIncrement?: { amount: string; unit: string };
+  referenceLoad?: { amount: string; unit: string };
+  loadPercentage?: number;
+  backoffPercentage?: number;
+  targetRir?: number;
+  targetRpeWhole?: number;
+  technique?: ExerciseTechnique;
+};
+
+export type ExerciseTechnique = {
+  kind: "drop_set" | "myoreps" | "rest_pause";
+  segments: Array<{ repetitions: number; loadPercentage?: number; restSeconds?: number }>;
+};
+
 export interface SetRecommendation {
+  technique?: ExerciseTechnique;
   kind: string;
   targetMetrics: Metric[];
   restDuration?: Measurement;
@@ -1290,10 +1315,10 @@ function invalidProgramRequest(request: ProgramRecommendationRequest): ProgramRe
     if (states.has(slot.progression.stateId)) return reject("progression.duplicate_state_id", `/program/exercises/${index}/progression/stateId`, "Progression state identities must be unique within the program request.");
     slots.add(slot.slotId); states.add(slot.progression.stateId);
     const method = slot.progression.methodology;
-    if (method.id !== "caudex.double-progression" && method.id !== "caudex.rpe-top-set-backoff") return reject("progression.unknown", `/program/exercises/${index}/progression/methodology/id`, "The requested exercise progression method is not compiled into this runtime.");
+    if (method.id !== "caudex.double-progression" && method.id !== "caudex.rpe-top-set-backoff" && method.id !== "caudex.exercise-policy") return reject("progression.unknown", `/program/exercises/${index}/progression/methodology/id`, "The requested exercise progression method is not compiled into this runtime.");
     if (method.configVersion !== 1 || ![undefined, "0.1.0", "^0.1.0"].includes(method.versionRequirement)) return reject("progression.unsupported_version", `/program/exercises/${index}/progression/methodology`, "The requested exercise progression version is unsupported.");
     const capabilities = request.catalog.find((exercise) => exercise.id === slot.exerciseId)?.knowledge?.progressionCapabilities;
-    if (capabilities?.externalLoad === false || capabilities?.repetitions === false) return reject("exercise.rejected.incompatible_progression", `/program/exercises/${index}`, "The exercise explicitly does not support the external-load and repetition progression required by this slot.");
+    if (method.id !== "caudex.exercise-policy" && (capabilities?.externalLoad === false || capabilities?.repetitions === false)) return reject("exercise.rejected.incompatible_progression", `/program/exercises/${index}`, "The exercise explicitly does not support the external-load and repetition progression required by this slot.");
     const stateData = slot.progression.state?.data as Record<string, unknown> | undefined;
     const first = Array.isArray(stateData?.exercises) ? stateData.exercises[0] as Record<string, unknown> | undefined : undefined;
     if ((method.id === "caudex.double-progression" && first?.estimatedOneRepMax !== undefined) || (method.id === "caudex.rpe-top-set-backoff" && first?.load !== undefined)) return reject("progression.state_mismatch", `/program/exercises/${index}/progression/state`, "The supplied state belongs to a different progression implementation.");

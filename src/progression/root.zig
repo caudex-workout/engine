@@ -6,7 +6,10 @@ const exercise_knowledge = @import("../exercise_knowledge.zig");
 pub const double_progression = @import("../double_progression.zig");
 pub const rpe_top_set_backoff = @import("../rpe_top_set_backoff.zig");
 
+pub const policy = @import("policy.zig");
+
 pub const Method = union(enum) {
+    policy: struct { config: policy.Config, state: ?policy.State = null },
     double_progression: DoubleProgression,
     rpe_top_set_backoff: RpeTopSetBackoff,
 
@@ -21,13 +24,22 @@ pub const Method = union(enum) {
 
     pub fn id(self: Method) []const u8 {
         return switch (self) {
+            .policy => policy.methodology_id,
             .double_progression => double_progression.methodology_id,
             .rpe_top_set_backoff => rpe_top_set_backoff.methodology_id,
         };
     }
 
+    pub fn compatibility(self: Method, exercise: @import("../training.zig").Exercise) exercise_knowledge.Compatibility {
+        return switch (self) {
+            .policy => |p| exercise_knowledge.policyCompatibility(exercise, p.config),
+            else => exercise_knowledge.progressionCompatibility(exercise, self.requirement()),
+        };
+    }
+
     pub fn requirement(self: Method) exercise_knowledge.ProgressionRequirement {
         return switch (self) {
+            .policy => |p| exercise_knowledge.policyRequirement(p.config),
             .double_progression, .rpe_top_set_backoff => .externally_loadable_repetitions,
         };
     }
@@ -36,4 +48,13 @@ pub const Method = union(enum) {
 pub const Lane = struct {
     state_id: primitives.Id,
     method: Method,
+
+    /// Explicitly start fresh when replacing a movement or policy on this lane.
+    pub fn reset(self: Lane, replacement: Method) Lane {
+        var method = replacement;
+        switch (method) {
+            inline else => |*value| value.state = null,
+        }
+        return .{ .state_id = self.state_id, .method = method };
+    }
 };

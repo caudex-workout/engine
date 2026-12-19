@@ -17,6 +17,11 @@ and releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- [Mixed exercise policies](docs/contracts/exercise-policy.md) for programmed
+  sessions, including assistance, timed holds, percentage work, effort targets
+  and structured techniques. Existing state needs no migration. Zig exhaustive
+  switches on progression methods and proposals need a new `.policy` arm.
+
 - Feedback-driven hypertrophy volume and fixed-volume control policies.
   The additive Zig modules and ABI v2 `adaptVolume` operation support
   accounting, recovery, explicit host decisions and budgeted composition.

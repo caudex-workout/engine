@@ -156,9 +156,19 @@ Versioned JSON Schemas are exported as
 `@caudex-workout/engine/schema/exercise-selection-request`,
 `exercise-substitution-request`, and `exercise-selection-result`.
 
-The v0.1 npm evaluation boundary supports double progression. Requests for
-other methodology implementations return the same structured unsupported
-methodology result used by recommendation requests.
+The standalone `evaluatePerformance()` operation supports double progression.
+For mixed prescriptions, use `recommendProgram()` or `composeSession()` and
+pass the returned recommendation to `evaluateProgram()`. Assign each slot
+a stable `stateId`. Apply accepted proposals by that ID and omit the old
+state when changing an exercise or policy family.
+
+The [mixed progression example](https://github.com/caudex-workout/engine/blob/main/examples/typescript-node/mixed-progression.ts)
+uses `ExercisePolicyConfig` with `caudex.exercise-policy` version 1 for bench
+top sets and backoffs, flyes, assisted pull-ups and timed holds. Find available
+families in `listCapabilities().progressionMethods`. The package exports
+`schema/exercise-policy-config` and `schema/exercise-policy-state`.
+Technique segments belong to their parent set. Pass one performance
+observation per parent set to evaluation.
 
 ## Application tracker and workflows
 

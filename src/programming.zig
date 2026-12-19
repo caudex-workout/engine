@@ -22,6 +22,7 @@ pub const fixed_session_version = "0.1.0";
 pub const fixed_session_config_version: u32 = 1;
 pub const max_exercises: usize = 16;
 
+const policy = progression.policy;
 pub const Method = progression.Method;
 
 pub const ExerciseSlot = struct {
@@ -46,6 +47,7 @@ pub const RecommendationRequest = struct {
 };
 
 pub const ProgressionState = union(enum) {
+    policy: policy.State,
     double_progression: double_progression.State,
     rpe_top_set_backoff: rpe.State,
 };
@@ -79,6 +81,7 @@ pub const Error = error{
     InvalidProgressionState,
     InvalidProgramState,
     RecommendationProvenanceMismatch,
+    InvalidActualMetrics,
     CompletedExerciseMissing,
     DuplicateCompletedExercise,
     OutputLimitReached,
@@ -192,11 +195,29 @@ pub fn recommendFixedSession(
         const exercise = findExercise(request.catalog, slot.exercise_id) orelse return error.ExerciseNotFound;
         if (!exercise_knowledge.requiredEquipmentSatisfied(exercise.*, request.available_equipment_ids))
             return error.EquipmentUnavailable;
-        if (exercise_knowledge.progressionCompatibility(
-            exercise.*,
-            slot.progression.requirement(),
-        ) == .incompatible) return error.IncompatibleProgression;
+        if (slot.progression.compatibility(exercise.*) == .incompatible) return error.IncompatibleProgression;
         exercises[index] = switch (slot.progression) {
+            .policy => |value| blk: {
+                const sets = policy.recommend(allocator, value.config, value.state, slot.exercise_id) catch |err| return policyError(err);
+                const refs = try refsFor(allocator, index);
+                for (sets) |*set| set.explanationRefs = refs;
+                explanations[index + 1] = progressionExplanation(index, slot.exercise_id.bytes, "progression.policy.prescribed", "Applied the exercise policy within its working-set budget.", @tagName(value.config.family));
+                break :blk .{
+                    .exerciseId = slot.exercise_id.bytes,
+                    .sets = sets,
+                    .explanationRefs = refs,
+                    .programming = .{
+                        .slotId = slot.slot_id.bytes,
+                        .stateId = slot.state_id.bytes,
+                        .progression = resolved(policy.methodology_id),
+                        .config = try jsonValue(allocator, value.config),
+                        .inputState = if (value.state) |state| .{
+                            .schemaVersion = state.schemaVersion,
+                            .data = try jsonValue(allocator, state.data),
+                        } else null,
+                    },
+                };
+            },
             .double_progression => |value| try recommendDouble(allocator, request, slot, value, index, &explanations[index + 1]),
             .rpe_top_set_backoff => |value| try recommendRpe(allocator, request, slot, value, index, &explanations[index + 1]),
         };
@@ -224,7 +245,7 @@ pub fn evaluateFixedSession(
     if (!std.mem.eql(u8, session_provenance.strategy.id, fixed_session_id) or
         !std.mem.eql(u8, session_provenance.strategy.version, fixed_session_version))
         return error.RecommendationProvenanceMismatch;
-    if (recommendation.exercises.len > max_exercises) return error.ExerciseLimitReached;
+    if (recommendation.exercises.len > max_exercises or completed.exercises.len > max_exercises) return error.ExerciseLimitReached;
     var arena = std.heap.ArenaAllocator.init(backing_allocator);
     errdefer arena.deinit();
     const allocator = arena.allocator();
@@ -248,6 +269,8 @@ pub fn evaluateFixedSession(
             try evaluateDouble(allocator, provenance, one_exercise, completed_index, &evaluations[completed_index], &proposals[completed_index], &explanations[completed_index]);
         } else if (std.mem.eql(u8, provenance.progression.id, rpe.methodology_id)) {
             try evaluateRpe(allocator, provenance, one_exercise, completed_index, &evaluations[completed_index], &proposals[completed_index], &explanations[completed_index]);
+        } else if (std.mem.eql(u8, provenance.progression.id, policy.methodology_id)) {
+            try evaluatePolicy(allocator, provenance, completed_exercise, completed_index, &evaluations[completed_index], &proposals[completed_index], &explanations[completed_index]);
         } else return error.RecommendationProvenanceMismatch;
     }
     return .{
@@ -336,6 +359,59 @@ fn recommendRpe(allocator: std.mem.Allocator, request: RecommendationRequest, sl
             .config = try jsonValue(allocator, value.config),
             .inputState = if (value.state) |state| .{ .schemaVersion = state.schemaVersion, .data = try jsonValue(allocator, state.data) } else null,
         },
+    };
+}
+
+fn policyError(err: anyerror) Error {
+    return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.InvalidMetric => error.InvalidActualMetrics,
+        error.InvalidState => error.InvalidProgressionState,
+        error.StateMismatch => error.ProgressionStateMismatch,
+        else => error.InvalidProgressionConfig,
+    };
+}
+
+fn evaluatePolicy(
+    allocator: std.mem.Allocator,
+    provenance: canonical.ExerciseProgrammingProvenance,
+    exercise: training.CompletedExercise,
+    index: usize,
+    evaluation: *canonical.ExerciseEvaluation,
+    proposal: *StateProposal,
+    explanation: *canonical.Explanation,
+) Error!void {
+    if (provenance.progression.configVersion != policy.config_version or
+        !std.mem.eql(u8, provenance.progression.version, "0.1.0")) return error.UnsupportedProgressionVersion;
+    const config = std.json.parseFromValueLeaky(policy.Config, allocator, provenance.config, .{}) catch |err|
+        return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidProgressionConfig;
+    const state: ?policy.State = if (provenance.inputState) |input| .{
+        .schemaVersion = input.schemaVersion,
+        .data = std.json.parseFromValueLeaky(policy.StateData, allocator, input.data, .{}) catch |err|
+            return if (err == error.OutOfMemory) error.OutOfMemory else error.ProgressionStateMismatch,
+    } else null;
+    const result = policy.evaluate(allocator, config, state, exercise) catch |err| return policyError(err);
+    const refs = try evaluationRefsFor(allocator, index);
+    evaluation.* = .{
+        .exerciseId = exercise.exercise_id.bytes,
+        .outcome = @tagName(result.outcome),
+        .explanationRefs = refs,
+        .stateId = provenance.stateId,
+        .progression = provenance.progression,
+    };
+    proposal.* = .{
+        .state_id = primitives.Id.parse(provenance.stateId) catch return error.RecommendationProvenanceMismatch,
+        .method_id = policy.methodology_id,
+        .state = .{ .policy = result.state },
+    };
+    explanation.* = .{
+        .id = refs[0],
+        .code = result.code,
+        .category = "progression",
+        .summary = result.summary,
+        .subject = .{ .exerciseId = exercise.exercise_id.bytes },
+        .ruleId = @tagName(config.family),
+        .severity = .info,
     };
 }
 
@@ -579,4 +655,49 @@ test "fixed session rejects explicit duration-only progression mismatch" {
             .slots = &slots,
         }),
     );
+}
+
+test "accepted policy state follows its lane across reorder and explicit accessory reset" {
+    const primary = try primitives.Id.parse("bench");
+    const fly = try primitives.Id.parse("fly");
+    const bench_policy = policy.Config{
+        .family = .top_backoff,
+        .workingSets = 2,
+        .initialLoad = .{ .amount = "80", .unit = "kg" },
+        .loadIncrement = .{ .amount = "2", .unit = "kg" },
+    };
+    const accepted = policy.State{ .data = .{
+        .exerciseId = primary.bytes,
+        .family = .top_backoff,
+        .mode = .external,
+        .target = 8,
+        .workingSets = 2,
+        .load = .{ .amount = "82", .unit = "kg" },
+    } };
+    const lane = progression.Lane{
+        .state_id = try .parse("accessory"),
+        .method = .{ .policy = .{ .config = bench_policy, .state = accepted } },
+    };
+    var slots = [_]ExerciseSlot{
+        .{ .slot_id = primary, .exercise_id = primary, .state_id = try .parse("main"), .progression = lane.method },
+        .{ .slot_id = fly, .exercise_id = fly, .state_id = lane.state_id, .progression = lane.method },
+    };
+    const request = RecommendationRequest{
+        .as_of = try .parse("2026-08-10T12:00:00Z"),
+        .catalog = .{ .exercises = &.{ .{ .id = primary }, .{ .id = fly } } },
+        .slots = &slots,
+    };
+    try std.testing.expectError(error.ProgressionStateMismatch, recommendFixedSession(std.testing.allocator, request));
+    var replacement = lane.method;
+    replacement.policy.config.family = .dynamic_double;
+    const reset = lane.reset(replacement);
+    try std.testing.expect(reset.state_id.eql(lane.state_id));
+    slots[1].progression = reset.method;
+    std.mem.swap(ExerciseSlot, &slots[0], &slots[1]);
+    var next = try recommendFixedSession(std.testing.allocator, request);
+    defer next.deinit();
+    const exercises = next.recommendation.exercises;
+    try std.testing.expectEqualStrings("80", exercises[0].sets[0].targetMetrics[0].value.amount);
+    try std.testing.expectEqualStrings("82", exercises[1].sets[0].targetMetrics[0].value.amount);
+    try std.testing.expectEqualStrings("main", exercises[1].programming.?.stateId);
 }

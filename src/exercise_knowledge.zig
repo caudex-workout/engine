@@ -3,6 +3,7 @@
 const std = @import("std");
 const canonical = @import("canonical.zig");
 const training = @import("training.zig");
+const policy = @import("progression/policy.zig");
 
 pub const ProgressionRequirement = enum {
     externally_loadable_repetitions,
@@ -84,6 +85,53 @@ pub fn progressionCompatibility(
         .duration => fromOptional(capabilities.duration),
         .distance => fromOptional(capabilities.distance),
     };
+}
+
+pub fn policyRequirement(config: policy.Config) ProgressionRequirement {
+    if (config.family == .timed) return .duration;
+    return switch (config.mode) {
+        .bodyweight, .assisted => .repetitions,
+        .external, .weighted => .externally_loadable_repetitions,
+    };
+}
+
+/// Missing catalog facts remain permissive. A known load must have the same
+/// meaning as the policy's load, especially when less assistance is harder.
+pub fn policyCompatibility(exercise: training.Exercise, config: policy.Config) Compatibility {
+    const knowledge = exercise.knowledge orelse return .unknown;
+    if (knowledge.loadingMode) |mode| {
+        const matches = if (config.family == .timed)
+            mode == .duration or mode == .distance_duration or mode == .load_duration or
+                mode == .bodyweight
+        else switch (config.mode) {
+            .bodyweight => mode == .bodyweight or mode == .repetitions_only,
+            .assisted => mode == .assisted_bodyweight,
+            .weighted => mode == .bodyweight_plus_load,
+            .external => mode == .external_load or mode == .machine_load,
+        };
+        if (!matches and mode != .other) return .incompatible;
+    }
+    const capabilities = knowledge.progressionCapabilities orelse return .unknown;
+    const base = progressionCompatibility(exercise, policyRequirement(config));
+    if (base == .incompatible) return .incompatible;
+    const extra = [_]?bool{
+        if (config.mode == .assisted) capabilities.assistanceReduction else true,
+        if (config.family == .percentage or config.family == .amrap)
+            capabilities.percentageOneRepMax
+        else
+            true,
+        if (config.family == .amrap) capabilities.amrap else true,
+        if (config.family == .dynamic_rir or config.family == .strength_rpe)
+            capabilities.effortTarget
+        else
+            true,
+    };
+    var result = base;
+    for (extra) |flag| {
+        if (flag == false) return .incompatible;
+        if (flag == null) result = .unknown;
+    }
+    return result;
 }
 
 pub fn requiredEquipmentSatisfied(
@@ -229,4 +277,44 @@ test "query reports deterministic reasons" {
         &[_]Mismatch{ .movement_pattern_missing, .progression_incompatible, .movement_restriction },
         result.mismatches,
     );
+}
+
+test "policy compatibility respects loading direction and required evidence" {
+    const assisted = training.Exercise{
+        .id = try .parse("assisted"),
+        .knowledge = .{
+            .loadingMode = .assisted_bodyweight,
+            .progressionCapabilities = .{
+                .repetitions = true,
+                .assistanceReduction = true,
+                .externalLoad = false,
+            },
+        },
+    };
+    try std.testing.expectEqual(Compatibility.compatible, policyCompatibility(assisted, .{
+        .family = .load_increment,
+        .mode = .assisted,
+    }));
+    try std.testing.expectEqual(Compatibility.incompatible, policyCompatibility(assisted, .{
+        .family = .load_increment,
+        .mode = .weighted,
+    }));
+    const press = training.Exercise{
+        .id = try .parse("press"),
+        .knowledge = .{ .progressionCapabilities = .{
+            .externalLoad = true,
+            .repetitions = true,
+            .effortTarget = false,
+            .percentageOneRepMax = false,
+        } },
+    };
+    for ([_]policy.Family{ .strength_rpe, .dynamic_rir, .percentage, .amrap }) |family| {
+        try std.testing.expectEqual(Compatibility.incompatible, policyCompatibility(press, .{ .family = family }));
+    }
+    const timed = policy.Config{ .family = .timed, .mode = .bodyweight };
+    try std.testing.expectEqual(Compatibility.compatible, policyCompatibility(.{
+        .id = try .parse("plank"),
+        .knowledge = .{ .loadingMode = .duration, .progressionCapabilities = .{ .duration = true } },
+    }, timed));
+    try std.testing.expectEqual(Compatibility.unknown, policyCompatibility(.{ .id = press.id }, timed));
 }

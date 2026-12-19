@@ -47,6 +47,10 @@ test "library test target is wired" {
     _ = exercise_selection;
     _ = planning;
     _ = progression;
+    _ = progression.policy;
+    _ = programming;
+    _ = discovery;
+    _ = session_composer;
     _ = programs;
     _ = adaptation;
     _ = adaptive_workflow;

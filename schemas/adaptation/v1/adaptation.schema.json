@@ -2825,6 +2825,283 @@
       "maxProperties": 1,
       "additionalProperties": false
     },
+    "AdaptiveProgressionPolicyFamily": {
+      "enum": [
+        "dynamic_rir",
+        "rep_target",
+        "load_increment",
+        "rep_increment",
+        "set_increment",
+        "fixed_double",
+        "dynamic_double",
+        "percentage",
+        "strength_rpe",
+        "top_backoff",
+        "amrap",
+        "timed"
+      ]
+    },
+    "AdaptiveProgressionPolicyMode": {
+      "enum": [
+        "external",
+        "bodyweight",
+        "assisted",
+        "weighted"
+      ]
+    },
+    "AdaptiveCanonicalMeasurement": {
+      "type": "object",
+      "properties": {
+        "amount": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "amount",
+        "unit"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgressionPolicyTechniqueKind": {
+      "enum": [
+        "drop_set",
+        "myoreps",
+        "rest_pause"
+      ]
+    },
+    "AdaptiveProgressionPolicySegment": {
+      "type": "object",
+      "properties": {
+        "repetitions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "loadPercentage": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "restSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "repetitions"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgressionPolicyTechnique": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/AdaptiveProgressionPolicyTechniqueKind"
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveProgressionPolicySegment"
+          },
+          "maxItems": 8
+        }
+      },
+      "required": [
+        "kind",
+        "segments"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgressionPolicyConfig": {
+      "type": "object",
+      "properties": {
+        "family": {
+          "$ref": "#/$defs/AdaptiveProgressionPolicyFamily"
+        },
+        "mode": {
+          "$ref": "#/$defs/AdaptiveProgressionPolicyMode"
+        },
+        "workingSets": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "setBudget": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "maximum": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "initialLoad": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalMeasurement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "loadIncrement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalMeasurement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "referenceLoad": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalMeasurement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "loadPercentage": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "backoffPercentage": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "targetRir": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "targetRpeWhole": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "technique": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveProgressionPolicyTechnique"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "family"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgressionPolicyStateData": {
+      "type": "object",
+      "properties": {
+        "exerciseId": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "family": {
+          "$ref": "#/$defs/AdaptiveProgressionPolicyFamily"
+        },
+        "mode": {
+          "$ref": "#/$defs/AdaptiveProgressionPolicyMode"
+        },
+        "load": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalMeasurement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "workingSets": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "exerciseId",
+        "family",
+        "mode",
+        "target",
+        "workingSets"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgressionPolicyState": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "data": {
+          "$ref": "#/$defs/AdaptiveProgressionPolicyStateData"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgressionRootMethodPolicy": {
+      "type": "object",
+      "properties": {
+        "config": {
+          "$ref": "#/$defs/AdaptiveProgressionPolicyConfig"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveProgressionPolicyState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "config"
+      ],
+      "additionalProperties": false
+    },
     "AdaptiveDoubleProgressionRepRange": {
       "type": "object",
       "properties": {
@@ -2862,24 +3139,6 @@
       "required": [
         "minimumSuccessfulSets",
         "minimumRepetitions"
-      ],
-      "additionalProperties": false
-    },
-    "AdaptiveCanonicalMeasurement": {
-      "type": "object",
-      "properties": {
-        "amount": {
-          "type": "string",
-          "maxLength": 4096
-        },
-        "unit": {
-          "type": "string",
-          "maxLength": 4096
-        }
-      },
-      "required": [
-        "amount",
-        "unit"
       ],
       "additionalProperties": false
     },
@@ -3330,6 +3589,9 @@
     "AdaptiveProgressionRootMethod": {
       "type": "object",
       "properties": {
+        "policy": {
+          "$ref": "#/$defs/AdaptiveProgressionRootMethodPolicy"
+        },
         "double_progression": {
           "$ref": "#/$defs/AdaptiveProgressionRootMethodDoubleProgression"
         },
@@ -4664,6 +4926,16 @@
     "AdaptiveCanonicalSetRecommendation": {
       "type": "object",
       "properties": {
+        "technique": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveProgressionPolicyTechnique"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "kind": {
           "type": "string",
           "maxLength": 4096

@@ -819,6 +819,27 @@
       },
       "additionalProperties": false
     },
+    "exerciseTechnique": {
+      "type": "object",
+      "required": ["kind", "segments"],
+      "properties": {
+        "kind": { "enum": ["drop_set", "myoreps", "rest_pause"] },
+        "segments": {
+          "type": "array", "minItems": 1, "maxItems": 8,
+          "items": {
+            "type": "object",
+            "required": ["repetitions"],
+            "properties": {
+              "repetitions": { "type": "integer", "minimum": 1, "maximum": 65535 },
+              "loadPercentage": { "type": "integer", "minimum": 1, "maximum": 100, "default": 100 },
+              "restSeconds": { "type": "integer", "minimum": 0, "maximum": 65535, "default": 0 }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "setRecommendation": {
       "type": "object",
       "required": ["kind", "targetMetrics"],
@@ -826,6 +847,7 @@
         "kind": { "$ref": "#/$defs/identifier" },
         "targetMetrics": { "type": "array", "items": { "$ref": "#/$defs/metric" } },
         "restDuration": { "$ref": "#/$defs/measurement" },
+        "technique": { "$ref": "#/$defs/exerciseTechnique" },
         "explanationRefs": { "type": "array", "items": { "$ref": "#/$defs/identifier" } }
       },
       "additionalProperties": false

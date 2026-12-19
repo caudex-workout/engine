@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://caudex.dev/schemas/methodologies/exercise-policy-state-v1.schema.json",
+  "title": "Caudex exercise policy state v1",
+  "type": "object",
+  "required": ["schemaVersion", "data"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "data": {
+      "type": "object",
+      "required": ["exerciseId", "family", "mode", "target", "workingSets"],
+      "properties": {
+        "exerciseId": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "family": { "$ref": "exercise-policy-config-v1.schema.json#/$defs/family" },
+        "mode": { "$ref": "exercise-policy-config-v1.schema.json#/$defs/mode" },
+        "load": { "$ref": "exercise-policy-config-v1.schema.json#/$defs/mass" },
+        "target": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "workingSets": { "type": "integer", "minimum": 1, "maximum": 32 }
+      },
+      "if": { "properties": { "mode": { "const": "bodyweight" } } },
+      "then": { "properties": { "load": false } },
+      "else": { "required": ["load"] },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

@@ -44,6 +44,7 @@ try {
     join(project, "node-example.ts"),
   );
   await mkdir(join(project, "typescript-node"));
+  await cp(resolve("examples/typescript-node/mixed-progression.ts"), join(project, "typescript-node/mixed-progression.ts"));
   await cp(resolve("examples/typescript-node/adaptive.ts"), join(project, "typescript-node/adaptive.ts"));
   await cp(resolve("examples/browser"), join(project, "browser"), { recursive: true });
   await writeFile(
@@ -58,7 +59,7 @@ try {
         outDir: "dist-node",
         lib: ["ES2022", "DOM"],
       },
-      files: ["node-example.ts", "typescript-node/adaptive.ts"],
+      files: ["node-example.ts", "typescript-node/adaptive.ts", "typescript-node/mixed-progression.ts"],
     }),
   );
   run(process.execPath, [
@@ -75,6 +76,7 @@ try {
   assertExampleResult(JSON.parse(nodeResult.stdout), "Node");
 
   const browser = join(project, "browser");
+  run(process.execPath, ["dist-node/typescript-node/mixed-progression.js"], project, true);
   run(process.execPath, ["dist-node/typescript-node/adaptive.js"], project, true);
   await mkdir(join(browser, "dist"), { recursive: true });
   await mkdir(join(browser, "wasm"), { recursive: true });

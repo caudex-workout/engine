@@ -53,7 +53,7 @@ fn repositoryTestAssets(b: *std.Build) *std.Build.Module {
         "schemas/v0/evaluation-request.schema.json",                      "schemas/v0/recommendation-result.schema.json",
         "schemas/v0/evaluation-result.schema.json",                       "schemas/methodologies/double-progression-config-v1.schema.json",
         "schemas/methodologies/double-progression-state-v1.schema.json",  "schemas/methodologies/rpe-top-set-backoff-config-v1.schema.json",
-        "schemas/methodologies/rpe-top-set-backoff-state-v1.schema.json",
+        "schemas/methodologies/rpe-top-set-backoff-state-v1.schema.json", "src/progression/policy.zig",
     };
     for (paths) |path| _ = files.addCopyFile(b.path(path), path);
     const source = files.add("root.zig",
@@ -91,6 +91,7 @@ fn repositoryTestAssets(b: *std.Build) *std.Build.Module {
         \\pub const src_programs_hypertrophy = @embedFile("src/programs/hypertrophy.zig");
         \\pub const src_programs_definition = @embedFile("src/programs/definition.zig");
         \\pub const src_programs_lifecycle = @embedFile("src/programs/lifecycle.zig");
+        \\pub const src_progression_policy = @embedFile("src/progression/policy.zig");
         \\pub const src_progression_root = @embedFile("src/progression/root.zig");
         \\pub const tracking_root = @embedFile("tracking/root.zig");
         \\pub const workflows_root = @embedFile("workflows/root.zig");

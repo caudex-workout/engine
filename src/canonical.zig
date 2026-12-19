@@ -1063,6 +1063,7 @@ pub const Explanation = struct {
 };
 
 pub const SetRecommendation = struct {
+    technique: ?@import("progression/policy.zig").Technique = null,
     kind: []const u8,
     targetMetrics: []const Metric,
     restDuration: ?Measurement = null,

@@ -15,6 +15,7 @@ const hypertrophy = @import("programs/hypertrophy.zig");
 const training = @import("training.zig");
 const double_progression = @import("double_progression.zig");
 const rpe = @import("rpe_top_set_backoff.zig");
+const progression_policy = @import("progression/policy.zig");
 const recovery = @import("recovery.zig");
 const volume = @import("volume.zig");
 
@@ -261,7 +262,8 @@ pub fn composeIntentWithVolume(
     return composeChecked(backing_allocator, intent, context, policy, options, history, catalog, .{ .current_volume = current_volume });
 }
 
-/// A strategy may delegate one double-progression slot per composition.
+/// A strategy may delegate one adjustable slot per composition. For policies
+/// this caps the authored/accepted set count and preserves the first top set.
 /// Duration estimates describe the original working-set count. The marginal
 /// cost applies only to this lane, leaving setup and other slots unchanged.
 pub const SetBudget = struct {
@@ -323,7 +325,7 @@ fn prospective(
     session: *const OwnedSession,
     catalog: training.ExerciseCatalog,
     policy: volume.CreditPolicy,
-    extra_working_set: ?model.Id,
+    extra_set: ?model.ResolvedSlot,
 ) (volume.CalculateError || error{InvalidPrescription})!volume.OwnedImpact {
     var work = std.ArrayList(volume.ProposedWork).empty;
     defer work.deinit(allocator);
@@ -338,7 +340,15 @@ fn prospective(
             });
         }
     }
-    if (extra_working_set) |id| try work.append(allocator, .{ .exercise_id = id, .set_count = 1 });
+    if (extra_set) |slot| {
+        const method = slot.progression.method;
+        const backoff = method == .policy and progression_policy.isTopBackoff(method.policy.config);
+        try work.append(allocator, .{
+            .exercise_id = slot.exercise_id,
+            .set_count = 1,
+            .kind = .{ .bytes = if (backoff) "backoff" else "working" },
+        });
+    }
     return volume.estimate(allocator, catalog, work.items, policy);
 }
 
@@ -396,11 +406,16 @@ fn validateLanes(slots: []const model.Slot) !void {
     for (slots) |slot| {
         var issues = @import("diagnostics.zig").IssueWriter.init(&.{});
         switch (slot.progression.method) {
+            .policy => |method| {
+                progression_policy.validateConfig(method.config) catch
+                    return error.InvalidProgressionConfig;
+                if (method.state) |state| {
+                    progression_policy.validateState(method.config, state) catch
+                        return error.InvalidProgressionState;
+                }
+            },
             inline else => |method, tag| {
-                const methodology = switch (tag) {
-                    .double_progression => double_progression,
-                    .rpe_top_set_backoff => rpe,
-                };
+                const methodology = if (tag == .double_progression) double_progression else rpe;
                 if (tag == .double_progression and
                     method.config.exerciseOverrides.len > planning.solver.max_catalog_exercises)
                     return error.TooManyOverrides;
@@ -474,7 +489,7 @@ pub fn composeWithEvidence(
         return invalid("InvalidVolumeGoal");
     var trials = Trials.init(intent, policy, budget) catch |err| return invalid(@errorName(err));
     const limited = needsTemporaryLimit(evidence, budget.muscle_id);
-    const maximum = if (limited) budget.minimum_sets else budget.maximum_sets;
+    const maximum = if (limited) budget.minimum_sets else trials.maximum;
     var best: ?VolumeAwareResult = null;
     defer if (best) |*result| result.deinit();
     var best_gap: u64 = std.math.maxInt(u64);
@@ -503,7 +518,9 @@ pub fn composeWithEvidence(
         } else trial.deinit();
     }
     if (sessionOf(&best.?)) |session| {
-        explainLimit(allocator, session, adjusted, policy, evidence, limited, exhausted) catch |err| {
+        var effective = evidence;
+        effective.budget.?.maximum_sets = trials.maximum;
+        explainLimit(allocator, session, adjusted, policy, effective, limited, exhausted) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
             return invalid(@errorName(err));
         };
@@ -530,6 +547,7 @@ const Trials = struct {
     estimates: [hypertrophy.max_duration_estimates]hypertrophy.CandidateDurationEstimate = undefined,
     index: usize,
     original: u8,
+    maximum: u8,
 
     fn init(source: program_intent.PlannedSessionIntent, session_policy: hypertrophy.SessionPolicy, budget: SetBudget) !Trials {
         if (source.slots.len > planning.solver.max_slots or
@@ -540,17 +558,35 @@ const Trials = struct {
             return error.InvalidSetBudget;
         for (source.slots, 0..) |slot, i| {
             if (!slot.id.eql(budget.slot_id)) continue;
-            if (slot.progression.method != .double_progression) return error.FixedPrescription;
-            const config = slot.progression.method.double_progression.config;
-            if (config.workingSets == 0 or config.workingSets > 64 or
-                config.advancementCriteria.minimumSuccessfulSets > budget.minimum_sets)
-                return error.IncompatibleSetBudget;
-            for (config.exerciseOverrides) |override| {
-                if (override.workingSets != null or
-                    (override.advancementCriteria orelse config.advancementCriteria).minimumSuccessfulSets >
-                        budget.minimum_sets) return error.IncompatibleSetOverride;
-            }
-            var trials = Trials{ .source = source, .session_policy = session_policy, .index = i, .original = @intCast(config.workingSets) };
+            var maximum = budget.maximum_sets;
+            const original: u8 = switch (slot.progression.method) {
+                .rpe_top_set_backoff => return error.FixedPrescription,
+                .policy => |method| blk: {
+                    const count = progression_policy.setCount(method.config, method.state);
+                    if (count < budget.minimum_sets) return error.IncompatibleSetBudget;
+                    maximum = @min(maximum, count);
+                    break :blk count;
+                },
+                .double_progression => |method| blk: {
+                    const config = method.config;
+                    if (config.workingSets == 0 or config.workingSets > 64 or
+                        config.advancementCriteria.minimumSuccessfulSets > budget.minimum_sets)
+                        return error.IncompatibleSetBudget;
+                    for (config.exerciseOverrides) |override| {
+                        const criteria = override.advancementCriteria orelse config.advancementCriteria;
+                        if (override.workingSets != null or criteria.minimumSuccessfulSets > budget.minimum_sets)
+                            return error.IncompatibleSetOverride;
+                    }
+                    break :blk @intCast(config.workingSets);
+                },
+            };
+            var trials = Trials{
+                .source = source,
+                .session_policy = session_policy,
+                .index = i,
+                .original = original,
+                .maximum = maximum,
+            };
             @memcpy(trials.slots[0..source.slots.len], source.slots);
             return trials;
         }
@@ -558,7 +594,11 @@ const Trials = struct {
     }
 
     fn setCount(self: *Trials, count: u8, budget: SetBudget) !void {
-        self.slots[self.index].progression.method.double_progression.config.workingSets = count;
+        switch (self.slots[self.index].progression.method) {
+            .policy => |*method| method.config.setBudget = count,
+            .double_progression => |*method| method.config.workingSets = count,
+            .rpe_top_set_backoff => return error.FixedPrescription,
+        }
         for (self.session_policy.duration_estimates, 0..) |estimate, i| {
             self.estimates[i] = estimate;
             if (!estimate.slot_id.eql(budget.slot_id)) continue;
@@ -627,7 +667,7 @@ fn explainLimit(allocator: std.mem.Allocator, session: *OwnedSession, context: p
         }
         for (session.plan.slots) |slot| {
             if (!slot.slot_id.eql(budget.slot_id)) continue;
-            var additional = try prospective(allocator, session, context.catalog, policy.volume_policy, slot.exercise_id);
+            var additional = try prospective(allocator, session, context.catalog, policy.volume_policy, slot);
             defer additional.deinit();
             if (volume.firstCapConflict(evidence.current_volume, additional.muscles)) |cap| {
                 result.cap = cap;
@@ -996,4 +1036,94 @@ test "composer fails closed when prospective impact is unavailable" {
     _ = try Trials.init(intent, .{}, budget);
     budget.minimum_sets = 0;
     try std.testing.expectError(error.InvalidSetBudget, Trials.init(intent, .{}, budget));
+}
+
+test "policy budgets preserve top sets and credit a technique as one working set" {
+    const allocator = std.testing.allocator;
+    const chest = try model.Id.parse("chest");
+    const bench = training.Exercise{ .id = try .parse("bench"), .muscle_contributions = &.{
+        .{ .muscle_id = chest, .role = .primary },
+    } };
+    const fly = training.Exercise{ .id = try .parse("fly"), .muscle_contributions = bench.muscle_contributions };
+    const catalog = training.ExerciseCatalog{ .exercises = &.{ bench, fly } };
+    const main = try model.Id.parse("bench-slot");
+    const slots = [_]model.Slot{
+        .{ .id = main, .selection = .{ .fixed = bench.id }, .progression = .{
+            .state_id = try .parse("bench-lane"),
+            .method = .{ .policy = .{ .config = .{
+                .family = .top_backoff,
+                .workingSets = 2,
+                .initialLoad = .{ .amount = "100", .unit = "kg" },
+                .loadIncrement = .{ .amount = "5", .unit = "kg" },
+            } } },
+        } },
+        .{
+            .id = try .parse("fly-slot"),
+            .selection = .{ .fixed = fly.id },
+            .ordering = .{ .after_slot_ids = &.{main} },
+            .progression = .{
+                .state_id = try .parse("fly-lane"),
+                .method = .{ .policy = .{ .config = .{
+                    .family = .dynamic_double,
+                    .workingSets = 3,
+                    .initialLoad = .{ .amount = "20", .unit = "kg" },
+                    .loadIncrement = .{ .amount = "1", .unit = "kg" },
+                    .technique = .{ .kind = .drop_set, .segments = &.{
+                        .{ .repetitions = 6, .loadPercentage = 80 },
+                        .{ .repetitions = 4, .loadPercentage = 60 },
+                    } },
+                } } },
+            },
+        },
+    };
+    const intent = program_intent.PlannedSessionIntent{
+        .definition_id = try .parse("program"),
+        .definition_version = 1,
+        .definition_fingerprint = "fingerprint",
+        .instance_id = try .parse("instance"),
+        .occurrence_id = try .parse("occurrence"),
+        .block_id = try .parse("block"),
+        .role_id = try .parse("role"),
+        .planning_state_revision = 1,
+        .strategy = .adaptive_hypertrophy,
+        .slots = &slots,
+    };
+    const context = problem_builder.SessionContext{
+        .as_of = try .parse("2026-08-10T12:00:00Z"),
+        .catalog = catalog,
+    };
+    for (slots, 0..) |slot, index| {
+        const goal_sets: u64 = if (index == 0) 4 else 3;
+        const goal = goal_sets * volume.units_per_set;
+        const targets = [_]volume.Target{.{
+            .muscle_id = chest,
+            .preferred_minimum = goal,
+            .hard_cap = goal,
+            .source = .{ .kind = .program_strategy, .id = intent.definition_id },
+        }};
+        var current = try volume.calculate(allocator, .{ .catalog = catalog, .targets = &targets });
+        defer current.deinit();
+        var budget = SetBudget{
+            .muscle_id = chest,
+            .slot_id = slot.id,
+            .minimum_sets = 1,
+            .maximum_sets = 5,
+            .minutes_per_set = 2,
+        };
+        var result = try composeWithEvidence(allocator, intent, context, .{
+            .volume_targets = &targets,
+        }, .{}, .{}, .{ .current_volume = current.state, .budget = budget });
+        defer result.deinit();
+        const session = sessionOf(&result) orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqual(goal, session.realization.?.achieved_credit);
+        try std.testing.expectEqual(1, session.realization.?.actual_sets);
+        const exercises = session.prescription.recommendation.exercises;
+        try std.testing.expectEqualStrings("top", exercises[0].sets[0].kind);
+        if (index == 1) try std.testing.expectEqualStrings("backoff", exercises[0].sets[1].kind);
+        const accessory = exercises[1].sets;
+        try std.testing.expectEqual(2, accessory[accessory.len - 1].technique.?.segments.len);
+        try std.testing.expect(slot.progression.method.policy.config.setBudget == null);
+        budget.minimum_sets = slot.progression.method.policy.config.workingSets + 1;
+        try std.testing.expectError(error.IncompatibleSetBudget, Trials.init(intent, .{}, budget));
+    }
 }

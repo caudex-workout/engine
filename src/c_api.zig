@@ -9,6 +9,7 @@ const engine = caudex.engine;
 const methodology = caudex.methodology;
 const primitives = caudex.primitives;
 const programming = caudex.programming;
+const exercise_policy = caudex.progression.policy;
 const program_planning = caudex.program_planning;
 const session_composer = caudex.session_composer;
 const exercise_selection = caudex.exercise_selection;
@@ -1395,6 +1396,18 @@ fn executeMethodologyValidation(runtime: *Runtime, input: []const u8, include_st
         const data = std.json.parseFromValueLeaky(rpe_top_set_backoff.StateData, allocator, state.data, .{ .ignore_unknown_fields = false }) catch
             break :blk invalidDiscoveryValue(issue_storage, "methodology.state_invalid", "/state/data", "The RPE top-set/backoff state is malformed.");
         break :blk discovery.validateState(.{ .rpeTopSetBackoff = .{ .config = config, .state = .{ .schemaVersion = state.schemaVersion, .data = data } } }, issue_storage) catch return error.OutputLimitReached;
+    } else if (std.mem.eql(u8, request.value.methodologyId, exercise_policy.methodology_id)) blk: {
+        const config = std.json.parseFromValueLeaky(exercise_policy.Config, allocator, request.value.config, .{}) catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
+            break :blk invalidDiscoveryValue(issue_storage, "methodology.config_invalid", "/config", "The exercise policy configuration is malformed.");
+        };
+        if (!include_state) break :blk discovery.validateConfig(.{ .policy = config }, issue_storage) catch return error.OutputLimitReached;
+        const state = request.value.state orelse break :blk invalidDiscoveryValue(issue_storage, "methodology.state_invalid", "/state", "Exercise policy state is required.");
+        const data = std.json.parseFromValueLeaky(exercise_policy.StateData, allocator, state.data, .{}) catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
+            break :blk invalidDiscoveryValue(issue_storage, "methodology.state_invalid", "/state/data", "The exercise policy state is malformed.");
+        };
+        break :blk discovery.validateState(.{ .policy = .{ .config = config, .state = .{ .schemaVersion = state.schemaVersion, .data = data } } }, issue_storage) catch return error.OutputLimitReached;
     } else return error.UnsupportedMethodology;
     return encodeOwned(runtime, ValidationResult{ .valid = issues.len == 0, .issues = issues }, out);
 }
@@ -2034,8 +2047,7 @@ fn executeProgramEvaluation(runtime: *Runtime, input: []const u8, out: *OwnedBuf
     const proposals = allocator.alloc(canonical.ProgressionStateProposal, evaluated.evaluation.state_proposals.len) catch return error.OutOfMemory;
     for (evaluated.evaluation.state_proposals, proposals) |proposal, *wire| {
         const state = switch (proposal.state) {
-            .double_progression => |value| canonical.MethodologyState{ .schemaVersion = value.schemaVersion, .data = try valueToJson(allocator, value.data) },
-            .rpe_top_set_backoff => |value| canonical.MethodologyState{ .schemaVersion = value.schemaVersion, .data = try valueToJson(allocator, value.data) },
+            inline else => |value| canonical.MethodologyState{ .schemaVersion = value.schemaVersion, .data = try valueToJson(allocator, value.data) },
         };
         wire.* = .{
             .stateId = proposal.state_id.bytes,
@@ -2076,6 +2088,15 @@ fn translateProgression(allocator: std.mem.Allocator, source: canonical.Progress
     if (std.mem.eql(u8, source.methodology.id, rpe_top_set_backoff.methodology_id)) {
         const config = std.json.parseFromValueLeaky(rpe_top_set_backoff.Config, allocator, source.methodology.config, .{ .ignore_unknown_fields = false }) catch return error.InvalidRequest;
         return .{ .rpe_top_set_backoff = .{ .config = config, .state = try translateRpeState(allocator, source.state) } };
+    }
+    if (std.mem.eql(u8, source.methodology.id, exercise_policy.methodology_id)) {
+        const config = std.json.parseFromValueLeaky(exercise_policy.Config, allocator, source.methodology.config, .{}) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidRequest;
+        const state: ?exercise_policy.State = if (source.state) |input| blk: {
+            if (input.schemaVersion != exercise_policy.state_schema_version) return error.UnsupportedVersion;
+            const data = std.json.parseFromValueLeaky(exercise_policy.StateData, allocator, input.data, .{}) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidRequest;
+            break :blk .{ .schemaVersion = input.schemaVersion, .data = data };
+        } else null;
+        return .{ .policy = .{ .config = config, .state = state } };
     }
     return error.UnsupportedMethodology;
 }
