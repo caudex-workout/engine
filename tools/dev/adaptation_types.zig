@@ -1,11 +1,19 @@
 //! Emit the finite wire type graph for generate-adaptation.mjs.
 const std = @import("std");
-const workflow = @import("caudex").adaptive_workflow;
+const caudex = @import("caudex");
+const workflow = caudex.adaptive_workflow;
+const compiler = caudex.programs.compiler;
 const print = std.debug.print;
 
 pub fn main() void {
     emit(workflow.Request);
     emit(workflow.Response);
+    emit(caudex.canonical.ProgramDefinitionValidationRequest);
+    emit(caudex.canonical.ProgramDefinitionValidationResult);
+    emit(caudex.canonical.ProgramInstantiationRequest);
+    emit(compiler.Saved);
+    emit(compiler.Prepare);
+    emit(compiler.Prepared);
 }
 
 fn emit(comptime T: type) void {

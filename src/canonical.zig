@@ -551,28 +551,73 @@ pub const ProgramExercisePool = struct {
     exerciseFamilyIds: []const []const u8 = &.{},
 };
 
+pub const ProgramPolicy = struct {
+    stateId: ?[]const u8 = null,
+    config: @import("progression/policy.zig").Config,
+};
+pub const ProgramNamedPool = struct {
+    id: []const u8,
+    exerciseIds: []const []const u8,
+};
+pub const ProgramDeload = struct {
+    microcycle: u32,
+    setCeiling: u8 = 1,
+    targetRir: ?u8 = null,
+};
+pub const ProgramMuscleTarget = struct {
+    muscleId: []const u8,
+    minimumSets: u16 = 0,
+    preferredSets: u16,
+    maximumSets: ?u16 = null,
+    desiredExposures: u16 = 1,
+};
+pub const ProgramAuthoring = struct {
+    catalogId: []const u8,
+    catalogVersion: u32,
+    policyVersion: u32 = 1,
+    defaultPolicy: ?ProgramPolicy = null,
+    pools: []const ProgramNamedPool = &.{},
+    goals: GoalSet = .{},
+    muscleTargets: []const ProgramMuscleTarget = &.{},
+};
+
 pub const ProgramSessionItem = union(enum) {
     fixed: struct {
         id: []const u8,
         exerciseId: []const u8,
         anchor: enum { none, preferred, required, block } = .none,
+        optional: ?bool = null,
+        policy: ?ProgramPolicy = null,
         progression: ?ProgressionAssignment = null,
         ordering: ProgramItemOrdering = .{},
     },
     dynamic: struct {
         id: []const u8,
         requirements: ProgramSlotRequirements = .{},
+        poolId: ?[]const u8 = null,
         pool: ProgramExercisePool = .{},
+        optional: ?bool = null,
+        policy: ?ProgramPolicy = null,
         progression: ?ProgressionAssignment = null,
         ordering: ProgramItemOrdering = .{},
     },
 };
 
+pub const ProgramAdaptiveBudget = struct {
+    slotId: []const u8,
+    muscleId: []const u8,
+    minimumSets: u8,
+    maximumSets: u8,
+    minutesPerSet: u16,
+};
+
 pub const ProgramSessionRoleDefinition = struct {
+    adaptiveBudget: ?ProgramAdaptiveBudget = null,
     id: []const u8,
     displayName: ?[]const u8 = null,
     description: ?[]const u8 = null,
     items: []const ProgramSessionItem,
+    defaultPolicy: ?ProgramPolicy = null,
     defaultProgression: ?ProgressionAssignment = null,
     musclePriorities: []const MusclePriority = &.{},
     expectedDurationMinutes: ?u16 = null,
@@ -585,11 +630,13 @@ pub const ProgramBlockDefinition = struct {
     displayName: ?[]const u8 = null,
     description: ?[]const u8 = null,
     microcycleCount: u32,
+    deload: ?ProgramDeload = null,
     phase: enum { base, accumulation, intensification, realization, deload, custom } = .base,
     phaseSemantic: ?[]const u8 = null,
     schedule: ProgramSchedule,
     sessionRoles: []const ProgramSessionRoleDefinition,
     musclePriorities: []const MusclePriority = &.{},
+    defaultPolicy: ?ProgramPolicy = null,
     defaultProgression: ?ProgressionAssignment = null,
     nextBlockId: ?[]const u8 = null,
     configuration: ?std.json.Value = null,
@@ -607,6 +654,7 @@ pub const ProgramDefinitionDocument = struct {
     configurationFingerprint: []const u8,
     source: ?ProgramDefinitionSource = null,
     blocks: []const ProgramBlockDefinition,
+    authoring: ?ProgramAuthoring = null,
 };
 
 /// Pins an instance, state, occurrence, or intent to exact definition bytes.
@@ -694,6 +742,7 @@ pub const ProgramDefinitionValidationRequest = struct {
 };
 
 pub const ProgramDefinitionValidationResult = struct {
+    normalizedDefinition: ?ProgramDefinitionDocument = null,
     schemaVersion: u32 = 1,
     valid: bool,
     issues: []const ValidationIssue,

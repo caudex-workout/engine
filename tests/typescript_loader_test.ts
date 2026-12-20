@@ -24,6 +24,7 @@ import {
   type ExerciseSubstitutionRequest,
   type AdaptiveRequest,
   type AdaptiveProgramsLibraryRequest,
+  type AdaptiveCanonicalProgramDefinitionDocument,
   type AdaptiveAthleteProfileGoalSet,
   type PreferenceReviewRequest,
   type VolumeCalculateRequest,
@@ -313,6 +314,183 @@ for (const entry of listed.entries) {
     if (JSON.stringify(first) !== JSON.stringify(replay)) throw new Error("saved program replay changed");
   }
 }
+// Compile the same data-only document as the packed Node consumer.
+const authored = JSON.parse(await readFile(
+  new URL("../examples/typescript-node/upper-lower.json", import.meta.url), "utf8",
+)) as AdaptiveCanonicalProgramDefinitionDocument;
+const validated = caudex.validateProgramDefinition({ definition: authored });
+if (!validated.valid || !validated.normalizedDefinition ||
+    validated.normalizedDefinition.configurationFingerprint === "auto") {
+  throw new Error("custom compilation failed " + JSON.stringify(validated.issues));
+}
+const canonicalDefinition = JSON.stringify(validated.normalizedDefinition);
+const roundTrip = caudex.runtime.validateProgramDefinition({ definition: JSON.parse(canonicalDefinition) });
+if (!roundTrip.valid || JSON.stringify(roundTrip.normalizedDefinition) !== canonicalDefinition) {
+  throw new Error("the normalized program changed after a canonical JSON round trip");
+}
+
+function expectProgramIssue(
+  code: string, path: string, edit: (input: AdaptiveCanonicalProgramDefinitionDocument) => void,
+) {
+  const definition = structuredClone(authored);
+  edit(definition);
+  const checked = caudex.validateProgramDefinition({ definition });
+  if (checked.valid || checked.normalizedDefinition ||
+      !checked.issues.some(issue => issue.code === code && issue.path === path)) {
+    throw new Error("expected " + code + " at " + path + ", received " + JSON.stringify(checked));
+  }
+}
+expectProgramIssue("program.pool_unknown", "/definition/blocks/0/sessionRoles/0/items/1/dynamic/poolId", definition => {
+  const slot = definition.blocks[0].sessionRoles[0].items[1];
+  if (!("dynamic" in slot)) throw new Error("Expected dynamic accessory");
+  slot.dynamic.poolId = "missing";
+});
+expectProgramIssue("program.cycle", "/definition/blocks/0/nextBlockId", definition => {
+  definition.blocks[0].nextBlockId = definition.blocks[0].id;
+});
+expectProgramIssue("program.rep_range", "/definition/authoring/defaultPolicy/config/maximum", definition => {
+  Object.assign(definition.authoring!.defaultPolicy!.config, { family: "fixed_double", target: 12, maximum: 8 });
+});
+expectProgramIssue("program.policy_incompatible", "/definition/authoring/defaultPolicy/config/family", definition => {
+  definition.authoring!.defaultPolicy!.config.mode = "bodyweight";
+});
+expectProgramIssue("program.version", "/definition/authoring/policyVersion", definition => {
+  definition.authoring!.policyVersion = 999;
+});
+
+const customSample = programLibrary({ example: { id: "full_body_2", version: 1, equipment: "barbell" } });
+if (!("example" in customSample)) throw new Error("Expected runnable barbell example");
+const customKit = programLibrary({ instantiate: customSample.example });
+if (!("saved" in customKit)) throw new Error("Missing catalog for authored sessions");
+const customRun = caudex.instantiateProgram({
+  definition: validated.normalizedDefinition,
+  instanceId: "host-run", athleteId: "host-athlete", lifecycle: "active", configuration: {},
+});
+const customInput = {
+  saved: customRun, catalogId: "caudex.barbell", catalogVersion: 1,
+  snapshot: { as_of: libraryTime, catalog: customKit.saved.catalog },
+  constraints: { available_equipment_ids: customKit.saved.equipment_ids },
+};
+const closedGym = caudex.prepareProgram({ ...customInput, constraints: { available_equipment_ids: [] } });
+const unavailable = caudex.adaptVolume({ version: 1, operation: { compose: closedGym.compose } }).result;
+if (!("unsatisfiable" in unavailable)) throw new Error("missing equipment must be a planning outcome");
+
+for (const mutate of ["definition", "catalog"] as const) {
+  const stale = structuredClone(customInput);
+  if (mutate === "catalog") stale.catalogVersion++;
+  else stale.saved.definition.version = "2";
+  try {
+    caudex.prepareProgram(stale);
+    throw new Error("saved run silently accepted a changed " + mutate);
+  } catch (error) {
+    if (!(error instanceof CaudexRuntimeError)) throw error;
+  }
+}
+
+const fixedLifts = ["bench-press", "back-squat", null, "deadlift"];
+for (const [index, role] of authored.blocks[0].sessionRoles.entries()) {
+  const prepared = caudex.runtime.prepareProgram(customInput);
+  const { compose, on_completion } = prepared;
+  if (compose.origin.role_id.bytes !== role.id || compose.origin.planning_state_revision !== index ||
+      compose.goals?.primary?.family === undefined || !("hypertrophy" in compose.goals.primary.family) ||
+      !compose.priorities?.some(p => p.muscle_id.bytes === "chest" && p.weight === 3) ||
+      !compose.snapshot.targets?.some(t => t.muscle_id.bytes === "quads" && t.minimum === 4_000_000)) {
+    throw new Error("program intent lost the scheduled role, goals, weights or maintenance floor: " + role.id);
+  }
+  const resolved = caudex.adaptVolume({ version: 1, operation: { compose } }).result;
+  if (!("session" in resolved)) throw new Error("composition failed for " + role.id + ": " + JSON.stringify(resolved));
+  const { plan, prescription } = resolved.session;
+  if (plan.slots.length !== 2 || (fixedLifts[index] &&
+      !prescription.exercises.some(e => e.exerciseId === fixedLifts[index]))) {
+    throw new Error("missing fixed work or a dynamic accessory in " + role.id);
+  }
+  for (const item of role.items) {
+    if (!("dynamic" in item)) continue;
+    const pool = authored.authoring!.pools!.find(p => p.id === item.dynamic.poolId);
+    const actual = plan.slots.find(slot => slot.slot_id.bytes === item.dynamic.id);
+    if (!actual || !pool?.exerciseIds.includes(actual.exercise_id.bytes)) {
+      throw new Error("selected exercise outside the declared pool for " + role.id);
+    }
+  }
+  if (!("advance" in on_completion.outcome)) throw new Error("missing authored advancement");
+  customInput.saved = { ...customInput.saved, state: on_completion.outcome.advance };
+}
+if (customInput.saved.state.microcycle_index !== 1 || customRun.state.revision !== 0 ||
+    JSON.stringify(customRun.definition) !== canonicalDefinition) {
+  throw new Error("advancing a rotation changed the original saved program");
+}
+
+// Author the full_body_2 recipe independently. Only the catalog and equipment
+// are reused, so a change in lane defaults or ordering is observable.
+const twoDayRoles = [
+  { id: "squat-day", lifts: ["back-squat", "bench-press", "barbell-row", "barbell-curl"] },
+  { id: "hinge-day", lifts: ["deadlift", "overhead-press", "barbell-pullover", "barbell-calf-raise"] },
+];
+const twoDay = caudex.instantiateProgram({
+  instanceId: "two-day-run", athleteId: "host-athlete", lifecycle: "active", configuration: {},
+  definition: {
+    id: "host-full-body", version: "1", displayName: "Two days", configurationFingerprint: "auto",
+    strategy: { id: "caudex.declarative", configVersion: 1, config: {} },
+    authoring: {
+      catalogId: "caudex.barbell", catalogVersion: 1,
+      defaultPolicy: { config: {
+        family: "dynamic_rir", workingSets: 2, target: 12,
+        initialLoad: { amount: "5", unit: "kg" }, loadIncrement: { amount: "2.5", unit: "kg" },
+      } },
+    },
+    blocks: [{
+      id: "training", microcycleCount: 4,
+      schedule: { rotation: { roleIds: ["squat-day", "hinge-day"], frequency: { sessions: 2, days: 7 } } },
+      sessionRoles: twoDayRoles.map(({ id, lifts }) => ({
+        id, expectedDurationMinutes: 60,
+        items: lifts.map((exerciseId, i) => ({ fixed: {
+          id: ["primary", "support", "support-2", "accessory"][i], exerciseId,
+          optional: i === 3, ordering: { priorityTier: i },
+          policy: i === 0 ? { config: {
+            family: "dynamic_rir", workingSets: 4, target: 8,
+            initialLoad: { amount: "20", unit: "kg" }, loadIncrement: { amount: "2.5", unit: "kg" },
+          } } : undefined,
+        } })),
+      })),
+    }],
+  },
+});
+let fromHost = twoDay;
+let fromLibrary = customKit.saved;
+for (const role of twoDayRoles) {
+  const reference = programLibrary({ prepare: { saved: fromLibrary, as_of: libraryTime } });
+  if (!("prepared" in reference)) throw new Error("Unable to prepare the two-day preset");
+  const baseline = reference.prepared;
+  const host = caudex.prepareProgram({
+    ...customInput, saved: fromHost,
+    constraints: { ...customInput.constraints, hard_maximum_minutes: 60 },
+    durations: role.lifts.map((bytes, i) => ({
+      exercise_id: { bytes }, slot_id: { bytes: ["primary", "support", "support-2", "accessory"][i] },
+      minutes: i === 0 ? 12 : 8,
+    })),
+  });
+  // The canonical runtime omits null optional fields. The adaptive envelope
+  // emits them explicitly. Both represent the same unset values.
+  const normalized = (value: unknown) => JSON.stringify(value, (_, v) => v === null ? undefined : v);
+  if (host.compose.origin.role_id.bytes !== role.id ||
+      normalized(host.compose.slots) !== normalized(baseline.compose.slots)) {
+    throw new Error("normalized authored slots diverged from full_body_2 on " + role.id);
+  }
+  const sessions = [host, baseline].map(({ compose }) => {
+    const result = caudex.adaptVolume({ version: 1, operation: { compose } }).result;
+    if (!("session" in result)) throw new Error("Unable to compose " + role.id);
+    return result.session.prescription.exercises;
+  });
+  if (sessions[0].length !== 4 || normalized(sessions[0]) !== normalized(sessions[1])) {
+    throw new Error("authored prescription diverged from full_body_2 on " + role.id);
+  }
+  if (!("advance" in host.on_completion.outcome) || !("advance" in baseline.on_completion.outcome)) {
+    throw new Error("missing advancement for " + role.id);
+  }
+  fromHost = { ...fromHost, state: host.on_completion.outcome.advance };
+  fromLibrary = { ...fromLibrary, state: baseline.on_completion.outcome.advance };
+}
+
 const mixedGoals = {
   primary: { family: { powerlifting_practice: {} } },
   secondary: [{ family: { strength: {} } }, { family: { general_fitness: {} } }],

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Compile [declarative program documents](docs/contracts/declarative-programs.md)
+  into shared planning inputs. Add `prepareProgram` to C/WASM and npm.
+  Existing fixed-session documents and saved instances need no migration.
+
 - Add eleven [versioned program presets](docs/contracts/program-library.md)
   with equipment and time modifiers, example inputs and replayable snapshots
   for Zig, C/WASM and npm. Existing requests need no migration.

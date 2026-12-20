@@ -241,7 +241,11 @@ fn validateDecimalFields(value: std.json.Value) error{InvalidDecimal}!void {
             if (object.get("amount") != null and object.get("unit") != null) {
                 try validateDecimalValue(object.get("amount").?);
             }
-            if (object.get("muscleId") != null and object.get("weight") != null) {
+            // Muscle contributions carry decimal weights. Program muscle
+            // priorities instead use bounded integer weights.
+            if (object.get("muscleId") != null and object.get("weight") != null and
+                object.get("priority") == null)
+            {
                 try validateDecimalValue(object.get("weight").?);
             }
             var iterator = object.iterator();
@@ -402,4 +406,15 @@ test "decimal-bearing fields require canonical decimal strings" {
         error.InvalidDecimal,
         decodeRecommendationRequest(std.testing.allocator, noncanonical, .{}),
     );
+}
+
+test "program priorities accept integer weights while contribution weights remain decimal" {
+    const priority = try decodeValue(canonical.MusclePriority, std.testing.allocator,
+        \\{"muscleId":"chest","priority":"emphasize","weight":4}
+    , .{});
+    defer priority.deinit();
+    try std.testing.expectEqual(4, priority.value.weight.?);
+    try std.testing.expectError(error.InvalidDecimal, decodeValue(canonical.MuscleContribution, std.testing.allocator,
+        \\{"muscleId":"chest","role":"primary","weight":4}
+    , .{}));
 }

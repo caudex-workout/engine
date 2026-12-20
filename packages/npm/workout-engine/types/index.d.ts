@@ -1,5 +1,16 @@
 import type { PreferenceRanking, PreferenceReviewResult, PreferenceReviewRequest } from "./preferences.js";
-import type { AdaptiveRequest, AdaptiveResponse, AdaptiveAthleteProfileGoalSet, AdaptiveAthleteProfileGoalSources } from "./adaptation.js";
+import type {
+  AdaptiveRequest,
+  AdaptiveResponse,
+  AdaptiveAthleteProfileGoalSet,
+  AdaptiveAthleteProfileGoalSources,
+  AdaptiveCanonicalProgramDefinitionValidationRequest,
+  AdaptiveCanonicalProgramDefinitionValidationResult,
+  AdaptiveCanonicalProgramInstantiationRequest,
+  AdaptiveProgramsCompilerPrepare,
+  AdaptiveProgramsCompilerPrepared,
+  AdaptiveProgramsCompilerSaved,
+} from "./adaptation.js";
 export type * from "./adaptation.js";
 export type * from "./preferences.js";
 
@@ -633,6 +644,10 @@ export interface RuntimeFacade {
   completeForEvaluation(request: CompletionConversionRequest): CompletionConversionResult;
   calculateVolume(request: VolumeCalculateRequest): MuscleVolumeState;
   estimateVolume(request: VolumeEstimateRequest): VolumeEstimateImpact;
+  validateProgramDefinition(request: AdaptiveCanonicalProgramDefinitionValidationRequest): AdaptiveCanonicalProgramDefinitionValidationResult;
+  /** Instantiate a caudex.declarative program, returning its pinned document and initial cursor. */
+  instantiateProgram(request: AdaptiveCanonicalProgramInstantiationRequest): AdaptiveProgramsCompilerSaved;
+  prepareProgram(request: AdaptiveProgramsCompilerPrepare): AdaptiveProgramsCompilerPrepared;
   adaptVolume(request: AdaptiveRequest): AdaptiveResponse;
   reviewPreferences(request: PreferenceReviewRequest): PreferenceReviewResult;
 }
@@ -666,6 +681,10 @@ export interface Caudex {
   completeForEvaluation(request: CompletionConversionRequest): CompletionConversionResult;
   calculateVolume(request: VolumeCalculateRequest): MuscleVolumeState;
   estimateVolume(request: VolumeEstimateRequest): VolumeEstimateImpact;
+  validateProgramDefinition(request: AdaptiveCanonicalProgramDefinitionValidationRequest): AdaptiveCanonicalProgramDefinitionValidationResult;
+  /** Instantiate a caudex.declarative program, returning its pinned document and initial cursor. */
+  instantiateProgram(request: AdaptiveCanonicalProgramInstantiationRequest): AdaptiveProgramsCompilerSaved;
+  prepareProgram(request: AdaptiveProgramsCompilerPrepare): AdaptiveProgramsCompilerPrepared;
   adaptVolume(request: AdaptiveRequest): AdaptiveResponse;
   reviewPreferences(request: PreferenceReviewRequest): PreferenceReviewResult;
   listMethodologies(): DiscoveryRegistry;

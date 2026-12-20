@@ -46,6 +46,9 @@ try {
   await mkdir(join(project, "typescript-node"));
   await cp(resolve("examples/typescript-node/mixed-progression.ts"), join(project, "typescript-node/mixed-progression.ts"));
   await cp(resolve("examples/typescript-node/adaptive.ts"), join(project, "typescript-node/adaptive.ts"));
+  for (const file of ["custom-program.ts", "upper-lower.json"]) {
+    await cp(resolve("examples/typescript-node", file), join(project, "typescript-node", file));
+  }
   await cp(resolve("examples/browser"), join(project, "browser"), { recursive: true });
   await writeFile(
     join(project, "tsconfig.json"),
@@ -59,7 +62,10 @@ try {
         outDir: "dist-node",
         lib: ["ES2022", "DOM"],
       },
-      files: ["node-example.ts", "typescript-node/adaptive.ts", "typescript-node/mixed-progression.ts"],
+      files: [
+        "node-example.ts", "typescript-node/adaptive.ts",
+        "typescript-node/mixed-progression.ts", "typescript-node/custom-program.ts",
+      ],
     }),
   );
   run(process.execPath, [
@@ -78,6 +84,12 @@ try {
   const browser = join(project, "browser");
   run(process.execPath, ["dist-node/typescript-node/mixed-progression.js"], project, true);
   run(process.execPath, ["dist-node/typescript-node/adaptive.js"], project, true);
+  const custom = run(process.execPath, ["dist-node/typescript-node/custom-program.js"], project, true);
+  const rotation = JSON.parse(custom.stdout);
+  if (rotation.map(session => session.role).join(",") !== "upper-a,lower-a,upper-b,lower-b" ||
+      !rotation.every(session => session.exercises.length >= 2)) {
+    throw new Error("The custom program did not compose a complete four-day rotation");
+  }
   await mkdir(join(browser, "dist"), { recursive: true });
   await mkdir(join(browser, "wasm"), { recursive: true });
   await cp(

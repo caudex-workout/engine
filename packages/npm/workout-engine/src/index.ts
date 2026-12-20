@@ -1,5 +1,17 @@
 import type { PreferenceRanking, PreferenceReviewResult, PreferenceReviewRequest } from "../types/preferences.js";
-import type { AdaptiveRequest, AdaptiveResponse, AdaptiveAthleteProfileGoal, AdaptiveAthleteProfileGoalSet, AdaptiveAthleteProfileGoalSources } from "../types/adaptation.js";
+import type {
+  AdaptiveRequest,
+  AdaptiveResponse,
+  AdaptiveAthleteProfileGoal,
+  AdaptiveAthleteProfileGoalSet,
+  AdaptiveAthleteProfileGoalSources,
+  AdaptiveCanonicalProgramDefinitionValidationRequest,
+  AdaptiveCanonicalProgramDefinitionValidationResult,
+  AdaptiveCanonicalProgramInstantiationRequest,
+  AdaptiveProgramsCompilerPrepare,
+  AdaptiveProgramsCompilerPrepared,
+  AdaptiveProgramsCompilerSaved,
+} from "../types/adaptation.js";
 export type * from "../types/adaptation.js";
 export type * from "../types/preferences.js";
 
@@ -1430,6 +1442,10 @@ export interface RuntimeFacade {
   completeForEvaluation(request: CompletionConversionRequest): CompletionConversionResult;
   calculateVolume(request: VolumeCalculateRequest): MuscleVolumeState;
   estimateVolume(request: VolumeEstimateRequest): VolumeEstimateImpact;
+  validateProgramDefinition(request: AdaptiveCanonicalProgramDefinitionValidationRequest): AdaptiveCanonicalProgramDefinitionValidationResult;
+  /** Instantiate a caudex.declarative program, returning its pinned document and initial cursor. */
+  instantiateProgram(request: AdaptiveCanonicalProgramInstantiationRequest): AdaptiveProgramsCompilerSaved;
+  prepareProgram(request: AdaptiveProgramsCompilerPrepare): AdaptiveProgramsCompilerPrepared;
   adaptVolume(request: AdaptiveRequest): AdaptiveResponse;
   reviewPreferences(request: PreferenceReviewRequest): PreferenceReviewResult;
 }
@@ -1530,6 +1546,10 @@ export interface Caudex {
   completeForEvaluation(request: CompletionConversionRequest): CompletionConversionResult;
   calculateVolume(request: VolumeCalculateRequest): MuscleVolumeState;
   estimateVolume(request: VolumeEstimateRequest): VolumeEstimateImpact;
+  validateProgramDefinition(request: AdaptiveCanonicalProgramDefinitionValidationRequest): AdaptiveCanonicalProgramDefinitionValidationResult;
+  /** Instantiate a caudex.declarative program, returning its pinned document and initial cursor. */
+  instantiateProgram(request: AdaptiveCanonicalProgramInstantiationRequest): AdaptiveProgramsCompilerSaved;
+  prepareProgram(request: AdaptiveProgramsCompilerPrepare): AdaptiveProgramsCompilerPrepared;
   adaptVolume(request: AdaptiveRequest): AdaptiveResponse;
   reviewPreferences(request: PreferenceReviewRequest): PreferenceReviewResult;
   listMethodologies(): DiscoveryRegistry;
@@ -1574,17 +1594,19 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
   const volatileActiveWorkouts = new Map<string, ActiveWorkoutRecord>();
   const execute = <Request, Result>(
     request: Request,
-    operation: "recommend" | "evaluate" | "recommendProgram" | "evaluateProgram" | "composeSession" | "rankExercises" | "findSubstitutes" | "validateProgramDefinition" | "instantiateProgram" | "resolvePlannedSession" | "proposeProgramAdvancement" | "applyTrackingCommand" | "applyTrackingBatch" | "instantiateRecommendation" | "instantiateTemplate" | "completeForEvaluation" | "calculateVolume" | "estimateVolume" | "adaptVolume" | "reviewPreferences" | "listMethodologies" | "describeMethodology" | "validateMethodologyConfig" | "validateMethodologyState" | "listCapabilities" | "exportPortable" | "validatePortableImport",
+    operation: "recommend" | "evaluate" | "recommendProgram" | "evaluateProgram" | "composeSession" | "rankExercises" | "findSubstitutes" | "validateProgramDefinition" | "instantiateProgram" | "prepareProgram" | "resolvePlannedSession" | "proposeProgramAdvancement" | "applyTrackingCommand" | "applyTrackingBatch" | "instantiateRecommendation" | "instantiateTemplate" | "completeForEvaluation" | "calculateVolume" | "estimateVolume" | "adaptVolume" | "reviewPreferences" | "listMethodologies" | "describeMethodology" | "validateMethodologyConfig" | "validateMethodologyState" | "listCapabilities" | "exportPortable" | "validatePortableImport",
     programmingResult: boolean,
   ): Result => {
     if (disposed) {
       throw new CaudexRuntimeError("The Caudex runtime has been disposed.");
     }
     let requestBytes: Uint8Array;
-    const validateNumber = operation === "adaptVolume" || operation === "reviewPreferences"
-      ? (_key: string, value: unknown) => checkInteger(
-          operation === "adaptVolume" ? "Adaptive volume" : "Preference review", value,
-        )
+    const numberContext = operation === "adaptVolume" ? "Adaptive volume"
+      : operation === "reviewPreferences" ? "Preference review"
+      : operation === "validateProgramDefinition" || operation === "instantiateProgram" || operation === "prepareProgram"
+      ? "Program authoring" : undefined;
+    const validateNumber = numberContext
+      ? (_key: string, value: unknown) => checkInteger(numberContext, value)
       : undefined;
     try {
       const envelope = { schemaVersion: 1, operation, payload: request };
@@ -1703,6 +1725,15 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
     completeForEvaluation: (request) => execute(request, "completeForEvaluation", false),
     calculateVolume: (request) => execute<VolumeCalculateRequest, MuscleVolumeState>(request, "calculateVolume", false),
     reviewPreferences: (request) => execute<PreferenceReviewRequest, PreferenceReviewResult>(request, "reviewPreferences", false),
+    validateProgramDefinition: (request) => execute(request, "validateProgramDefinition", false),
+    instantiateProgram(request) {
+      // Fixed-session instantiation has a different result contract on the C wire.
+      if (request.definition?.strategy?.id !== "caudex.declarative") {
+        throw new CaudexRuntimeError("Expected a caudex.declarative program definition.", STATUS_INVALID_REQUEST);
+      }
+      return execute(request, "instantiateProgram", false);
+    },
+    prepareProgram: (request) => execute(request, "prepareProgram", false),
     adaptVolume: (request) => execute<AdaptiveRequest, AdaptiveResponse>(request, "adaptVolume", false),
     estimateVolume: (request) => execute<VolumeEstimateRequest, VolumeEstimateImpact>(request, "estimateVolume", false),
   };
@@ -1815,6 +1846,9 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
     calculateVolume(request) {
       return execute<VolumeCalculateRequest, MuscleVolumeState>(request, "calculateVolume", false);
     },
+    validateProgramDefinition: runtimeFacade.validateProgramDefinition,
+    instantiateProgram: runtimeFacade.instantiateProgram,
+    prepareProgram: runtimeFacade.prepareProgram,
     adaptVolume: runtimeFacade.adaptVolume,
     reviewPreferences: runtimeFacade.reviewPreferences,
     estimateVolume(request) {

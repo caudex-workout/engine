@@ -530,11 +530,98 @@
       },
       "additionalProperties": false
     },
+    "programPolicy": {
+      "type": "object",
+      "required": ["config"],
+      "properties": {
+        "stateId": { "$ref": "#/$defs/identifier" },
+        "config": {
+          "description": "Exercise policy v1. The compiler validates family-specific settings against exercise-policy-config-v1.",
+          "type": "object",
+          "required": ["family"],
+          "properties": {
+            "family": { "enum": ["dynamic_rir", "rep_target", "load_increment", "rep_increment", "set_increment", "fixed_double", "dynamic_double", "percentage", "strength_rpe", "top_backoff", "amrap", "timed"] },
+            "mode": { "enum": ["external", "bodyweight", "assisted", "weighted"] },
+            "workingSets": { "type": "integer", "minimum": 1, "maximum": 32 },
+            "setBudget": { "type": "integer", "minimum": 1, "maximum": 32 },
+            "target": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "maximum": { "type": "integer", "minimum": 0, "maximum": 65535 },
+            "initialLoad": { "$ref": "#/$defs/measurement" },
+            "loadIncrement": { "$ref": "#/$defs/measurement" },
+            "referenceLoad": { "$ref": "#/$defs/measurement" },
+            "loadPercentage": { "type": "integer", "minimum": 1, "maximum": 100 },
+            "backoffPercentage": { "type": "integer", "minimum": 1, "maximum": 99 },
+            "targetRir": { "type": "integer", "minimum": 0, "maximum": 10 },
+            "targetRpeWhole": { "type": "integer", "minimum": 1, "maximum": 10 },
+            "technique": { "$ref": "#/$defs/exerciseTechnique" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "programNamedPool": {
+      "type": "object",
+      "required": ["id", "exerciseIds"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "exerciseIds": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/identifier" }, "uniqueItems": true }
+      },
+      "additionalProperties": false
+    },
+    "programDeload": {
+      "type": "object",
+      "required": ["microcycle"],
+      "properties": {
+        "microcycle": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "setCeiling": { "type": "integer", "minimum": 1, "maximum": 32 },
+        "targetRir": { "type": "integer", "minimum": 0, "maximum": 10 }
+      },
+      "additionalProperties": false
+    },
+    "programMuscleTarget": {
+      "type": "object",
+      "required": ["muscleId", "preferredSets"],
+      "properties": {
+        "muscleId": { "$ref": "#/$defs/identifier" },
+        "minimumSets": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "preferredSets": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "maximumSets": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "desiredExposures": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      },
+      "additionalProperties": false
+    },
+    "programAuthoring": {
+      "type": "object",
+      "required": ["catalogId", "catalogVersion"],
+      "properties": {
+        "catalogId": { "$ref": "#/$defs/identifier" },
+        "catalogVersion": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+        "policyVersion": { "const": 1 },
+        "defaultPolicy": { "$ref": "#/$defs/programPolicy" },
+        "pools": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/programNamedPool" } },
+        "goals": { "$ref": "#/$defs/goalSet" },
+        "muscleTargets": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/programMuscleTarget" } }
+      },
+      "additionalProperties": false
+    },
     "programSessionItem": {
       "oneOf": [
-        { "type": "object", "required": ["fixed"], "properties": { "fixed": { "type": "object", "required": ["id", "exerciseId"], "properties": { "id": { "$ref": "#/$defs/identifier" }, "exerciseId": { "$ref": "#/$defs/identifier" }, "anchor": { "enum": ["none", "preferred", "required", "block"] }, "progression": { "$ref": "#/$defs/progressionAssignment" }, "ordering": { "$ref": "#/$defs/programItemOrdering" } }, "additionalProperties": false } }, "additionalProperties": false },
-        { "type": "object", "required": ["dynamic"], "properties": { "dynamic": { "type": "object", "required": ["id"], "properties": { "id": { "$ref": "#/$defs/identifier" }, "requirements": { "$ref": "#/$defs/programSlotRequirements" }, "pool": { "$ref": "#/$defs/programExercisePool" }, "progression": { "$ref": "#/$defs/progressionAssignment" }, "ordering": { "$ref": "#/$defs/programItemOrdering" } }, "additionalProperties": false } }, "additionalProperties": false }
+        { "type": "object", "required": ["fixed"], "properties": { "fixed": { "type": "object", "required": ["id", "exerciseId"], "properties": { "id": { "$ref": "#/$defs/identifier" }, "exerciseId": { "$ref": "#/$defs/identifier" }, "anchor": { "enum": ["none", "preferred", "required", "block"] }, "policy": { "$ref": "#/$defs/programPolicy" }, "optional": { "type": "boolean" }, "progression": { "$ref": "#/$defs/progressionAssignment" }, "ordering": { "$ref": "#/$defs/programItemOrdering" } }, "additionalProperties": false } }, "additionalProperties": false },
+        { "type": "object", "required": ["dynamic"], "properties": { "dynamic": { "type": "object", "required": ["id"], "properties": { "id": { "$ref": "#/$defs/identifier" }, "requirements": { "$ref": "#/$defs/programSlotRequirements" }, "poolId": { "$ref": "#/$defs/identifier" }, "pool": { "$ref": "#/$defs/programExercisePool" }, "policy": { "$ref": "#/$defs/programPolicy" }, "optional": { "type": "boolean" }, "progression": { "$ref": "#/$defs/progressionAssignment" }, "ordering": { "$ref": "#/$defs/programItemOrdering" } }, "additionalProperties": false } }, "additionalProperties": false }
       ]
+    },
+    "programAdaptiveBudget": {
+      "type": "object",
+      "required": ["slotId", "muscleId", "minimumSets", "maximumSets", "minutesPerSet"],
+      "properties": {
+        "slotId": { "$ref": "#/$defs/identifier" },
+        "muscleId": { "$ref": "#/$defs/identifier" },
+        "minimumSets": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "maximumSets": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "minutesPerSet": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      },
+      "additionalProperties": false
     },
     "programSessionRoleDefinition": {
       "type": "object",
@@ -544,8 +631,10 @@
         "displayName": { "type": "string", "minLength": 1, "maxLength": 200 },
         "description": { "type": "string", "maxLength": 2000 },
         "items": { "type": "array", "minItems": 1, "maxItems": 128, "items": { "$ref": "#/$defs/programSessionItem" } },
+        "defaultPolicy": { "$ref": "#/$defs/programPolicy" },
         "defaultProgression": { "$ref": "#/$defs/progressionAssignment" },
         "musclePriorities": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/musclePriority" } },
+        "adaptiveBudget": { "$ref": "#/$defs/programAdaptiveBudget" },
         "expectedDurationMinutes": { "type": "integer", "minimum": 0, "maximum": 65535 },
         "trainingContext": { "$ref": "#/$defs/programTrainingContext" },
         "configuration": true
@@ -561,10 +650,12 @@
         "description": { "type": "string", "maxLength": 2000 },
         "microcycleCount": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
         "phase": { "enum": ["base", "accumulation", "intensification", "realization", "deload", "custom"] },
+        "deload": { "$ref": "#/$defs/programDeload" },
         "phaseSemantic": { "type": "string", "minLength": 1, "maxLength": 200 },
         "schedule": { "$ref": "#/$defs/programSchedule" },
         "sessionRoles": { "type": "array", "minItems": 1, "maxItems": 64, "items": { "$ref": "#/$defs/programSessionRoleDefinition" } },
         "musclePriorities": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/musclePriority" } },
+        "defaultPolicy": { "$ref": "#/$defs/programPolicy" },
         "defaultProgression": { "$ref": "#/$defs/progressionAssignment" },
         "nextBlockId": { "$ref": "#/$defs/identifier" },
         "configuration": true
@@ -592,8 +683,48 @@
         "description": { "type": "string", "maxLength": 2000 },
         "strategy": { "$ref": "#/$defs/programStrategyRef" },
         "configurationFingerprint": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "authoring": { "$ref": "#/$defs/programAuthoring" },
         "source": { "$ref": "#/$defs/programDefinitionSource" },
         "blocks": { "type": "array", "minItems": 1, "maxItems": 128, "items": { "$ref": "#/$defs/programBlockDefinition" } }
+      },
+      "if": { "properties": { "strategy": { "properties": { "id": { "const": "caudex.declarative" } } } } },
+      "then": {
+        "required": ["authoring"],
+        "properties": {
+          "strategy": {
+            "properties": {
+              "configVersion": { "const": 1 },
+              "versionRequirement": { "const": "0.1.0" },
+              "config": { "type": "object", "maxProperties": 0 }
+            }
+          },
+          "blocks": {
+            "maxItems": 32,
+            "items": {
+              "properties": {
+                "musclePriorities": { "maxItems": 16 },
+                "sessionRoles": { "items": { "properties": { "items": { "maxItems": 16 }, "musclePriorities": { "maxItems": 16 } } } }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "authoring": false,
+          "blocks": { "items": { "properties": {
+            "deload": false,
+            "defaultPolicy": false,
+            "sessionRoles": { "items": { "properties": {
+              "defaultPolicy": false,
+              "adaptiveBudget": false,
+              "items": { "items": { "properties": {
+                "fixed": { "properties": { "policy": false, "optional": false } },
+                "dynamic": { "properties": { "poolId": false, "policy": false, "optional": false } }
+              } } }
+            } } }
+          } } }
+        }
       },
       "additionalProperties": false
     },
@@ -675,6 +806,7 @@
       "required": ["schemaVersion", "valid", "issues"],
       "properties": {
         "schemaVersion": { "const": 1 },
+        "normalizedDefinition": { "$ref": "#/$defs/programDefinitionDocument" },
         "valid": { "type": "boolean" },
         "issues": { "type": "array", "items": { "$ref": "#/$defs/issue" } }
       },

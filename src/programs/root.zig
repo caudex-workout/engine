@@ -1,5 +1,6 @@
 //! Program lifecycle and composition intent.
 
+pub const compiler = @import("compiler.zig");
 pub const library = @import("library.zig");
 pub const goals = @import("goals.zig");
 pub const preferences = @import("preferences.zig");
@@ -12,6 +13,8 @@ pub const intent = @import("intent.zig");
 pub const hypertrophy = @import("hypertrophy.zig");
 
 test {
+    _ = @import("compiler_test.zig");
+    _ = @import("author_schedule.zig");
     _ = library.catalog;
     _ = @import("library_test.zig");
     _ = @import("preferences_test.zig");

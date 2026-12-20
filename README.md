@@ -27,6 +27,7 @@ and whether a proposal is accepted or stored.
 - [CLI and TUI reference client](apps/caudex-cli/README.md)
 - [Browser playground](examples/browser/README.md)
 - [Program planning](docs/programs.md)
+- [Declarative custom programs](docs/contracts/declarative-programs.md) (unreleased)
 - [First-party program library](docs/contracts/program-library.md) (unreleased)
 - [Multiple training goals](docs/contracts/goals.md) (unreleased)
 - [Exercise preference review](docs/contracts/preferences.md) (unreleased)

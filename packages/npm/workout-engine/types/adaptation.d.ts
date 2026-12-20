@@ -1913,3 +1913,287 @@ export interface AdaptiveResponse {
   version: 1;
   result: AdaptiveResult;
 }
+
+export interface AdaptiveCanonicalProgramStrategyRef {
+  id: string;
+  versionRequirement?: string | null;
+  configVersion: number;
+  config: unknown;
+}
+
+export type AdaptiveCanonicalProgramDefinitionSourceKind = "built_in_preset" | "host_custom" | "imported";
+
+export interface AdaptiveCanonicalProgramDefinitionSource {
+  kind: AdaptiveCanonicalProgramDefinitionSourceKind;
+  id?: string | null;
+  version?: string | null;
+}
+
+export interface AdaptiveCanonicalProgramDeload {
+  microcycle: number;
+  setCeiling?: number;
+  targetRir?: number | null;
+}
+
+export type AdaptiveCanonicalProgramBlockDefinitionPhase = "base" | "accumulation" | "intensification" | "realization" | "deload" | "custom";
+
+export interface AdaptiveCanonicalProgramFrequencyTarget {
+  sessions: number;
+  days: number;
+}
+
+export interface AdaptiveCanonicalProgramScheduleRotation {
+  roleIds: Array<string>;
+  frequency?: AdaptiveCanonicalProgramFrequencyTarget | null;
+}
+
+export type AdaptiveCanonicalProgramWeekday = "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
+
+export interface AdaptiveCanonicalProgramWeekdayScheduleEntry {
+  weekday: AdaptiveCanonicalProgramWeekday;
+  roleId: string;
+}
+
+export interface AdaptiveCanonicalProgramScheduleFixedWeekdays {
+  entries: Array<AdaptiveCanonicalProgramWeekdayScheduleEntry>;
+}
+
+export interface AdaptiveCanonicalProgramScheduleFrequencyTargeted {
+  roleIds: Array<string>;
+  target: AdaptiveCanonicalProgramFrequencyTarget;
+}
+
+export interface AdaptiveCanonicalProgramDatedScheduleEntry {
+  localDate: string;
+  roleId: string;
+}
+
+export interface AdaptiveCanonicalProgramScheduleExplicitDates {
+  entries: Array<AdaptiveCanonicalProgramDatedScheduleEntry>;
+}
+
+export interface AdaptiveCanonicalProgramScheduleHybrid {
+  roleIds: Array<string>;
+  target: AdaptiveCanonicalProgramFrequencyTarget;
+  preferredWeekdays?: Array<AdaptiveCanonicalProgramWeekday>;
+}
+
+export type AdaptiveCanonicalProgramSchedule =
+  | { rotation: AdaptiveCanonicalProgramScheduleRotation }
+  | { fixedWeekdays: AdaptiveCanonicalProgramScheduleFixedWeekdays }
+  | { frequencyTargeted: AdaptiveCanonicalProgramScheduleFrequencyTargeted }
+  | { explicitDates: AdaptiveCanonicalProgramScheduleExplicitDates }
+  | { hybrid: AdaptiveCanonicalProgramScheduleHybrid };
+
+export interface AdaptiveCanonicalProgramAdaptiveBudget {
+  slotId: string;
+  muscleId: string;
+  minimumSets: number;
+  maximumSets: number;
+  minutesPerSet: number;
+}
+
+export type AdaptiveCanonicalProgramSessionItemFixedAnchor = "none" | "preferred" | "required" | "block";
+
+export interface AdaptiveCanonicalProgramPolicy {
+  stateId?: string | null;
+  config: AdaptiveProgressionPolicyConfig;
+}
+
+export interface AdaptiveCanonicalMethodologyRef {
+  id: string;
+  versionRequirement?: string | null;
+  configVersion: number;
+  config: unknown;
+}
+
+export interface AdaptiveCanonicalProgressionAssignment {
+  stateId: string;
+  methodology: AdaptiveCanonicalMethodologyRef;
+  state?: AdaptiveCanonicalMethodologyState | null;
+}
+
+export interface AdaptiveCanonicalProgramItemOrdering {
+  priorityTier?: number;
+  beforeItemIds?: Array<string>;
+  afterItemIds?: Array<string>;
+}
+
+export interface AdaptiveCanonicalProgramSessionItemFixed {
+  id: string;
+  exerciseId: string;
+  anchor?: AdaptiveCanonicalProgramSessionItemFixedAnchor;
+  optional?: boolean | null;
+  policy?: AdaptiveCanonicalProgramPolicy | null;
+  progression?: AdaptiveCanonicalProgressionAssignment | null;
+  ordering?: AdaptiveCanonicalProgramItemOrdering;
+}
+
+export type AdaptiveCanonicalProgramSlotRequirementsProgressionRequirement = "externally_loadable_repetitions" | "repetitions" | "duration" | "distance";
+
+export interface AdaptiveCanonicalProgramSlotRequirements {
+  targetMuscleIds?: Array<string>;
+  movementPatternIds?: Array<string>;
+  exerciseFamilyIds?: Array<string>;
+  requiredExerciseIds?: Array<string>;
+  excludedExerciseIds?: Array<string>;
+  requiredEquipmentIds?: Array<string>;
+  progressionRequirement?: AdaptiveCanonicalProgramSlotRequirementsProgressionRequirement | null;
+}
+
+export interface AdaptiveCanonicalProgramExercisePool {
+  exerciseIds?: Array<string>;
+  exerciseFamilyIds?: Array<string>;
+}
+
+export interface AdaptiveCanonicalProgramSessionItemDynamic {
+  id: string;
+  requirements?: AdaptiveCanonicalProgramSlotRequirements;
+  poolId?: string | null;
+  pool?: AdaptiveCanonicalProgramExercisePool;
+  optional?: boolean | null;
+  policy?: AdaptiveCanonicalProgramPolicy | null;
+  progression?: AdaptiveCanonicalProgressionAssignment | null;
+  ordering?: AdaptiveCanonicalProgramItemOrdering;
+}
+
+export type AdaptiveCanonicalProgramSessionItem =
+  | { fixed: AdaptiveCanonicalProgramSessionItemFixed }
+  | { dynamic: AdaptiveCanonicalProgramSessionItemDynamic };
+
+export interface AdaptiveCanonicalProgramTrainingContext {
+  goals?: AdaptiveCanonicalGoalSet;
+  exercisePreferences?: Array<AdaptiveCanonicalPreference>;
+  musclePriorities?: Array<AdaptiveCanonicalMusclePriority>;
+  restrictions?: Array<AdaptiveCanonicalRestriction>;
+  requiredExerciseIds?: Array<string>;
+  excludedExerciseIds?: Array<string>;
+}
+
+export interface AdaptiveCanonicalProgramSessionRoleDefinition {
+  adaptiveBudget?: AdaptiveCanonicalProgramAdaptiveBudget | null;
+  id: string;
+  displayName?: string | null;
+  description?: string | null;
+  items: Array<AdaptiveCanonicalProgramSessionItem>;
+  defaultPolicy?: AdaptiveCanonicalProgramPolicy | null;
+  defaultProgression?: AdaptiveCanonicalProgressionAssignment | null;
+  musclePriorities?: Array<AdaptiveCanonicalMusclePriority>;
+  expectedDurationMinutes?: number | null;
+  trainingContext?: AdaptiveCanonicalProgramTrainingContext;
+  configuration?: unknown | null;
+}
+
+export interface AdaptiveCanonicalProgramBlockDefinition {
+  id: string;
+  displayName?: string | null;
+  description?: string | null;
+  microcycleCount: number;
+  deload?: AdaptiveCanonicalProgramDeload | null;
+  phase?: AdaptiveCanonicalProgramBlockDefinitionPhase;
+  phaseSemantic?: string | null;
+  schedule: AdaptiveCanonicalProgramSchedule;
+  sessionRoles: Array<AdaptiveCanonicalProgramSessionRoleDefinition>;
+  musclePriorities?: Array<AdaptiveCanonicalMusclePriority>;
+  defaultPolicy?: AdaptiveCanonicalProgramPolicy | null;
+  defaultProgression?: AdaptiveCanonicalProgressionAssignment | null;
+  nextBlockId?: string | null;
+  configuration?: unknown | null;
+}
+
+export interface AdaptiveCanonicalProgramNamedPool {
+  id: string;
+  exerciseIds: Array<string>;
+}
+
+export interface AdaptiveCanonicalProgramMuscleTarget {
+  muscleId: string;
+  minimumSets?: number;
+  preferredSets: number;
+  maximumSets?: number | null;
+  desiredExposures?: number;
+}
+
+export interface AdaptiveCanonicalProgramAuthoring {
+  catalogId: string;
+  catalogVersion: number;
+  policyVersion?: number;
+  defaultPolicy?: AdaptiveCanonicalProgramPolicy | null;
+  pools?: Array<AdaptiveCanonicalProgramNamedPool>;
+  goals?: AdaptiveCanonicalGoalSet;
+  muscleTargets?: Array<AdaptiveCanonicalProgramMuscleTarget>;
+}
+
+export interface AdaptiveCanonicalProgramDefinitionDocument {
+  schemaVersion?: number;
+  id: string;
+  version: string;
+  displayName: string;
+  description?: string | null;
+  strategy: AdaptiveCanonicalProgramStrategyRef;
+  configurationFingerprint: string;
+  source?: AdaptiveCanonicalProgramDefinitionSource | null;
+  blocks: Array<AdaptiveCanonicalProgramBlockDefinition>;
+  authoring?: AdaptiveCanonicalProgramAuthoring | null;
+}
+
+export interface AdaptiveCanonicalProgramDefinitionValidationRequest {
+  schemaVersion?: number;
+  definition: AdaptiveCanonicalProgramDefinitionDocument;
+}
+
+export interface AdaptiveCanonicalValidationIssue {
+  code: string;
+  path: string;
+  message: string;
+  severity: AdaptiveCanonicalSeverity;
+  parameters?: unknown | null;
+  suggestion?: string | null;
+}
+
+export interface AdaptiveCanonicalProgramDefinitionValidationResult {
+  normalizedDefinition?: AdaptiveCanonicalProgramDefinitionDocument | null;
+  schemaVersion?: number;
+  valid: boolean;
+  issues: Array<AdaptiveCanonicalValidationIssue>;
+}
+
+export type AdaptiveCanonicalProgramInstanceLifecycle = "planned" | "active" | "paused" | "completed" | "abandoned";
+
+export interface AdaptiveCanonicalProgramInstantiationRequest {
+  schemaVersion?: number;
+  definition: AdaptiveCanonicalProgramDefinitionDocument;
+  instanceId: string;
+  athleteId: string;
+  startedOn?: string | null;
+  lifecycle?: AdaptiveCanonicalProgramInstanceLifecycle;
+  configuration: unknown;
+  strategyState?: AdaptiveCanonicalProgramState | null;
+}
+
+export interface AdaptiveProgramsCompilerSaved {
+  definition: AdaptiveCanonicalProgramDefinitionDocument;
+  instance: AdaptiveProgramsLifecycleProgramInstance;
+  state: AdaptiveProgramsLifecycleProgramState;
+}
+
+export interface AdaptiveCanonicalProgramLocalDate {
+  isoDate: string;
+  weekday: AdaptiveCanonicalProgramWeekday;
+}
+
+export interface AdaptiveProgramsCompilerPrepare {
+  schemaVersion?: number;
+  saved: AdaptiveProgramsCompilerSaved;
+  catalogId: string;
+  catalogVersion: number;
+  snapshot: AdaptiveObservationRequest;
+  constraints?: AdaptivePlanningProblemSessionConstraints;
+  durations?: Array<AdaptiveProgramsHypertrophyCandidateDurationEstimate>;
+  localDate?: AdaptiveCanonicalProgramLocalDate | null;
+}
+
+export interface AdaptiveProgramsCompilerPrepared {
+  compose: AdaptiveComposeRequest;
+  on_completion: AdaptiveProgramsLifecycleProgramStateProposal;
+}

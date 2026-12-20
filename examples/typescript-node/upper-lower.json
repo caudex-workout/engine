@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "id": "upper-lower-chest",
+  "version": "1",
+  "displayName": "Upper/lower with chest emphasis",
+  "strategy": { "id": "caudex.declarative", "configVersion": 1, "config": {} },
+  "configurationFingerprint": "auto",
+  "authoring": {
+    "catalogId": "caudex.barbell",
+    "catalogVersion": 1,
+    "policyVersion": 1,
+    "goals": { "primary": { "id": "hypertrophy" } },
+    "muscleTargets": [
+      { "muscleId": "chest", "preferredSets": 8, "desiredExposures": 2 },
+      { "muscleId": "quads", "minimumSets": 4, "preferredSets": 4, "desiredExposures": 2 }
+    ],
+    "defaultPolicy": {
+      "config": {
+        "family": "dynamic_rir", "workingSets": 3, "target": 8,
+        "initialLoad": { "amount": "20", "unit": "kg" },
+        "loadIncrement": { "amount": "2.5", "unit": "kg" }
+      }
+    },
+    "pools": [
+      { "id": "back", "exerciseIds": ["barbell-row", "barbell-pullover"] },
+      { "id": "chest", "exerciseIds": ["bench-press", "plate-squeeze-press"] },
+      { "id": "quads", "exerciseIds": ["back-squat", "barbell-lunge"] },
+      { "id": "legs", "exerciseIds": ["barbell-calf-raise", "barbell-lunge"] }
+    ]
+  },
+  "blocks": [{
+    "id": "growth",
+    "microcycleCount": 4,
+    "phase": "accumulation",
+    "deload": { "microcycle": 3, "setCeiling": 2 },
+    "schedule": {
+      "rotation": {
+        "roleIds": ["upper-a", "lower-a", "upper-b", "lower-b"],
+        "frequency": { "sessions": 4, "days": 7 }
+      }
+    },
+    "musclePriorities": [
+      { "muscleId": "chest", "priority": "emphasize", "weight": 3 },
+      { "muscleId": "quads", "priority": "maintain", "weight": 1 }
+    ],
+    "sessionRoles": [
+      {
+        "id": "upper-a",
+        "items": [
+          { "fixed": {
+            "id": "bench", "exerciseId": "bench-press",
+            "policy": { "config": {
+              "family": "dynamic_rir", "workingSets": 4, "target": 8,
+              "initialLoad": { "amount": "20", "unit": "kg" },
+              "loadIncrement": { "amount": "2.5", "unit": "kg" }
+            } }
+          } },
+          { "dynamic": {
+            "id": "pull", "poolId": "back", "optional": true,
+            "policy": { "config": {
+              "family": "fixed_double", "workingSets": 2, "target": 8, "maximum": 12,
+              "initialLoad": { "amount": "10", "unit": "kg" },
+              "loadIncrement": { "amount": "2.5", "unit": "kg" }
+            } }
+          } }
+        ]
+      },
+      {
+        "id": "lower-a",
+        "trainingContext": { "goals": { "requirements": [
+          { "slotId": "squat", "kind": "maintenance", "minimumSets": 2 }
+        ] } },
+        "items": [
+          { "fixed": { "id": "squat", "exerciseId": "back-squat" } },
+          { "dynamic": { "id": "assistance", "poolId": "legs", "optional": true } }
+        ]
+      },
+      {
+        "id": "upper-b",
+        "items": [
+          { "dynamic": {
+            "id": "press", "poolId": "chest",
+            "policy": { "config": {
+              "family": "dynamic_rir", "workingSets": 4, "target": 10,
+              "initialLoad": { "amount": "10", "unit": "kg" },
+              "loadIncrement": { "amount": "2.5", "unit": "kg" }
+            } }
+          } },
+          { "dynamic": { "id": "pull", "poolId": "back", "optional": true } }
+        ]
+      },
+      {
+        "id": "lower-b",
+        "trainingContext": { "goals": { "requirements": [
+          { "slotId": "knee", "kind": "maintenance", "minimumSets": 2 }
+        ] } },
+        "items": [
+          { "fixed": { "id": "hinge", "exerciseId": "deadlift" } },
+          { "dynamic": { "id": "knee", "poolId": "quads" } }
+        ]
+      }
+    ]
+  }]
+}

@@ -62,8 +62,9 @@ fn repositoryTestAssets(b: *std.Build) *std.Build.Module {
         "fixtures/tracking/edit-session-v1.json",                         "fixtures/templates/conditioning-ride-v1.json",
         "src/programs/plateaus.zig",                                      "src/programs/preference_ranking.zig",
         "src/adaptive_session.zig",                                       "src/programs/catalog.zig",
-        "src/programs/library.zig",                                       "src/programs/preferences.zig",
-        "src/programs/goals.zig",
+        "src/programs/compiler.zig",                                      "src/programs/author_schedule.zig",
+        "src/programs/goal_translation.zig",                              "src/programs/library.zig",
+        "src/programs/preferences.zig",                                   "src/programs/goals.zig",
     };
     for (paths) |path| _ = files.addCopyFile(b.path(path), path);
     const source = files.add("root.zig",
@@ -83,6 +84,9 @@ fn repositoryTestAssets(b: *std.Build) *std.Build.Module {
         \\pub const src_preference_ranking = @embedFile("src/programs/preference_ranking.zig");
         \\pub const src_adaptive_session = @embedFile("src/adaptive_session.zig");
         \\pub const src_catalog = @embedFile("src/programs/catalog.zig");
+        \\pub const src_program_compiler = @embedFile("src/programs/compiler.zig");
+        \\pub const src_author_schedule = @embedFile("src/programs/author_schedule.zig");
+        \\pub const src_goal_translation = @embedFile("src/programs/goal_translation.zig");
         \\pub const src_library = @embedFile("src/programs/library.zig");
         \\pub const src_goals = @embedFile("src/programs/goals.zig");
         \\pub const src_preferences = @embedFile("src/programs/preferences.zig");

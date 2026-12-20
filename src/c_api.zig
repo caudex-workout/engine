@@ -17,6 +17,8 @@ const planning_model = caudex.planning.problem;
 const planning = caudex.planning;
 const planning_build = caudex.planning.build;
 const program_intent = caudex.programs.intent;
+const program_compiler = caudex.programs.compiler;
+const translateGoalSet = program_compiler.translateGoalSet;
 const rpe_top_set_backoff = caudex.rpe_top_set_backoff;
 const training = caudex.training;
 const volume = caudex.volume;
@@ -133,6 +135,7 @@ const Operation = enum {
     composeSession,
     validateProgramDefinition,
     instantiateProgram,
+    prepareProgram,
     resolvePlannedSession,
     proposeProgramAdvancement,
     rankExercises,
@@ -177,6 +180,7 @@ fn executeDispatch(runtime: *Runtime, input: []const u8, out: *OwnedBuffer) Exec
         .composeSession => executeComposeSession(runtime, writer.buffered(), out),
         .validateProgramDefinition => executeProgramDefinitionValidation(runtime, writer.buffered(), out),
         .instantiateProgram => executeProgramInstantiation(runtime, writer.buffered(), out),
+        .prepareProgram => executeProgramPreparation(runtime, writer.buffered(), out),
         .resolvePlannedSession => executePlannedSessionResolution(runtime, writer.buffered(), out),
         .proposeProgramAdvancement => executeProgramAdvancement(runtime, writer.buffered(), out),
         .rankExercises => executeExerciseSelection(runtime, writer.buffered(), out, false),
@@ -356,7 +360,7 @@ fn executeProgramDefinitionValidation(
         canonical.ProgramDefinitionValidationRequest,
         runtime.allocator(),
         input,
-        .{},
+        .{ .max_collection_items = 100_000 },
     );
     defer request.deinit();
     if (request.value.schemaVersion != program_planning.schema_version) {
@@ -365,6 +369,19 @@ fn executeProgramDefinitionValidation(
     var arena = std.heap.ArenaAllocator.init(runtime.allocator());
     defer arena.deinit();
     const allocator = arena.allocator();
+    if (program_compiler.isAuthored(request.value.definition)) {
+        const result = program_compiler.compile(allocator, request.value.definition) catch |err|
+            return mapProgramCompilerError(err);
+        const validation: canonical.ProgramDefinitionValidationResult = switch (result) {
+            .invalid => |issue| .{ .valid = false, .issues = &.{issue} },
+            .compiled => |compiled| .{
+                .valid = true,
+                .issues = &.{},
+                .normalizedDefinition = compiled.document,
+            },
+        };
+        return encodeOwned(runtime, validation, out);
+    }
     const definition = try translateProgramDefinition(allocator, request.value.definition);
     const domain_issues = allocator.alloc(program_planning.Issue, 128) catch
         return error.OutOfMemory;
@@ -386,7 +403,7 @@ fn executeProgramInstantiation(
         canonical.ProgramInstantiationRequest,
         runtime.allocator(),
         input,
-        .{},
+        .{ .max_collection_items = 100_000 },
     );
     defer request.deinit();
     if (request.value.schemaVersion != program_planning.schema_version) {
@@ -395,6 +412,11 @@ fn executeProgramInstantiation(
     var arena = std.heap.ArenaAllocator.init(runtime.allocator());
     defer arena.deinit();
     const allocator = arena.allocator();
+    if (program_compiler.isAuthored(request.value.definition)) {
+        const saved = program_compiler.instantiate(allocator, request.value) catch |err|
+            return mapProgramCompilerError(err);
+        return encodeOwned(runtime, saved, out);
+    }
     const definition = try translateProgramDefinition(allocator, request.value.definition);
     var issue_storage: [128]program_planning.Issue = undefined;
     const issues = program_planning.validateDefinition(definition, &issue_storage) catch
@@ -426,6 +448,41 @@ fn executeProgramInstantiation(
             .strategyState = request.value.strategyState,
         },
     }, out);
+}
+
+fn mapProgramCompilerError(err: anyerror) ExecuteError {
+    return switch (err) {
+        error.OutputLimitReached => error.OutputLimitReached,
+        error.OutOfMemory => error.OutOfMemory,
+        error.UnsupportedVersion => error.UnsupportedVersion,
+        else => error.InvalidRequest,
+    };
+}
+
+fn executeProgramPreparation(
+    runtime: *Runtime,
+    input: []const u8,
+    out: *OwnedBuffer,
+) ExecuteError!void {
+    const request = try canonical_json.decodeValue(
+        program_compiler.Prepare,
+        runtime.allocator(),
+        input,
+        .{ .max_collection_items = 100_000 },
+    );
+    defer request.deinit();
+    if (request.value.schemaVersion != 1) return error.UnsupportedVersion;
+    var arena = std.heap.ArenaAllocator.init(runtime.allocator());
+    defer arena.deinit();
+    const prepared = program_compiler.prepare(arena.allocator(), request.value) catch |err|
+        return mapProgramCompilerError(err);
+    // The adaptive wire contract includes explicit nulls for phase provenance
+    // and other optional values, including fields with no decoding default.
+    const bytes = try runtime.allocator().alloc(u8, max_result_bytes);
+    errdefer runtime.allocator().free(bytes);
+    var writer = std.Io.Writer.fixed(bytes);
+    std.json.Stringify.value(prepared, .{}, &writer) catch return error.OutputLimitReached;
+    out.* = .{ .data = bytes.ptr, .len = writer.buffered().len, .capacity = bytes.len };
 }
 
 fn executePlannedSessionResolution(
@@ -925,6 +982,8 @@ fn translateProgramDefinition(
     allocator: std.mem.Allocator,
     source: canonical.ProgramDefinitionDocument,
 ) ExecuteError!program_planning.ProgramDefinition {
+    // Legacy resolution and advancement cannot enforce declarative policies.
+    if (program_compiler.isAuthored(source)) return error.InvalidRequest;
     if (source.schemaVersion != program_planning.schema_version) {
         return error.UnsupportedVersion;
     }
@@ -2545,11 +2604,6 @@ fn translateAthleteProfile(allocator: std.mem.Allocator, value: canonical.Athlet
     };
 }
 
-fn translateGoal(value: canonical.Goal) ExecuteError!athlete_profile.Goal {
-    const family: athlete_profile.GoalFamily = if (std.mem.eql(u8, value.id, "hypertrophy")) .hypertrophy else if (std.mem.eql(u8, value.id, "strength")) .strength else if (std.mem.eql(u8, value.id, "general-fitness")) .general_fitness else if (std.mem.eql(u8, value.id, "muscular-endurance")) .muscular_endurance else if (std.mem.eql(u8, value.id, "powerlifting-practice")) .powerlifting_practice else if (std.mem.eql(u8, value.id, "limited-equipment")) .limited_equipment else if (std.mem.eql(u8, value.id, "maintenance")) .maintenance else .{ .custom = value.id };
-    return .{ .family = family, .weight = value.weight };
-}
-
 fn translateRestrictions(allocator: std.mem.Allocator, values: []const canonical.Restriction) ExecuteError![]const athlete_profile.Restriction {
     const translated = allocator.alloc(athlete_profile.Restriction, values.len) catch return error.OutOfMemory;
     for (values, translated) |source, *target| target.* = .{ .id = source.id, .target_kind = @enumFromInt(@intFromEnum(source.targetKind)), .target_id = source.targetId };
@@ -2560,31 +2614,6 @@ fn translatePreferences(allocator: std.mem.Allocator, values: []const canonical.
     const translated = allocator.alloc(athlete_profile.Preference, values.len) catch return error.OutOfMemory;
     for (values, translated) |source, *target| target.* = .{ .target_kind = @enumFromInt(@intFromEnum(source.targetKind)), .target_id = source.targetId, .level = @enumFromInt(@intFromEnum(source.level)) };
     return translated;
-}
-
-fn translateGoalSet(allocator: std.mem.Allocator, value: canonical.GoalSet) ExecuteError!athlete_profile.GoalSet {
-    const items = value.requirements orelse &.{};
-    if (value.secondary.len > athlete_profile.max_items or items.len > athlete_profile.max_items)
-        return error.InvalidRequest;
-    const secondary = try allocator.alloc(athlete_profile.Goal, value.secondary.len);
-    for (value.secondary, secondary) |goal, *target| target.* = try translateGoal(goal);
-    const requirements = try allocator.alloc(athlete_profile.GoalRequirement, items.len);
-    for (items, requirements) |item, *target| target.* = .{
-        .slot_id = item.slotId,
-        .kind = @enumFromInt(@intFromEnum(item.kind)),
-        .minimum_sets = item.minimumSets,
-        .maximum_sets = item.maximumSets,
-        .exercise_id = item.exerciseId,
-        .weight = item.weight,
-    };
-    return .{
-        .primary = if (value.primary) |goal| try translateGoal(goal) else null,
-        .secondary = secondary,
-        .body_composition_objective = value.bodyCompositionObjective,
-        .equipment_mode = if (value.equipmentMode) |mode| @enumFromInt(@intFromEnum(mode)) else null,
-        .target_minutes = value.targetMinutes,
-        .requirements = requirements,
-    };
 }
 
 fn translateProgramContext(allocator: std.mem.Allocator, value: canonical.ProgramTrainingContext) ExecuteError!athlete_profile.ProgramContext {
@@ -3456,4 +3485,46 @@ test "C ABI supports independent runtimes" {
     try std.testing.expectEqual(Status.insufficient_output, caudex_runtime_execute(first, input.ptr, input.len, null, 0, &first_required));
     try std.testing.expectEqual(Status.insufficient_output, caudex_runtime_execute(second, input.ptr, input.len, null, 0, &second_required));
     try std.testing.expectEqual(first_required, second_required);
+}
+
+test "declarative program validation localizes invalid schedules and pins normalized input" {
+    const t = std.testing;
+    var runtime: Runtime = .{ .debug_allocator = .init };
+    defer _ = runtime.debug_allocator.deinit();
+    const request_prefix =
+        \\{"schemaVersion":1,"operation":"validateProgramDefinition","payload":{"definition":{
+        \\  "id":"program","version":"1","displayName":"Program","configurationFingerprint":"auto",
+        \\  "strategy":{"id":"caudex.declarative","configVersion":1,"config":{}},
+        \\  "authoring":{"catalogId":"exercise-catalog","catalogVersion":1,
+        \\    "defaultPolicy":{"config":{"family":"rep_increment","mode":"bodyweight"}}},
+        \\  "blocks":[{"id":"block","microcycleCount":1,
+        \\    "sessionRoles":[{"id":"day","items":[{"fixed":{"id":"main","exerciseId":"pushup"}}]}],
+        \\    "schedule":{"rotation":{"roleIds":[
+    ;
+    const suffix = "]}}}]}}}";
+    for ([_][]const u8{ "\"missing\"", "\"day\"" }, 0..) |role, i| {
+        const request = try std.mem.concat(t.allocator, u8, &.{ request_prefix, role, suffix });
+        defer t.allocator.free(request);
+        var out: OwnedBuffer = .{};
+        defer if (out.data) |data| runtime.allocator().free(data[0..out.capacity]);
+        try executeDispatch(&runtime, request, &out);
+        const parsed = try canonical_json.decodeValue(
+            canonical.ProgramDefinitionValidationResult,
+            t.allocator,
+            out.data.?[0..out.len],
+            .{},
+        );
+        defer parsed.deinit();
+        const result = parsed.value;
+        if (i == 0) {
+            try t.expect(!result.valid);
+            try t.expectEqualStrings("/definition/blocks/0/schedule/rotation/roleIds/0", result.issues[0].path);
+            try t.expect(result.normalizedDefinition == null);
+        } else {
+            try t.expect(result.valid);
+            const document = result.normalizedDefinition.?;
+            try t.expect(!std.mem.eql(u8, "auto", document.configurationFingerprint));
+            try t.expectError(error.InvalidRequest, translateProgramDefinition(t.allocator, document));
+        }
+    }
 }

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 
 const graph = spawnSync("zig", ["run", "--global-cache-dir", ".zig-cache/global", "--dep", "caudex",
-  "-Mroot=tools/dev/adaptation_types.zig", "-Mcaudex=src/root.zig"], { encoding: "utf8" });
+  "-Mroot=tools/dev/adaptation_types.zig", "-Mcaudex=src/root.zig"], { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 });
 if (graph.status !== 0) throw new Error(graph.stderr);
 const nodes = new Map(graph.stderr.trim().split("\n").map(line => {
   const [key, ...data] = line.split("\t");
@@ -65,6 +65,16 @@ function describe(key, path) {
   return reference;
 }
 const oneOf = ["Request", "Response"].map(key => describe("adaptive_workflow." + key)[0]);
+// These canonical operations share the adaptive type graph, but have their own
+// execution envelopes. They are definitions, never adaptVolume alternatives.
+for (const root of [
+  "canonical.ProgramDefinitionValidationRequest",
+  "canonical.ProgramDefinitionValidationResult",
+  "canonical.ProgramInstantiationRequest",
+  "programs.compiler.Saved",
+  "programs.compiler.Prepare",
+  "programs.compiler.Prepared",
+]) describe(root);
 // Narrow structural bounds where the domain contract is stricter than the
 // general wire collection limit. Output-only contribution rows use their own limit.
 for (const [name, fields] of Object.entries({
@@ -84,6 +94,23 @@ for (const [name, fields] of Object.entries({
   AdaptiveAthleteProfileGoalSources: { requirements: 128 },
   AdaptiveCanonicalGoalSources: { requirements: 128 },
   AdaptiveProgramsGoalsIntent: { decisions: 16, configured_slots: 16, preserved_slots: 16 },
+  AdaptiveCanonicalProgramDefinitionDocument: { blocks: 32 },
+  AdaptiveCanonicalProgramBlockDefinition: { sessionRoles: 64, musclePriorities: 16 },
+  AdaptiveCanonicalProgramSessionRoleDefinition: { items: 16, musclePriorities: 16 },
+  AdaptiveCanonicalProgramItemOrdering: { beforeItemIds: 16, afterItemIds: 16 },
+  AdaptiveCanonicalProgramAuthoring: { pools: 32, muscleTargets: 128 },
+  AdaptiveCanonicalProgramNamedPool: { exerciseIds: 32 },
+  AdaptiveCanonicalProgramExercisePool: { exerciseIds: 32, exerciseFamilyIds: 32 },
+  AdaptiveCanonicalProgramSlotRequirements: {
+    targetMuscleIds: 32, movementPatternIds: 32, exerciseFamilyIds: 32,
+    requiredExerciseIds: 32, excludedExerciseIds: 32, requiredEquipmentIds: 32,
+  },
+  AdaptiveCanonicalProgramScheduleRotation: { roleIds: 366 },
+  AdaptiveCanonicalProgramScheduleFixedWeekdays: { entries: 7 },
+  AdaptiveCanonicalProgramScheduleExplicitDates: { entries: 366 },
+  AdaptiveCanonicalProgramScheduleFrequencyTargeted: { roleIds: 366 },
+  AdaptiveCanonicalProgramScheduleHybrid: { roleIds: 366, preferredWeekdays: 7 },
+  AdaptiveProgramsCompilerPrepare: { durations: 64 },
   AdaptiveProgramsLibraryInstantiate: { available_equipment_ids: 64 },
   AdaptiveProgramsLibraryPrepare: { observations: 512 },
   AdaptiveProgramsLibrarySnapshot: { equipment_ids: 64, focus: 7 },
@@ -127,6 +154,22 @@ const observation = defs.AdaptiveAthleteProfileCapabilityObservation.properties;
 observation.observed_at = defs.AdaptivePrimitivesTimestamp.properties.bytes;
 observation.id = defs.AdaptivePrimitivesId.properties.bytes;
 observation.exercise_id.anyOf[0] = observation.id;
+for (const name of [
+  "AdaptiveCanonicalProgramDefinitionDocument", "AdaptiveCanonicalProgramDefinitionValidationRequest",
+  "AdaptiveCanonicalProgramDefinitionValidationResult", "AdaptiveCanonicalProgramInstantiationRequest",
+  "AdaptiveProgramsCompilerPrepare",
+]) defs[name].properties.schemaVersion = { const: 1 };
+const budget = defs.AdaptiveCanonicalProgramAdaptiveBudget.properties;
+for (const field of [budget.minimumSets, budget.maximumSets]) Object.assign(field, { minimum: 1, maximum: 64 });
+budget.minutesPerSet.minimum = 1;
+const authoring = defs.AdaptiveCanonicalProgramAuthoring.properties;
+authoring.policyVersion = { const: 1 };
+authoring.catalogVersion.minimum = 1;
+authoring.catalogId = defs.AdaptivePrimitivesId.properties.bytes;
+defs.AdaptiveCanonicalProgramBlockDefinition.properties.microcycleCount.minimum = 1;
+defs.AdaptiveCanonicalProgramMuscleTarget.properties.desiredExposures.minimum = 1;
+Object.assign(defs.AdaptiveCanonicalProgramDeload.properties.setCeiling, { minimum: 1, maximum: 32 });
+defs.AdaptiveCanonicalProgramDeload.properties.targetRir.anyOf[0].maximum = 10;
 defs.AdaptiveConfig.properties.version = { const: 1 };
 defs.AdaptiveProgramsMesocycleProvenance.properties.version = { const: 1 };
 defs.AdaptiveProgramsMesocyclePolicy.properties.version = { const: 1 };
@@ -136,6 +179,10 @@ for (const name of [
   "AdaptiveProgramsLifecycleProgramState",
 ]) defs[name].properties.schema_version = { const: 1 };
 for (const [name, field] of [
+  ["AdaptiveCanonicalProgramDefinitionDocument", "blocks"],
+  ["AdaptiveCanonicalProgramBlockDefinition", "sessionRoles"],
+  ["AdaptiveCanonicalProgramSessionRoleDefinition", "items"],
+  ["AdaptiveCanonicalProgramNamedPool", "exerciseIds"],
   ["AdaptiveProgramsDefinitionProgramDefinition", "blocks"],
   ["AdaptiveProgramsDefinitionProgramBlockDefinition", "roles"],
   ["AdaptiveProgramsDefinitionRole", "items"],

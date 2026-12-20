@@ -14,6 +14,10 @@ The [preference review](preferences.md) operation is available as
 `caudex.reviewPreferences` and `caudex.runtime.reviewPreferences`.
 Pass accepted records to selection in `context.preferenceReview`.
 
+The [declarative compiler](declarative-programs.md) uses
+`validateProgramDefinition`, `instantiateProgram` and `prepareProgram`.
+Pass the returned `compose` request to `adaptVolume`.
+
 Use [program_library](program-library.md) through `adaptVolume` v1 for preset discovery and instantiation.
 
 Adaptive `compose` supports [multiple goals](goals.md) with optional

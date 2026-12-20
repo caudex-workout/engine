@@ -83,6 +83,43 @@ Pass the prepared inputs to `evaluate` and inspect `result.proposal` before call
 `compose` to compare requested credit with actual prescriptions. No call
 updates the host's program, tracking record, or progression state.
 
+## Declarative programs
+
+Use `caudex.validateProgramDefinition`, `caudex.instantiateProgram` and
+`caudex.prepareProgram` to run an authored document through the WASM
+compiler. The same methods are available on `caudex.runtime`. The separate
+package-level `instantiateProgram` helper retains its existing TypeScript
+program format.
+
+Start with a versioned `AdaptiveCanonicalProgramDefinitionDocument`. Set
+`strategy` to `{ id: "caudex.declarative", configVersion: 1, config: {} }`,
+use `configurationFingerprint: "auto"` on first validation, and pin the
+catalog ID and version in `authoring`. The canonical schema exposes
+`$defs.programDefinitionDocument`. The adaptation schema also includes
+`$defs.AdaptiveProgramsCompilerSaved` and `$defs.AdaptiveProgramsCompilerPrepare`.
+
+```ts
+const check = caudex.validateProgramDefinition({ definition });
+if (!check.valid || !check.normalizedDefinition) {
+  throw new Error(JSON.stringify(check.issues));
+}
+const saved = caudex.instantiateProgram({
+  definition: check.normalizedDefinition,
+  instanceId: "run-1", athleteId: "athlete-1", lifecycle: "active", configuration: {},
+});
+const { compose, on_completion } = caudex.prepareProgram({
+  saved, catalogId, catalogVersion, snapshot, constraints,
+});
+const { result } = caudex.adaptVolume({ version: 1, operation: { compose } });
+```
+
+Persist `saved` intact. Supply today's catalog and timestamp in `snapshot`
+and available equipment in `constraints`. Validation issues point to
+document fields. A missing piece of equipment can instead produce an
+`unsatisfiable` planning result. Apply `on_completion` only after matching the
+completed occurrence and expected revision. These calls use safe integer
+numbers, and protocol or stale-snapshot failures throw `CaudexRuntimeError`.
+
 ## First-party programs
 
 Use the `program_library` operation with the same adaptive runtime. The

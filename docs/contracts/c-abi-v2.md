@@ -54,6 +54,11 @@ resolved intent contains the existing `ProgramPlan`, so it can be passed to
 `recommendProgram` without another planning-specific recommendation entry
 point.
 
+For [declarative definitions](declarative-programs.md), validation returns
+a normalized document and instantiation returns its pinned snapshot.
+`prepareProgram` resolves that snapshot to an adaptive composition request
+and a proposed completion transition.
+
 `reviewPreferences` takes a [scoped history payload](preferences.md) and returns
 evidence and optional proposal and rejection records. Selection and substitution
 accept host-approved records in `context.preferenceReview`.

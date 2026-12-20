@@ -123,6 +123,7 @@ const canonical_operations = [_][]const u8{
     "evaluateProgram",
     "validateProgramDefinition",
     "instantiateProgram",
+    "prepareProgram",
     "resolvePlannedSession",
     "proposeProgramAdvancement",
     "adaptVolume",
