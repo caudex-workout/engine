@@ -2,6 +2,8 @@ const std = @import("std");
 const canonical = @import("canonical.zig");
 const primitives = @import("primitives.zig");
 
+pub const inventory = @import("inventory.zig");
+
 pub const RoundingMode = enum {
     nearest,
     up,
@@ -101,4 +103,8 @@ test "load rounding rejects incompatible quantum units" {
             .quantum = .{ .amount = "2.5", .unit = "kg" },
         }),
     );
+}
+
+test {
+    _ = inventory;
 }

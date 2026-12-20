@@ -2,6 +2,7 @@ const std = @import("std");
 const canonical = @import("canonical.zig");
 const diagnostics = @import("diagnostics.zig");
 const history_helpers = @import("history.zig");
+const equipment = @import("equipment.zig");
 const load_math = @import("load_math.zig");
 const primitives = @import("primitives.zig");
 const training = @import("training.zig");
@@ -245,6 +246,7 @@ pub const RecommendationDecision = enum {
     failure_held,
     failure_regressed,
     insufficient_sets_held,
+    equipment_held,
 };
 
 pub const DecisionExplanation = struct {
@@ -308,6 +310,27 @@ pub fn evaluatePerformance(
     completed_workout: *const training.CompletedWorkout,
     buffers: EvaluationBuffers,
 ) EvaluationError!Evaluation {
+    return evaluateInternal(config, current_state, completed_workout, buffers, null);
+}
+
+/// Evaluate with the same inventory used to prescribe this progression lane.
+pub fn evaluatePerformanceWithEquipment(
+    config: Config,
+    current_state: ?State,
+    completed_workout: *const training.CompletedWorkout,
+    buffers: EvaluationBuffers,
+    constraint: equipment.Constraint,
+) !Evaluation {
+    return evaluateInternal(config, current_state, completed_workout, buffers, constraint);
+}
+
+fn evaluateInternal(
+    config: Config,
+    current_state: ?State,
+    completed_workout: *const training.CompletedWorkout,
+    buffers: EvaluationBuffers,
+    constraint: anytype,
+) !Evaluation {
     var validation_storage: [64]canonical.ValidationIssue = undefined;
     var validation_issues: diagnostics.IssueWriter = .init(&validation_storage);
     validateConfig(config, &validation_issues) catch return error.InvalidConfig;
@@ -347,12 +370,16 @@ pub fn evaluatePerformance(
         if (evaluation_len == buffers.exercise_evaluations.len) {
             return error.OutputLimitReached;
         }
-        const recommendation = try recommendExercise(
-            config,
-            current_state,
-            history,
-            completed_exercise.exercise_id,
-        );
+        const recommendation = if (@TypeOf(constraint) == @TypeOf(null))
+            try recommendExercise(config, current_state, history, completed_exercise.exercise_id)
+        else
+            (try recommendExerciseWithEquipment(
+                config,
+                current_state,
+                history,
+                completed_exercise.exercise_id,
+                constraint,
+            )).prescription;
         const outcome = outcomeFor(recommendation.decision);
         buffers.exercise_evaluations[evaluation_len] = .{
             .exercise_id = completed_exercise.exercise_id.bytes,
@@ -417,6 +444,7 @@ fn outcomeFor(decision: RecommendationDecision) []const u8 {
         .partial_held,
         .failure_held,
         .insufficient_sets_held,
+        .equipment_held,
         => "held",
     };
 }
@@ -454,12 +482,14 @@ pub fn recommendExerciseWithConstraints(
     exercise_id: primitives.Id,
     constraints: RecommendationConstraints,
 ) RecommendationError!Recommendation {
-    var recommendation = try recommendExerciseUnconstrained(
-        config,
-        state,
-        history,
-        exercise_id,
-    );
+    const input = try prepare(config, state, history, exercise_id);
+    var recommendation = try requested(input, try input.evidence(input.state_load));
+    switch (recommendation.decision) {
+        .initial, .state_without_history, .load_advanced, .partial_regressed, .failure_regressed => {
+            recommendation.load = try roundLoad(recommendation.load, input.resolved.rounding);
+        },
+        else => {},
+    }
     if (constraints.max_working_sets) |limit| {
         if (limit == 0) return error.InvalidConfig;
         if (limit < recommendation.working_sets) {
@@ -474,12 +504,70 @@ pub fn recommendExerciseWithConstraints(
     return recommendation;
 }
 
-fn recommendExerciseUnconstrained(
+pub const EquippedRecommendation = struct {
+    prescription: Recommendation,
+    decision: equipment.Decision,
+};
+
+/// Resolve the unrounded progression target once against finite inventory.
+/// A repetition reset requires a real change in the intended direction.
+pub fn recommendExerciseWithEquipment(
     config: Config,
     state: ?State,
     history: training.HistorySnapshot,
     exercise_id: primitives.Id,
-) RecommendationError!Recommendation {
+    constraint: equipment.Constraint,
+) !EquippedRecommendation {
+    if (constraint.inventory.semantics == .assistance) return error.InvalidInventory;
+    const input = try prepare(config, state, history, exercise_id);
+    // The incoming state may predate the inventory. Completed sets can carry
+    // its realized load instead of the original, unattainable state load.
+    const prior = if (input.performance != null and input.state_load != null) blk: {
+        const realized = try constraint.resolve(input.state_load.?);
+        break :blk input.evidence(realized.solution.effective) catch |err| switch (err) {
+            // History can also predate an inventory change.
+            error.InvalidHistory => try input.evidence(input.state_load),
+            else => return err,
+        };
+    } else try input.evidence(input.state_load);
+    var prescription = try requested(input, prior);
+    var decision = try constraint.resolve(prescription.load);
+    prescription.load = decision.solution.effective;
+    if (prior) |evidence| {
+        const blocked = switch (prescription.decision) {
+            .load_advanced => !decimalGreaterThan(prescription.load.value, evidence.load.value),
+            .partial_regressed, .failure_regressed => !decimalGreaterThan(evidence.load.value, prescription.load.value),
+            else => false,
+        };
+        if (blocked) {
+            if (decision.reason != .ceiling) decision.reason = .progress_blocked;
+            prescription.decision = .equipment_held;
+            prescription.explanation = explanationFor(.equipment_held);
+            prescription.repetitions = evidence.target_repetitions;
+        }
+    }
+    return .{ .prescription = prescription, .decision = decision };
+}
+
+const Prepared = struct {
+    resolved: ResolvedConfig,
+    initial_load: primitives.Measurement,
+    state_entry: ?*const ExerciseState,
+    state_load: ?primitives.Measurement,
+    performance: ?*const training.CompletedExercise,
+
+    fn evidence(self: Prepared, load: ?primitives.Measurement) RecommendationError!?PriorPerformance {
+        const exercise = self.performance orelse return null;
+        return analyzePerformance(exercise, self.state_entry, load, self.resolved);
+    }
+};
+
+fn prepare(
+    config: Config,
+    state: ?State,
+    history: training.HistorySnapshot,
+    exercise_id: primitives.Id,
+) RecommendationError!Prepared {
     var validation_storage: [64]canonical.ValidationIssue = undefined;
     var validation_issues: diagnostics.IssueWriter = .init(&validation_storage);
     validateConfig(config, &validation_issues) catch return error.InvalidConfig;
@@ -501,18 +589,21 @@ fn recommendExerciseUnconstrained(
     else
         null;
     const performance = history_helpers.lastCompletedExercise(history, exercise_id);
-    const prior = if (performance) |value|
-        try analyzePerformance(value.exercise, state_entry, state_load, resolved)
-    else
-        null;
+    return .{
+        .resolved = resolved,
+        .initial_load = initial_load,
+        .state_entry = state_entry,
+        .state_load = state_load,
+        .performance = if (performance) |value| value.exercise else null,
+    };
+}
 
+fn requested(input: Prepared, prior: ?PriorPerformance) RecommendationError!Recommendation {
+    const resolved = input.resolved;
+    const state_entry = input.state_entry;
     if (prior == null) {
-        const load = try roundLoad(
-            state_load orelse initial_load,
-            resolved.rounding,
-        );
         return .{
-            .load = load,
+            .load = input.state_load orelse input.initial_load,
             .repetitions = if (state_entry) |entry|
                 entry.targetRepetitions
             else
@@ -540,10 +631,7 @@ fn recommendExerciseUnconstrained(
                 increment.value,
             ) catch return error.Overflow;
             return recommendationWith(
-                try roundLoad(
-                    .{ .value = advanced, .unit = evidence.load.unit },
-                    resolved.rounding,
-                ),
+                .{ .value = advanced, .unit = evidence.load.unit },
                 resolved.repRange.min,
                 resolved.workingSets,
                 .load_advanced,
@@ -703,7 +791,7 @@ fn applyFailureAction(
         primitives.Decimal.subtract(load.value, regression.value) catch
             return error.Overflow;
     return recommendationWith(
-        try roundLoad(.{ .value = regressed, .unit = load.unit }, resolved.rounding),
+        .{ .value = regressed, .unit = load.unit },
         resolved.repRange.min,
         resolved.workingSets,
         regress_decision,
@@ -766,6 +854,11 @@ fn explanationFor(decision: RecommendationDecision) DecisionExplanation {
             .code = "load.regressed.failed_completion",
             .summary = "Failed completion applied the configured regression.",
             .rule_id = "double-progression.failure-regress",
+        },
+        .equipment_held => .{
+            .code = "load.held.equipment_limit",
+            .summary = "Equipment blocked the intended load change. The repetition target was retained.",
+            .rule_id = "double-progression.equipment-hold",
         },
         .insufficient_sets_held => .{
             .code = "load.held.insufficient_successful_sets",
@@ -1419,4 +1512,90 @@ test "re-evaluation is deterministic and proposed state round-trips" {
         first.next_state.data.exercises[0].load.amount,
         reparsed.value.data.exercises[0].load.amount,
     );
+}
+
+test "fixed pairs hold repetitions and realized state across repeated progression attempts" {
+    const constraint = equipment.Constraint{ .inventory = .{
+        .semantics = .per_hand,
+        .equipment = .{ .dumbbells = &.{
+            .{ .weight = .{ .value = .{ .mantissa = 45, .scale = 0 }, .unit = .lb }, .count = 2 },
+            .{ .weight = .{ .value = .{ .mantissa = 50, .scale = 0 }, .unit = .lb }, .count = 1 },
+            .{ .weight = .{ .value = .{ .mantissa = 60, .scale = 0 }, .unit = .lb }, .count = 2 },
+        } },
+    } };
+    var config = validConfig(&.{});
+    config.rounding.quantum.amount = "30";
+    var performance: TestPerformance = undefined;
+    try performance.init(.completed, 45, 12, 12, .lb);
+    const first = try recommendExerciseWithEquipment(
+        config,
+        null,
+        performance.history(),
+        try .parse("squat"),
+        constraint,
+    );
+    try std.testing.expectEqual(.equipment_held, first.prescription.decision);
+    try std.testing.expectEqual(.progress_blocked, first.decision.reason);
+    try std.testing.expectEqual(50, first.decision.requested.value.mantissa);
+    try std.testing.expectEqual(12, first.prescription.repetitions);
+
+    var states: [2][1]ExerciseState = undefined;
+    var amounts: [2][64]u8 = undefined;
+    var evaluations: [1]ExerciseEvaluation = undefined;
+    var state: ?State = null;
+    for (&states, &amounts) |*next, *amount| {
+        const result = try evaluatePerformanceWithEquipment(config, state, &performance.workout[0], .{
+            .state_exercises = next,
+            .exercise_evaluations = &evaluations,
+            .load_amounts = amount,
+        }, constraint);
+        try std.testing.expectEqualStrings("held", result.outcome);
+        try std.testing.expectEqualStrings("45", next[0].load.amount);
+        try std.testing.expectEqual(12, next[0].targetRepetitions);
+        state = result.next_state;
+    }
+}
+
+test "double progression starts from the realized state and preserves a hard ceiling" {
+    const constraint = equipment.Constraint{
+        .inventory = .{
+            .semantics = .total,
+            .equipment = .{ .machine = .{
+                .start = .{ .value = .{ .mantissa = 45, .scale = 0 }, .unit = .lb },
+                .increment = .{ .value = .{ .mantissa = 5, .scale = 0 }, .unit = .lb },
+                .steps = 2,
+            } },
+        },
+    };
+    const state = State{ .schemaVersion = 1, .data = .{ .exercises = &.{.{
+        .exerciseId = "squat",
+        .load = .{ .amount = "47", .unit = "lb" },
+        .targetRepetitions = 12,
+    }} } };
+    const config = validConfig(&.{});
+    const id = try primitives.Id.parse("squat");
+    var performance: TestPerformance = undefined;
+    try performance.init(.completed, 45, 12, 12, .lb);
+    const advanced = try recommendExerciseWithEquipment(
+        config,
+        state,
+        performance.history(),
+        id,
+        constraint,
+    );
+    try std.testing.expectEqual(.load_advanced, advanced.prescription.decision);
+    try std.testing.expectEqual(50, advanced.prescription.load.value.mantissa);
+    try std.testing.expectEqual(8, advanced.prescription.repetitions);
+    var capped = constraint;
+    capped.ceiling = .{ .value = .{ .mantissa = 48, .scale = 0 }, .unit = .lb };
+    const held = try recommendExerciseWithEquipment(config, state, performance.history(), id, capped);
+    try std.testing.expectEqual(.ceiling, held.decision.reason);
+    try std.testing.expectEqual(.equipment_held, held.prescription.decision);
+    try std.testing.expectEqual(45, held.prescription.load.value.mantissa);
+    try std.testing.expectEqual(12, held.prescription.repetitions);
+
+    try performance.init(.failed, 45, 0, 12, .lb);
+    const at_floor = try recommendExerciseWithEquipment(config, state, performance.history(), id, constraint);
+    try std.testing.expectEqual(.equipment_held, at_floor.prescription.decision);
+    try std.testing.expectEqual(12, at_floor.prescription.repetitions);
 }

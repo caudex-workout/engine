@@ -17,6 +17,12 @@ and releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Add [finite equipment inventories](docs/contracts/exercise-policy.md#finite-equipment-in-zig)
+  for Zig prescriptions, evaluation and warmups. Equipped sessions use the
+  new `caudex.fixed-session.equipped` strategy. Existing methods and saved
+  states retain their versions. Exhaustive Zig switches over
+  `double_progression.RecommendationDecision` must handle `.equipment_held`.
+
 - Add [ordered session execution](docs/contracts/workflows-v1.md#ordered-execution-in-zig)
   to the Zig composer and workflows. Generate movement ramps, schedule
   grouped sets with overlapping recovery, check duration and credit, and

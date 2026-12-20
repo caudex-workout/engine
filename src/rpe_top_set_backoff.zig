@@ -2,6 +2,7 @@ const std = @import("std");
 const canonical = @import("canonical.zig");
 const diagnostics = @import("diagnostics.zig");
 const history_helpers = @import("history.zig");
+const equipment = @import("equipment.zig");
 const load_math = @import("load_math.zig");
 const primitives = @import("primitives.zig");
 const training = @import("training.zig");
@@ -148,6 +149,38 @@ pub fn recommendTopSet(
     history: training.HistorySnapshot,
     exercise_id: primitives.Id,
 ) RecommendationError!TopSetRecommendation {
+    var prescription = try requestedTopSet(config, state, history, exercise_id);
+    prescription.load = try roundLoad(prescription.load, config.rounding);
+    return prescription;
+}
+
+pub const EquippedTopSet = struct {
+    prescription: TopSetRecommendation,
+    decision: equipment.Decision,
+};
+
+/// The model estimate is independent of the currently available equipment.
+/// Only the working load is constrained by the supplied inventory.
+pub fn recommendTopSetWithEquipment(
+    config: Config,
+    state: ?State,
+    history: training.HistorySnapshot,
+    exercise_id: primitives.Id,
+    constraint: equipment.Constraint,
+) !EquippedTopSet {
+    if (constraint.inventory.semantics == .assistance) return error.InvalidInventory;
+    var prescription = try requestedTopSet(config, state, history, exercise_id);
+    const decision = try constraint.resolve(prescription.load);
+    prescription.load = decision.solution.effective;
+    return .{ .prescription = prescription, .decision = decision };
+}
+
+fn requestedTopSet(
+    config: Config,
+    state: ?State,
+    history: training.HistorySnapshot,
+    exercise_id: primitives.Id,
+) RecommendationError!TopSetRecommendation {
     var validation_storage: [64]canonical.ValidationIssue = undefined;
     var validation_issues: diagnostics.IssueWriter = .init(&validation_storage);
     validateConfig(config, &validation_issues) catch return error.InvalidConfig;
@@ -187,10 +220,9 @@ pub fn recommendTopSet(
         config.topSetRepetitions,
         target_rpe,
     );
-    const load = try roundLoad(unrounded_load, config.rounding);
 
     return .{
-        .load = load,
+        .load = unrounded_load,
         .repetitions = config.topSetRepetitions,
         .target_rpe = target_rpe,
         .estimated_one_rep_max = estimate,
@@ -203,6 +235,34 @@ pub fn recommendTopSet(
 
 /// Derives all backoff sets from the explicitly configured calculation base.
 pub fn recommendBackoffs(
+    config: Config,
+    top_set: TopSetRecommendation,
+) RecommendationError!BackoffPrescription {
+    var prescription = try requestedBackoffs(config, top_set);
+    prescription.load = try roundLoad(prescription.load, config.rounding);
+    return prescription;
+}
+
+pub const EquippedBackoffs = struct {
+    prescription: BackoffPrescription,
+    decision: equipment.Decision,
+};
+
+/// Supply the realized top set so percentage-of-top prescriptions use the
+/// effective resistance rather than the requested or displayed load.
+pub fn recommendBackoffsWithEquipment(
+    config: Config,
+    top_set: TopSetRecommendation,
+    constraint: equipment.Constraint,
+) !EquippedBackoffs {
+    if (constraint.inventory.semantics == .assistance) return error.InvalidInventory;
+    var prescription = try requestedBackoffs(config, top_set);
+    const decision = try constraint.resolve(prescription.load);
+    prescription.load = decision.solution.effective;
+    return .{ .prescription = prescription, .decision = decision };
+}
+
+fn requestedBackoffs(
     config: Config,
     top_set: TopSetRecommendation,
 ) RecommendationError!BackoffPrescription {
@@ -219,7 +279,7 @@ pub fn recommendBackoffs(
         return error.InvalidConfig;
     const unrounded = try percentageOf(base, percentage);
     return .{
-        .load = try roundLoad(unrounded, config.rounding),
+        .load = unrounded,
         .repetitions = config.backoff.repetitions,
         .set_count = config.backoff.setCount,
         .calculation = config.backoff.calculation,
@@ -1463,4 +1523,29 @@ test "evaluation preserves unrelated state and is deterministic" {
         "315",
         state.data.exercises[0].estimatedOneRepMax.amount,
     );
+}
+
+test "equipment rounds once and derives backoffs from the realized top" {
+    const constraint = equipment.Constraint{ .inventory = .{
+        .semantics = .total,
+        .equipment = .{ .stack = .{ .selections = &.{
+            .{ .value = .{ .mantissa = 160, .scale = 0 }, .unit = .lb },
+            .{ .value = .{ .mantissa = 180, .scale = 0 }, .unit = .lb },
+            .{ .value = .{ .mantissa = 200, .scale = 0 }, .unit = .lb },
+        } } },
+    } };
+    var config = validConfig();
+    config.rounding.quantum.amount = "100";
+    const top = try recommendTopSetWithEquipment(config, null, .{}, try .parse("press"), constraint);
+    try expectDecimal("182.432", top.decision.requested.value);
+    try std.testing.expectEqual(.eq, try load_math.inventory.compare(
+        top.prescription.load,
+        .{ .value = .{ .mantissa = 180, .scale = 0 }, .unit = .lb },
+    ));
+    const backoff = try recommendBackoffsWithEquipment(config, top.prescription, constraint);
+    try expectDecimal("162.000", backoff.decision.requested.value);
+    try std.testing.expectEqual(.eq, try load_math.inventory.compare(
+        backoff.prescription.load,
+        .{ .value = .{ .mantissa = 160, .scale = 0 }, .unit = .lb },
+    ));
 }

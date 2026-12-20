@@ -168,12 +168,24 @@ pub fn compose(
     workspace: *planning.Workspace,
     history: training.HistorySnapshot,
 ) Error!Result {
-    const planned = programming.recommendPlannedSession(
+    return composeWithEquipment(backing_allocator, problem, options, workspace, history, &.{});
+}
+
+pub fn composeWithEquipment(
+    backing_allocator: std.mem.Allocator,
+    problem: model.PlanningProblem,
+    options: planning.SolveOptions,
+    workspace: *planning.Workspace,
+    history: training.HistorySnapshot,
+    bindings: []const programming.equipment.Binding,
+) Error!Result {
+    const planned = programming.recommendPlannedSessionWithEquipment(
         backing_allocator,
         problem,
         options,
         workspace,
         history,
+        bindings,
     ) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         else => .{ .invalid = .{ .code = @errorName(err) } },
@@ -221,7 +233,7 @@ pub fn composeIntent(
         };
     };
     defer workspace.deinit();
-    return compose(backing_allocator, problem, options, &workspace, history);
+    return composeWithEquipment(backing_allocator, problem, options, &workspace, history, context.load_equipment);
 }
 
 /// Applies an explicit composition policy to already-derived recovery state.

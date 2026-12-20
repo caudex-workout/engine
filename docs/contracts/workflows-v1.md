@@ -61,7 +61,14 @@ Heavy demand adds another three at 80%. Missing or nonpositive loads and
 bodyweight work use one unloaded primer. Existing leading warmups, earlier
 ramps for the same movement and explicitly warmed movements suppress
 redundant ramps. The original mass unit and exact decimal arithmetic apply.
-These targets make no claim about available equipment increments.
+Without an inventory these are nominal targets. With a
+[finite inventory](exercise-policy.md#finite-equipment-in-zig), each ramp
+uses the session snapshot. Select at most the requested external load.
+For assistance, select at least 150% and 120% of the working assistance
+instead, since greater assistance makes the primer easier. Omit impossible
+or duplicate ramp selections and check `plan.omitted_ramps`. Search
+exhaustion is an error. Each selected ramp exposes its requested, displayed
+and effective loads and any per-side plates through `step.ramp_load`.
 The default policy excludes warmup, mobility and cooldown kinds from credit.
 A custom policy can count them. If the budget or step bound is exceeded,
 drop optional mobility and cooldown together, then generated ramps. Never

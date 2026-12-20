@@ -16,6 +16,8 @@ pub const SessionContext = struct {
     /// Hard facts which are not strategy-specific. When a hypertrophy policy
     /// supplies equipment, it is the sole source of available equipment.
     constraints: model.SessionConstraints = .{},
+    /// Consumed by the composer after slot resolution, outside structural scoring.
+    load_equipment: []const @import("../equipment.zig").Binding = &.{},
     /// User preferences remain distinct from an adaptive slot's inline
     /// preferred set, which belongs to the program-correctness tier.
     exercise_preferences: []const ExercisePreference = &.{},

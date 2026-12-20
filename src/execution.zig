@@ -6,6 +6,8 @@ const p = @import("primitives.zig");
 const volume = @import("volume.zig");
 const training = @import("training.zig");
 const duration = @import("duration.zig");
+const equipment = @import("equipment.zig");
+const load_math = @import("load_math.zig");
 const Id = p.Id;
 pub const max_exercises = @import("programming.zig").max_exercises;
 pub const max_steps = 256;
@@ -72,6 +74,8 @@ pub const Step = struct {
     prescribed: Rest = .{ .recovery_seconds = 0 },
     overhead_seconds: u64 = 0,
     wait_seconds: u64 = 0,
+    /// Generated warmup selection, including displayed weight and plates.
+    ramp_load: ?*const equipment.Decision = null,
     start_seconds: u64 = 0,
     active_seconds: u32,
 };
@@ -189,15 +193,13 @@ fn rejection(group: Group, options: Options) ?Rejection {
     return null;
 }
 
-fn rampCount(source: c.SessionRecommendation, options: Options, i: usize) usize {
+fn rampCount(source: c.SessionRecommendation, options: Options, i: usize, prior_members: []const c.ExerciseRecommendation) usize {
     const config = options.exercises[i];
     if (config.demand == .none or config.locked or isWarmup(source.exercises[i].sets[0])) return 0;
     if (config.movement) |movement| {
         for (options.warmed_movements) |id| if (movement.eql(id)) return 0;
-        for (options.exercises[0..i], 0..) |prior, j| if (prior.movement) |id| {
-            const prepared = isWarmup(source.exercises[j].sets[0]) or
-                (prior.demand != .none and !prior.locked);
-            if (prepared and movement.eql(id)) return 0;
+        for (prior_members, 0..) |member, j| if (options.exercises[j].movement) |id| {
+            if (isWarmup(member.sets[0]) and movement.eql(id)) return 0;
         };
     }
     return if (config.demand == .heavy and !config.bodyweight) 2 else 1;
@@ -207,33 +209,53 @@ fn seconds(a: std.mem.Allocator, value: u64) !c.Measurement {
     return .{ .amount = try std.fmt.allocPrint(a, "{d}", .{value}), .unit = "s" };
 }
 
-fn expand(a: std.mem.Allocator, exercise: c.ExerciseRecommendation, config: Exercise, requested: usize) !c.ExerciseRecommendation {
+const Ramps = [2]?*const equipment.Decision;
+
+fn expand(a: std.mem.Allocator, exercise: c.ExerciseRecommendation, config: Exercise, requested: usize, ramps: *Ramps, grid: ?equipment.Constraint) !c.ExerciseRecommendation {
     if (requested == 0) return exercise;
-    var load: ?c.Measurement = null;
+    const assisted = grid != null and grid.?.inventory.semantics == .assistance;
+    const code = if (assisted) "assistance" else "load";
+    var load: ?p.Measurement = null;
     if (!config.bodyweight) for (exercise.sets[0].targetMetrics) |metric| {
-        if (!std.mem.eql(u8, metric.code, "load")) continue;
-        const unit = try p.Unit.parse(metric.value.unit);
-        if (unit.dimension() != .mass) return error.InvalidLoad;
-        const value = try p.Decimal.parse(metric.value.amount);
-        if (value.mantissa > 0) load = metric.value;
+        if (!std.mem.eql(u8, metric.code, code)) continue;
+        const weight = try load_math.parseMeasurement(metric.value);
+        if (weight.unit.dimension() != .mass) return error.InvalidLoad;
+        if (weight.value.mantissa > 0) load = weight;
         break;
     };
+    if (grid != null and load == null) return exercise;
     const count = if (load == null) 1 else requested;
     const sets = try a.alloc(c.SetRecommendation, count + exercise.sets.len);
-    for (sets[0..count], 0..) |*set, j| {
+    var generated: usize = 0;
+    for (0..count) |j| {
         const metrics = try a.alloc(c.Metric, if (load == null) 1 else 2);
         metrics[0] = .{ .code = "repetitions", .value = .{ .amount = if (j == 0) "5" else "3", .unit = "count" } };
         if (load) |weight| {
-            const fraction = p.Decimal{ .mantissa = if (j == 0) 5 else 8, .scale = 1 };
-            const scaled = try (try p.Decimal.parse(weight.amount)).multiply(fraction);
-            var buf: [64]u8 = undefined;
-            metrics[1] = .{ .code = "load", .value = .{ .amount = try a.dupe(u8, try scaled.format(&buf)), .unit = weight.unit } };
+            // Extra assistance makes a primer easier. External resistance
+            // moves in the opposite direction.
+            const fraction: i64 = if (j == 0) 5 else 8;
+            const scaled = try weight.value.multiply(.{ .mantissa = if (assisted) 20 - fraction else fraction, .scale = 1 });
+            if (grid) |constraint| {
+                const decision = constraint.resolveMode(.{ .value = scaled, .unit = weight.unit }, if (assisted) .at_least else .at_most) catch |err| switch (err) {
+                    error.LoadInfeasible, error.LoadCeiling => continue,
+                    else => return err,
+                };
+                if (generated > 0 and try load_math.inventory.compare(ramps[generated - 1].?.solution.effective, decision.solution.effective) == .eq) continue;
+                const stored = try a.create(equipment.Decision);
+                stored.* = decision;
+                ramps[generated] = stored;
+                metrics[1] = .{ .code = code, .value = try decision.measurement(a) };
+            } else {
+                var buf: [64]u8 = undefined;
+                metrics[1] = .{ .code = code, .value = .{ .amount = try a.dupe(u8, try scaled.format(&buf)), .unit = weight.unit.code() } };
+            }
         }
-        set.* = .{ .kind = "warmup", .targetMetrics = metrics };
+        sets[generated] = .{ .kind = "warmup", .targetMetrics = metrics };
+        generated += 1;
     }
-    @memcpy(sets[count..], exercise.sets);
+    @memcpy(sets[generated..][0..exercise.sets.len], exercise.sets);
     var result = exercise;
-    result.sets = sets;
+    result.sets = sets[0 .. generated + exercise.sets.len];
     return result;
 }
 
@@ -345,10 +367,17 @@ fn attempt(a: std.mem.Allocator, source: c.SessionRecommendation, options: Optio
         members[0] = try accessory(a, options.mobility.?, "mobility");
         try order.add(0, 0, options.mobility.?.seconds, null, 0);
     }
+    const grids = try equipment.read(a, source);
+    var selections = [_]Ramps{.{ null, null }} ** max_exercises;
     var conflict: ?Conflict = null;
+    var omitted_ramps = false;
     for (source.exercises, options.exercises, 0..) |exercise, config, i| {
         if (config.availability == .unavailable and conflict == null) conflict = .{ .unavailable_station = @intCast(i) };
-        members[offset + i] = try expand(a, exercise, config, if (ramps) rampCount(source, options, i) else 0);
+        const requested = rampCount(source, options, i, members[offset..][0..i]);
+        const grid = if (grids.len == 0) null else grids[i];
+        members[offset + i] = try expand(a, exercise, config, if (ramps) requested else 0, &selections[i], grid);
+        if (requested > 0 and (!ramps or (grid != null and members[offset + i].sets.len < exercise.sets.len + requested)))
+            omitted_ramps = true;
     }
     const rejected = try a.alloc(Rejection, options.groups.len);
     var rejected_count: usize = 0;
@@ -371,6 +400,10 @@ fn attempt(a: std.mem.Allocator, source: c.SessionRecommendation, options: Optio
         try order.add(offset + n, 0, options.cooldown.?.seconds, null, 0);
     }
     const steps = try a.dupe(Step, order.steps[0..order.len]);
+    for (steps) |*step| {
+        if (step.exercise_index >= offset and step.exercise_index < offset + n and step.set_index < 2)
+            step.ramp_load = selections[step.exercise_index - offset][step.set_index];
+    }
     const total = try schedule(steps, members, options, offset);
     var expanded = source;
     expanded.exercises = members;
@@ -385,6 +418,7 @@ fn attempt(a: std.mem.Allocator, source: c.SessionRecommendation, options: Optio
         .rejected = rejected[0..rejected_count],
         .total_seconds = total,
         .conflict = conflict,
+        .omitted_ramps = omitted_ramps,
         .omitted_accessories = !extras and (options.mobility != null or options.cooldown != null),
     };
 }
@@ -395,9 +429,8 @@ pub fn build(allocator: std.mem.Allocator, source: c.SessionRecommendation, opti
     var extras = options.mobility != null or options.cooldown != null;
     var ramps = false;
     for (0..source.exercises.len) |i| {
-        if (rampCount(source, options, i) != 0) ramps = true;
+        if (rampCount(source, options, i, source.exercises[0..i]) != 0) ramps = true;
     }
-    const requested_ramps = ramps;
     while (true) {
         var arena = std.heap.ArenaAllocator.init(allocator);
         errdefer arena.deinit();
@@ -407,9 +440,7 @@ pub fn build(allocator: std.mem.Allocator, source: c.SessionRecommendation, opti
         };
         if (candidate) |value| {
             if (value.conflict == null or value.conflict.? != .time_budget or (!extras and !ramps)) {
-                var plan = value;
-                plan.omitted_ramps = requested_ramps and !ramps;
-                return .{ .arena = arena, .plan = plan };
+                return .{ .arena = arena, .plan = value };
             }
         }
         arena.deinit();

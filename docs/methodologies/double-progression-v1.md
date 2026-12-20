@@ -20,6 +20,12 @@ RPE or RIR observations.
 It is also useful when exercise-specific rep ranges, increments, or failure
 policies must be configured through `exerciseOverrides`.
 
+For [finite equipment in Zig](../contracts/exercise-policy.md#finite-equipment-in-zig),
+use `recommendExerciseWithEquipment` and `evaluatePerformanceWithEquipment`
+with the same constraint. These variants solve the unrounded target and can
+return `.equipment_held`. Include that tag in exhaustive decision switches.
+The original entry points continue to use the configured quantum.
+
 ## Configuration
 
 - `repRange` is inclusive. Both values are positive and `min <= max`.
@@ -110,6 +116,7 @@ rounding rules as recommendation to a host-supplied completed workout.
 | `load.regressed.partial_completion` | Partial completion followed a configured regression policy. |
 | `load.held.failed_completion` | Failed completion followed a configured hold policy. |
 | `load.regressed.failed_completion` | Failed completion followed a configured regression policy. |
+| `load.held.equipment_limit` | A finite inventory prevented a change in the intended direction. Keep the repetition target. |
 | `load.held.insufficient_successful_sets` | Completed evidence did not meet the configured successful-set threshold. |
 | `sets.reduced.available_time` | An explicit session set cap reduced the working-set prescription. |
 | `history.insufficient_evidence` | No compatible completed performance was available for progression. |

@@ -5,6 +5,7 @@ const canonical = @import("../canonical.zig");
 const training = @import("../training.zig");
 
 const load_math = @import("../load_math.zig");
+const equipment_module = @import("../equipment.zig");
 
 pub const methodology_id = "caudex.exercise-policy";
 pub const config_version: u32 = 1;
@@ -130,6 +131,10 @@ fn initial(config: Config) ?canonical.Measurement {
 }
 
 pub fn validateConfig(config: Config) !void {
+    return validateConfigFor(config, false);
+}
+
+fn validateConfigFor(config: Config, equipped: bool) !void {
     if (config.workingSets == 0 or config.workingSets > max_sets or config.target == 0 or
         config.targetRir > 10 or config.targetRpeWhole == 0 or config.targetRpeWhole > 10 or
         config.loadPercentage == 0 or config.loadPercentage > 100 or
@@ -171,10 +176,15 @@ pub fn validateConfig(config: Config) !void {
     const increment = config.loadIncrement orelse return error.InvalidLoad;
     const step = try mass(increment);
     if (step == 0 or !std.mem.eql(u8, increment.unit, load.unit)) return error.InvalidLoad;
-    try validateLoad(config, try mass(load), step);
+    try validateLoad(config, try mass(load), step, equipped);
 }
 
-fn validateLoad(config: Config, load: u64, step: u64) !void {
+fn validateLoad(config: Config, load: u64, step: u64, equipped: bool) !void {
+    // With an inventory, the increment is a progression delta, not a grid.
+    if (equipped) {
+        if (load == 0 and config.mode != .assisted) return error.InvalidLoad;
+        return;
+    }
     const top = try rounded(load, if (usesReference(config)) config.loadPercentage else 100, 100, step);
     if (top == 0 and config.mode != .assisted) return error.InvalidLoad;
     if (isTopBackoff(config) and config.workingSets > 1 and
@@ -182,7 +192,11 @@ fn validateLoad(config: Config, load: u64, step: u64) !void {
 }
 
 pub fn validateState(config: Config, state: State) !void {
-    try validateConfig(config);
+    return validateStateFor(config, state, false);
+}
+
+fn validateStateFor(config: Config, state: State, equipped: bool) !void {
+    try validateConfigFor(config, equipped);
     const data = state.data;
     _ = training.Id.parse(data.exerciseId) catch return error.InvalidState;
     if (state.schemaVersion != state_schema_version or data.family != config.family or
@@ -201,17 +215,17 @@ pub fn validateState(config: Config, state: State) !void {
     if (config.loadIncrement) |increment| {
         const load = data.load orelse return error.InvalidState;
         if (!std.mem.eql(u8, increment.unit, load.unit)) return error.InvalidState;
-        validateLoad(config, mass(load) catch return error.InvalidState, try mass(increment)) catch return error.InvalidState;
+        validateLoad(config, mass(load) catch return error.InvalidState, try mass(increment), equipped) catch return error.InvalidState;
     } else if (data.load != null) return error.InvalidState;
 }
 
-fn current(config: Config, state: ?State, exercise_id: training.Id) !StateData {
+fn current(config: Config, state: ?State, exercise_id: training.Id, equipped: bool) !StateData {
     if (state) |accepted| {
-        try validateState(config, accepted);
+        try validateStateFor(config, accepted, equipped);
         if (!exercise_id.eql(.{ .bytes = accepted.data.exerciseId })) return error.StateMismatch;
         return accepted.data;
     }
-    try validateConfig(config);
+    try validateConfigFor(config, equipped);
     _ = try training.Id.parse(exercise_id.bytes);
     return .{
         .exerciseId = exercise_id.bytes,
@@ -252,16 +266,89 @@ fn measurement(arena: std.mem.Allocator, amount: u64, unit: []const u8) !canonic
     return .{ .amount = try arena.dupe(u8, try value.format(&buf)), .unit = try arena.dupe(u8, unit) };
 }
 
+pub const EquipmentRecommendation = struct {
+    sets: []canonical.SetRecommendation,
+    decisions: []const equipment_module.Decision,
+};
+
+/// The lane stores thousandths. Preserve finer percentages through the
+/// equipment query, then require the realized load to round-trip in state.
+fn request(amount: u64, percent: u8, unit: @import("../primitives.zig").Unit) training.Measurement {
+    return .{ .value = .{ .mantissa = @intCast(amount * percent), .scale = 5 }, .unit = unit };
+}
+
+fn realized(decision: equipment_module.Decision, mode: Mode) !u64 {
+    const amount = milli(decision.solution.effective.value) catch return error.InvalidLoad;
+    if (amount == 0 and mode != .assisted) return error.LoadInfeasible;
+    return amount;
+}
+
+const Targets = struct {
+    top: equipment_module.Decision,
+    backoff: ?equipment_module.Decision,
+
+    fn at(self: *const Targets, index: usize) equipment_module.Decision {
+        return if (index > 0) self.backoff orelse self.top else self.top;
+    }
+};
+
+fn resolveTargets(config: Config, count: u8, amount: u64, equipment: equipment_module.Constraint) !Targets {
+    if ((config.mode == .assisted) != (equipment.inventory.semantics == .assistance))
+        return error.InvalidInventory;
+    const unit = (try load_math.parseMeasurement(initial(config).?)).unit;
+    const top = try equipment.resolve(request(amount, if (usesReference(config)) config.loadPercentage else 100, unit));
+    const actual = try realized(top, config.mode);
+    var result = Targets{ .top = top, .backoff = null };
+    if (isTopBackoff(config) and count > 1) {
+        const backoff = try equipment.resolveMode(request(actual, config.backoffPercentage, unit), .at_most);
+        _ = try realized(backoff, config.mode);
+        result.backoff = backoff;
+    }
+    // A drop segment stores only a percentage. Rounding to a different
+    // physical load would silently change that published prescription.
+    if (config.technique) |technique| {
+        if (technique.kind == .drop_set) {
+            const parent = try realized(result.backoff orelse top, config.mode);
+            for (technique.segments) |segment| {
+                const target = request(parent, segment.loadPercentage, unit);
+                const drop = try equipment.resolveMode(target, .at_most);
+                if (drop.reason != .exact) return error.LoadInfeasible;
+            }
+        }
+    }
+    return result;
+}
+
+/// Supply the same immutable constraint to evaluation. Inventory decisions
+/// correspond one-to-one to loaded parent sets, including repeated backoffs.
+pub fn recommendWithEquipment(arena: std.mem.Allocator, config: Config, state: ?State, exercise_id: training.Id, equipment: equipment_module.Constraint) !EquipmentRecommendation {
+    return recommendFor(arena, config, state, exercise_id, equipment);
+}
+
 /// Returned metrics live in the supplied arena. Technique segments are copied into the arena.
 pub fn recommend(arena: std.mem.Allocator, config: Config, state: ?State, exercise_id: training.Id) ![]canonical.SetRecommendation {
-    const data = try current(config, state, exercise_id);
+    return (try recommendFor(arena, config, state, exercise_id, null)).sets;
+}
+
+fn recommendFor(arena: std.mem.Allocator, config: Config, state: ?State, exercise_id: training.Id, equipment: ?equipment_module.Constraint) !EquipmentRecommendation {
+    const data = try current(config, state, exercise_id, equipment != null);
+    const count = setCount(config, state);
+    const targets = if (equipment != null and data.load != null)
+        try resolveTargets(config, count, try mass(data.load.?), equipment.?)
+    else
+        null;
+    const decisions = try arena.alloc(equipment_module.Decision, if (targets != null) count else 0);
     const timed = config.family == .timed;
-    const sets = try arena.alloc(canonical.SetRecommendation, setCount(config, state));
+    const sets = try arena.alloc(canonical.SetRecommendation, count);
     for (sets, 0..) |*set, index| {
         const metrics = try arena.alloc(canonical.Metric, 3);
         var n: usize = 0;
         if (data.load) |load| {
-            metrics[n] = .{ .code = loadCode(config), .value = try measurement(arena, try prescribedLoad(config, data, index), load.unit) };
+            const amount = if (targets) |*resolved| blk: {
+                decisions[index] = resolved.at(index);
+                break :blk try realized(decisions[index], config.mode);
+            } else try prescribedLoad(config, data, index);
+            metrics[n] = .{ .code = loadCode(config), .value = try measurement(arena, amount, load.unit) };
             n += 1;
         }
         metrics[n] = .{ .code = if (timed) "duration" else "repetitions", .value = try measurement(arena, @as(u64, data.target) * 1000, if (timed) "s" else "count") };
@@ -285,7 +372,7 @@ pub fn recommend(arena: std.mem.Allocator, config: Config, state: ?State, exerci
             };
         }
     }
-    return sets;
+    return .{ .sets = sets, .decisions = decisions };
 }
 
 fn observed(set: training.CompletedSet, name: []const u8, unit: []const u8) !?u64 {
@@ -307,7 +394,7 @@ const Observation = struct {
     last_load: u64 = 0,
 };
 
-fn assess(config: Config, data: StateData, sets: []const training.CompletedSet, count: u8) !Observation {
+fn assess(config: Config, data: StateData, sets: []const training.CompletedSet, count: u8, targets: ?Targets) !Observation {
     // Only the prescribed parent sets can contribute evidence. In particular,
     // an extra log row cannot substitute for a skipped parent.
     if (sets.len != count) return .{ .outcome = .partial };
@@ -334,7 +421,7 @@ fn assess(config: Config, data: StateData, sets: []const training.CompletedSet, 
             const actual = try observed(set, loadCode(config), load.unit) orelse
                 return .{ .outcome = .partial };
             result.last_load = actual;
-            const prescribed = try prescribedLoad(config, data, index);
+            const prescribed = if (targets) |*resolved| try realized(resolved.at(index), config.mode) else try prescribedLoad(config, data, index);
             const too_easy = if (config.mode == .assisted) actual > prescribed else actual < prescribed;
             if (too_easy) result.outcome = .failure;
         }
@@ -353,7 +440,7 @@ fn assess(config: Config, data: StateData, sets: []const training.CompletedSet, 
     return result;
 }
 
-fn advance(config: Config, data: *StateData, evidence: Observation, count: u8, load: u64) !u64 {
+fn advance(config: Config, data: *StateData, evidence: Observation, count: u8, load: u64, equipped: bool) !u64 {
     if (evidence.outcome != .success and evidence.outcome != .failure) return load;
     const success = evidence.outcome == .success;
     switch (config.family) {
@@ -388,36 +475,90 @@ fn advance(config: Config, data: *StateData, evidence: Observation, count: u8, l
     }
     const step = try mass(config.loadIncrement.?);
     if (config.family == .amrap and success) {
-        // Apply Epley to the observed final load, rounding only once to the equipment step.
-        const estimate = try rounded(evidence.last_load, 30 + @as(u64, evidence.last), 30, step);
+        // With finite inventory keep the reference at state precision until prescription.
+        const estimate = try rounded(evidence.last_load, 30 + @as(u64, evidence.last), 30, if (equipped) 1 else step);
         return @max(estimate, load);
     }
     const increase = success != (config.mode == .assisted);
-    const base = try rounded(load, 1, 1, step);
+    const base = if (equipped) load else try rounded(load, 1, 1, step);
     const next = if (increase) base + step else base -| step;
     if (next > max_load) return error.InvalidLoad;
-    validateLoad(config, next, step) catch return load;
+    validateLoad(config, next, step, equipped) catch return load;
     return next;
 }
 
 /// All proposal data belongs to the caller's arena. Acceptance remains external.
 pub fn evaluate(arena: std.mem.Allocator, config: Config, state: ?State, exercise: training.CompletedExercise) !Evaluation {
-    var data = try current(config, state, exercise.exercise_id);
+    return evaluateFor(arena, config, state, exercise, null);
+}
+
+pub fn evaluateWithEquipment(arena: std.mem.Allocator, config: Config, state: ?State, exercise: training.CompletedExercise, equipment: equipment_module.Constraint) !Evaluation {
+    return evaluateFor(arena, config, state, exercise, equipment);
+}
+
+const Hold = enum { progress_blocked, ceiling };
+
+fn evaluateFor(arena: std.mem.Allocator, config: Config, state: ?State, exercise: training.CompletedExercise, equipment: ?equipment_module.Constraint) !Evaluation {
+    var data = try current(config, state, exercise.exercise_id, equipment != null);
+    const previous = data;
     const count = setCount(config, state);
-    const evidence = try assess(config, data, exercise.sets, count);
-    const next = try advance(config, &data, evidence, count, if (data.load) |load| try mass(load) else 0);
+    const load = if (data.load) |value| try mass(value) else 0;
+    const targets = if (equipment != null and data.load != null)
+        try resolveTargets(config, count, load, equipment.?)
+    else
+        null;
+    const evidence = try assess(config, data, exercise.sets, count, targets);
+    const base = if (targets != null and !usesReference(config)) try realized(targets.?.top, config.mode) else load;
+    var next = try advance(config, &data, evidence, count, base, targets != null);
+    var hold: ?Hold = null;
+    if (targets) |resolved| {
+        const reset = isDouble(config) and evidence.outcome == .success and previous.target == config.maximum;
+        const assistance_floor = config.mode == .assisted and base == 0 and evidence.outcome == .success and
+            (config.family == .load_increment or config.family == .strength_rpe or config.family == .dynamic_rir);
+        if (next == base and (reset or assistance_floor)) {
+            hold = .progress_blocked;
+        } else if (next != base) {
+            const candidate = resolveTargets(config, count, next, equipment.?) catch |err| switch (err) {
+                error.LoadInfeasible => null,
+                error.LoadCeiling => blk: {
+                    hold = .ceiling;
+                    break :blk null;
+                },
+                else => return err,
+            };
+            if (candidate) |proposal| {
+                const before = try realized(resolved.top, config.mode);
+                const after = try realized(proposal.top, config.mode);
+                if (after == before or ((after > before) != (next > base))) {
+                    hold = if (proposal.top.reason == .ceiling) .ceiling else .progress_blocked;
+                } else if (!usesReference(config)) next = after;
+            } else if (hold == null) hold = .progress_blocked;
+        } else next = load;
+        if (hold != null) {
+            // Never bank sub-increment progress or reset a double-progression
+            // target if the athlete would see the same physical prescription.
+            data = previous;
+            next = load;
+        }
+    }
     data.exerciseId = try arena.dupe(u8, data.exerciseId);
-    if (data.load) |load| data.load = try measurement(arena, next, load.unit);
+    if (data.load) |original| data.load = try measurement(arena, next, original.unit);
     return .{
         .state = .{ .data = data },
         .outcome = evidence.outcome,
-        .code = switch (evidence.outcome) {
+        .code = if (hold) |reason| switch (reason) {
+            .progress_blocked => "progression.policy.progress_blocked",
+            .ceiling => "progression.policy.ceiling",
+        } else switch (evidence.outcome) {
             .success => "progression.policy.success",
             .failure => "progression.policy.failure",
             .partial => "progression.policy.partial",
             .missing_effort => "progression.policy.missing_effort",
         },
-        .summary = switch (evidence.outcome) {
+        .summary = if (hold) |reason| switch (reason) {
+            .progress_blocked => "Available equipment cannot realize the requested change. The lane was held.",
+            .ceiling => "The load ceiling prevents the requested change. The lane was held.",
+        } else switch (evidence.outcome) {
             .success => "All prescribed working sets met their targets.",
             .failure => "A working set failed or missed a prescribed target.",
             .partial => "Incomplete or unmatched working sets held progression.",
@@ -610,4 +751,8 @@ test "double progression accepts the ceiling before changing load and resetting 
         try std.testing.expectEqual(11, second.state.data.target);
         try std.testing.expectEqualStrings("10.5", second.state.data.load.?.amount);
     }
+}
+
+test {
+    _ = @import("policy_equipment_test.zig");
 }

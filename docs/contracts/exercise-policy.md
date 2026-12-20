@@ -89,3 +89,84 @@ mini-set. Timed work excludes techniques. Report the parent effort and reps
 separately from any segment work. Segments earn no extra set credit and
 cannot satisfy another parent. Segment-level active logging is deferred to
 Roadmap 14. Preserve the nested prescription for that handoff.
+
+## Finite equipment in Zig
+
+Use `caudex.load_math.inventory.solve(inventory, query)` to select a
+physical setup. Supply nonnegative exact measurements in one mass unit.
+Counts refer to individual pieces. Equal denominations pool before pairing.
+The solver has no implicit stock and makes no unit conversions.
+
+| Equipment | Meaning of the effective target |
+| --- | --- |
+| `barbell` | Total assembled weight including the bar, two optional identical collars and matching plates, or half that weight for `per_side`. |
+| `dumbbells` | One label for `per_hand` or twice the label for `total`. Both require two matching dumbbells. |
+| `stack` | An explicit selection, scaled by the cable ratio. |
+| `machine` | Starting resistance plus zero through `steps` increments, scaled by the cable ratio. |
+
+A stack or machine defaults to 1:1. Effective resistance equals displayed
+weight times `numerator / denominator`. For example, a 100 lb setting at
+1:2 gives 50 lb effective. Nonterminating or overprecision results return
+`InexactRatio`. The solver supports up to 18 decimal places. Existing
+method precision still applies, including thousandths for exercise policy.
+Use effective values for target and actual metrics. Use `displayed` to set
+the machine or read a dumbbell label. `assistance` is a separate semantic
+where a smaller effective value means more work.
+
+Queries use numeric `nearest`, `at_most` or `at_least` and an optional
+hard effective ceiling. Nearest ties prefer the higher load. Equal bar
+loads prefer fewer plates, then more of the heaviest denominations.
+`solution.plates()` borrows the solution and lists pieces for **one side**.
+For a 45 lb bar with two each of 45, 25 and 2.5 lb, a 187.3 lb request gives
+
+| Mode | Effective lb | Plates on each side, lb |
+| --- | ---: | --- |
+| Nearest or at most | 185 | 45 + 25 |
+| At least | 190 | 45 + 25 + 2.5 |
+
+A 44 lb upper bound cannot fit that bar. A nearest query without an upper
+bound can select the empty 45 lb bar. Check `ceiling_limited` for clipping.
+The solver accepts up to 16 plate rows, 256 dumbbell or stack rows and
+65,535 machine increments. The default and maximum budget is 65,536 complete
+candidates per query, including candidates rejected by the requested mode.
+An `exhausted` result discards any provisional winner. A completed search
+can instead return `infeasible` with `missing_pair`, `ceiling` or `no_match`.
+
+### Prescribing and evaluating
+
+Pass `programming.equipment.Binding` entries through
+`RecommendationRequest.load_equipment` or the composer's planning session
+context. Each entry pairs a slot ID with an available equipment ID and a
+`Constraint` containing the inventory, query mode, optional ceiling and
+candidate budget. Supply at most one binding per slot and 64 available
+equipment IDs. Respect declared load-bearing roles and tracking scope.
+The host chooses the equipment for each slot. Structural planning still
+selects exercises first. For an existing planning problem, use
+`programming.recommendPlannedSessionWithEquipment` or
+`session_composer.composeWithEquipment`. Bindings for omitted optional
+slots are omitted with them. Unbound slots retain legacy quantum rounding.
+
+Read `OwnedRecommendation.loads[exercise_index][set_index]` on bound
+lanes for the requested value, physical solution and reason. The prescription
+contains the effective load. Invalid inventory or units reject the request.
+`LoadInfeasible`, `LoadCeiling` and `LoadSearchExhausted` distinguish
+unattainable loads, ceiling conflicts and unfinished searches. The composer
+returns these codes in its existing invalid result.
+
+Keep the original recommendation for `evaluateFixedSession` and
+[ordered execution](workflows-v1.md#ordered-execution-in-zig). The opt-in
+Zig strategy `caudex.fixed-session.equipped` version 0.1.0, config version 1,
+snapshots bindings in prescription order with null entries for unbound
+lanes. Evaluation uses that snapshot even if the host changes locations.
+Older evaluators reject the strategy. Method configs and state schemas are
+unchanged. No new C, WASM or npm request fields are required or exposed.
+
+An inventory replaces quantum rounding. The increment still defines the
+desired progression change. Percentage-of-top backoffs use the realized
+top. Exercise policy backoffs use at-most selection. Percentage-only drop
+segments must be attainable exactly. Policy evaluation reports
+`progression.policy.progress_blocked` or `progression.policy.ceiling`
+when it holds a lane. A successful performance can therefore retain its
+load and repetition target across repeated attempts. A double-progression
+hold uses `load.held.equipment_limit`. Accepting a proposal remains a host
+decision.
