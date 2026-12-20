@@ -81,6 +81,7 @@ pub const Occurrence = struct {
 
 /// Lifecycle metadata accompanies the authoritative planner-facing intent.
 pub const ResolvedSession = struct {
+    conditioning: ?@import("../conditioning.zig").Options = null,
     intent: intent.PlannedSessionIntent,
     occurrence: Occurrence,
     block_phase: definition.Phase,
@@ -239,6 +240,7 @@ pub fn resolvePlannedSession(
             .slots = slot_storage[0..role.items.len],
         },
         .occurrence = occurrence,
+        .conditioning = role.conditioning,
         .block_phase = if (phase) |p| p.provenance.phase else block.phase,
     };
 }

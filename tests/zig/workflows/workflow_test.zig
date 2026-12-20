@@ -682,3 +682,116 @@ test "execution preserves generated ramp targets and host IDs around optional me
     try std.testing.expectEqual(.lb, main[0].target_metrics[1].value.unit);
     try std.testing.expectEqual(18500, main[1].target_metrics[0].value.value.mantissa);
 }
+
+test "conditioning template logs interrupted third effort without filling missing observations" {
+    const cardio = caudex.session_composer.conditioning;
+    const work: cardio.Phase = .{ .kind = .work, .target = .{
+        .seconds = 240,
+        .meters = 1000,
+        .seconds_per_km = 240,
+        .watts = 220,
+        .zone = .{ .min_bpm = 140, .max_bpm = 155 },
+    } };
+    const request: cardio.Prescription = .{
+        .work = work.target,
+        .repetitions = 4,
+        .recovery = .{ .seconds = 180 },
+    };
+    var phases: [7]cardio.Phase = undefined;
+    _ = try request.expand(&phases);
+    const ids = [_]tracking.Id{
+        try .parse("w1"), try .parse("r1"), try .parse("w2"), try .parse("r2"),
+        try .parse("w3"), try .parse("r3"), try .parse("w4"),
+    };
+    var template_sets: [7]workflows.TemplateSet = undefined;
+    var targets: [27]tracking.Metric = undefined;
+    try std.testing.expectError(error.MetricBufferTooSmall, workflows.conditioningTemplateSets(
+        &phases,
+        &template_sets,
+        targets[0..26],
+    ));
+    const prescription = try workflows.conditioningTemplateSets(&phases, &template_sets, &targets);
+    try std.testing.expectEqualStrings("pace_seconds_per_km", prescription[0].target_metrics[2].code.bytes);
+    try std.testing.expectEqualStrings("zone_max_bpm", prescription[0].target_metrics[5].code.bytes);
+    const portable = try workflows.decodeTemplateDocument(std.testing.allocator, assets.ride, .{});
+    defer portable.deinit();
+    var decoded_exercises: [1]workflows.TemplateExercise = undefined;
+    var decoded_sets: [7]workflows.TemplateSet = undefined;
+    var decoded_metrics: [27]tracking.Metric = undefined;
+    const template = try workflows.templateToDomain(portable.value, .{
+        .exercises = &decoded_exercises,
+        .sets = &decoded_sets,
+        .metrics = &decoded_metrics,
+        .tags = &.{},
+    });
+    try std.testing.expectEqualDeep(prescription, template.exercises[0].sets);
+    var members: [1]tracking.ExerciseMembership = undefined;
+    var sets: [7]tracking.TrackedSet = undefined;
+    var prescribed: [1]tracking.PrescribedExercise = undefined;
+    var original: [7]tracking.PrescribedSet = undefined;
+    var issues: [1]tracking.Issue = undefined;
+    var workout = (try workflows.instantiateTemplate(template, &.{.{ .id = "bike" }}, .{
+        .scope = scope,
+        .created_at = timestamp,
+        .ids = .{
+            .workout_id = try .parse("ride"),
+            .membership_ids = &.{try .parse("bike-1")},
+            .set_ids = &ids,
+        },
+    }, storage(&members, &sets, &prescribed, &original, &.{}), &issues)).accepted;
+
+    var revised_members: [5][1]tracking.ExerciseMembership = undefined;
+    var revised_sets: [5][7]tracking.TrackedSet = undefined;
+    var metrics: [5][4]tracking.Metric = undefined;
+    for (ids[0..5], 0..) |id, i| {
+        const actual: cardio.Actual = if (i == 4)
+            .{ .seconds = 81, .meters = 0, .watts = 180 }
+        else
+            .{ .seconds = phases[i].target.seconds, .bpm = 150 };
+        workout = (try tracking.completeSet(.{ .workouts = &.{workout} }, .{
+            .metadata = .{ .command_id = id, .occurred_at = timestamp },
+            .scope = scope,
+            .workout_id = workout.id,
+            .expected_revision = workout.revision,
+            .membership_id = workout.exercises[0].id,
+            .set_id = id,
+            .actual_metrics = try workflows.conditioningActualMetrics(actual, &metrics[i]),
+            .status = if (i == 4) .partial else .completed,
+            .completed_at = timestamp,
+        }, &revised_members[i], &revised_sets[i], &issues)).accepted.workout;
+    }
+    var logs: [7]cardio.Log = undefined;
+    const tracked = workout.exercises[0].sets;
+    const result = try workflows.conditioningLogs(&phases, &ids, tracked, &logs);
+    var assessments: [7]cardio.Assessment = undefined;
+    const evaluated = try cardio.evaluate(&phases, result, &assessments);
+    try std.testing.expectEqual(921, evaluated.actual_seconds);
+    try std.testing.expectEqual(.unknown, evaluated.assessments[4].pace);
+    try std.testing.expectEqual(.unknown, evaluated.assessments[4].zone);
+    try std.testing.expectEqual(.completed, result[0].status);
+    try std.testing.expectEqual(150, result[0].actual.?.bpm.?);
+    try std.testing.expectEqual(.partial, result[4].status);
+    try std.testing.expectEqual(81, result[4].actual.?.seconds);
+    try std.testing.expectEqual(180, result[4].actual.?.watts.?);
+    try std.testing.expectEqual(0, result[4].actual.?.meters.?);
+    try std.testing.expectEqual(null, result[4].actual.?.bpm);
+    try std.testing.expectEqual(.open, result[5].status);
+    try std.testing.expectEqual(null, result[5].actual);
+    try std.testing.expectEqual(240, original[4].target_metrics[0].value.value.mantissa);
+
+    var edited = revised_sets[4];
+    edited[5].status = .failed;
+    try std.testing.expectEqual(.failed, (try workflows.conditioningLogs(&phases, &ids, &edited, &logs))[5].status);
+    edited[5].status = .skipped;
+    try std.testing.expectEqual(.skipped, (try workflows.conditioningLogs(&phases, &ids, &edited, &logs))[5].status);
+    std.mem.swap(tracking.TrackedSet, &edited[0], &edited[2]);
+    try std.testing.expectError(error.InvalidConditioning, workflows.conditioningLogs(&phases, &ids, &edited, &logs));
+    edited = revised_sets[4];
+    edited[0].target_metrics = &.{};
+    try std.testing.expectError(error.InvalidConditioning, workflows.conditioningLogs(&phases, &ids, &edited, &logs));
+    edited = revised_sets[4];
+    edited[4].actual_metrics = &.{ metrics[4][0], metrics[4][0] };
+    try std.testing.expectError(error.InvalidConditioning, workflows.conditioningLogs(&phases, &ids, &edited, &logs));
+    metrics[4][0].value.unit = .min;
+    try std.testing.expectError(error.InvalidConditioning, workflows.conditioningLogs(&phases, &ids, tracked, &logs));
+}

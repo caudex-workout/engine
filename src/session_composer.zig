@@ -7,6 +7,7 @@
 
 const std = @import("std");
 pub const execution = @import("execution.zig");
+pub const conditioning = @import("conditioning.zig");
 const planning = @import("planning/root.zig");
 const model = @import("planning/problem.zig");
 const programming = @import("programming.zig");
@@ -908,6 +909,7 @@ fn ownPlan(
 
 test {
     _ = execution;
+    _ = conditioning;
 }
 
 test "composer preserves mixed progression and returns a complete session" {

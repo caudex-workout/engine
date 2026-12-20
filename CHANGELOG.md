@@ -17,6 +17,11 @@ and releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Add [optional Zig conditioning](docs/contracts/workflows-v1.md#conditioning-in-zig)
+  to program roles and timed sessions. Existing template and tracking formats
+  carry phase targets and actuals. The four reserved `caudex.conditioning.*`
+  kinds bypass automatic strength stress. Measured work is opt-in.
+
 - Add [finite equipment inventories](docs/contracts/exercise-policy.md#finite-equipment-in-zig)
   for Zig prescriptions, evaluation and warmups. Equipped sessions use the
   new `caudex.fixed-session.equipped` strategy. Existing methods and saved

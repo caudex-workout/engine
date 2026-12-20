@@ -972,3 +972,161 @@ fn reject(storage: []tracking.Issue, code: []const u8, message: []const u8) Work
     storage[0] = .{ .code = code, .category = .validation, .severity = .@"error", .message = message };
     return .{ .rejected = storage[0..1] };
 }
+
+const conditioning = caudex.session_composer.conditioning;
+
+// The tracking protocol has no watt or bpm unit. Encode whole counts under
+// unit-qualified metric codes so existing portable readers can retain them.
+const ConditioningMetric = enum {
+    duration,
+    distance,
+    pace_seconds_per_km,
+    power_watts,
+    zone_min_bpm,
+    zone_max_bpm,
+    heart_rate_bpm,
+
+    fn unit(self: ConditioningMetric) caudex.primitives.Unit {
+        return switch (self) {
+            .duration, .pace_seconds_per_km => .s,
+            .distance => .m,
+            .power_watts, .zone_min_bpm, .zone_max_bpm, .heart_rate_bpm => .count,
+        };
+    }
+
+    fn encode(self: ConditioningMetric, amount: u32) tracking.Metric {
+        return .{
+            .code = .{ .bytes = @tagName(self) },
+            .value = .{ .value = .{ .mantissa = amount, .scale = 0 }, .unit = self.unit() },
+        };
+    }
+};
+
+fn conditioningTargets(target: conditioning.Target, storage: *[6]tracking.Metric) ![]const tracking.Metric {
+    try target.validate();
+    var count: usize = 1;
+    storage[0] = ConditioningMetric.duration.encode(target.seconds);
+    if (target.meters) |meters| {
+        storage[count] = ConditioningMetric.distance.encode(meters);
+        count += 1;
+    }
+    if (target.seconds_per_km) |pace| {
+        storage[count] = ConditioningMetric.pace_seconds_per_km.encode(pace);
+        count += 1;
+    }
+    if (target.watts) |watts| {
+        storage[count] = ConditioningMetric.power_watts.encode(watts);
+        count += 1;
+    }
+    if (target.zone) |zone| {
+        storage[count] = ConditioningMetric.zone_min_bpm.encode(zone.min_bpm);
+        storage[count + 1] = ConditioningMetric.zone_max_bpm.encode(zone.max_bpm);
+        count += 2;
+    }
+    return storage[0..count];
+}
+
+/// One template set per expanded phase. The result borrows both caller buffers.
+/// Reserve up to six metrics per phase and retain the assigned set IDs for replay.
+pub fn conditioningTemplateSets(
+    phases: []const conditioning.Phase,
+    sets: []TemplateSet,
+    metrics: []tracking.Metric,
+) ![]const TemplateSet {
+    if (phases.len == 0 or phases.len > conditioning.max_phases) return error.InvalidConditioning;
+    if (sets.len < phases.len) return error.SetBufferTooSmall;
+    var offset: usize = 0;
+    for (phases, sets[0..phases.len]) |phase, *set| {
+        var buffer: [6]tracking.Metric = undefined;
+        const goals = try conditioningTargets(phase.target, &buffer);
+        if (metrics.len - offset < goals.len) return error.MetricBufferTooSmall;
+        const targets = metrics[offset..][0..goals.len];
+        @memcpy(targets, goals);
+        set.* = .{ .kind = phase.kind.id(), .target_metrics = targets };
+        offset += goals.len;
+    }
+    return sets[0..phases.len];
+}
+
+/// Borrow up to four caller-owned metrics for CompleteSetCommand.actual_metrics.
+pub fn conditioningActualMetrics(
+    actual: conditioning.Actual,
+    metrics: []tracking.Metric,
+) ![]const tracking.Metric {
+    try actual.validate();
+    var count: usize = 0;
+    for ([_]?tracking.Metric{
+        ConditioningMetric.duration.encode(actual.seconds),
+        if (actual.meters) |m| ConditioningMetric.distance.encode(m) else null,
+        if (actual.watts) |w| ConditioningMetric.power_watts.encode(w) else null,
+        if (actual.bpm) |bpm| ConditioningMetric.heart_rate_bpm.encode(bpm) else null,
+    }) |entry| {
+        const metric = entry orelse continue;
+        if (count == metrics.len) return error.MetricBufferTooSmall;
+        metrics[count] = metric;
+        count += 1;
+    }
+    return metrics[0..count];
+}
+
+fn decodeConditioningActual(metrics: []const tracking.Metric) !conditioning.Actual {
+    if (metrics.len > 4 or !tracking.validMetrics(metrics)) return error.InvalidConditioning;
+    var seen = std.EnumSet(ConditioningMetric).initEmpty();
+    var actual = conditioning.Actual{ .seconds = 0 };
+    for (metrics) |metric| {
+        const code = std.meta.stringToEnum(ConditioningMetric, metric.code.bytes) orelse
+            return error.InvalidConditioning;
+        if (seen.contains(code) or metric.value.unit != code.unit() or metric.value.value.scale != 0)
+            return error.InvalidConditioning;
+        seen.insert(code);
+        const amount = std.math.cast(u32, metric.value.value.mantissa) orelse
+            return error.InvalidConditioning;
+        switch (code) {
+            .duration => actual.seconds = amount,
+            .distance => actual.meters = amount,
+            .power_watts => actual.watts = amount,
+            .heart_rate_bpm => actual.bpm = std.math.cast(u16, amount) orelse
+                return error.InvalidConditioning,
+            else => return error.InvalidConditioning,
+        }
+    }
+    if (!seen.contains(.duration)) return error.InvalidConditioning;
+    try actual.validate();
+    return actual;
+}
+
+/// Recover actuals against the accepted phase order. Reject edited targets or
+/// rearranged IDs instead of attributing an effort to a different interval.
+pub fn conditioningLogs(
+    phases: []const conditioning.Phase,
+    set_ids: []const tracking.Id,
+    sets: []const tracking.TrackedSet,
+    output: []conditioning.Log,
+) ![]const conditioning.Log {
+    if (phases.len == 0 or phases.len > conditioning.max_phases or phases.len != sets.len or
+        phases.len != set_ids.len or !uniqueIds(set_ids)) return error.InvalidConditioning;
+    if (output.len < sets.len) return error.OutputBufferTooSmall;
+    for (phases, set_ids, sets, output[0..sets.len]) |phase, id, set, *log| {
+        var buffer: [6]tracking.Metric = undefined;
+        if (!set.id.eql(id) or !matchesPrescription(set, .{
+            .set_id = id,
+            .kind = phase.kind.id(),
+            .target_metrics = try conditioningTargets(phase.target, &buffer),
+        })) return error.InvalidConditioning;
+        log.* = switch (set.status) {
+            .completed, .partial => .{
+                .status = if (set.status == .partial) .partial else .completed,
+                .actual = try decodeConditioningActual(set.actual_metrics),
+            },
+            .open, .skipped => if (set.actual_metrics.len == 0)
+                .{ .status = if (set.status == .open) .open else .skipped }
+            else
+                return error.InvalidConditioning,
+            .failed => .{
+                .status = .failed,
+                .actual = if (set.actual_metrics.len == 0) null else try decodeConditioningActual(set.actual_metrics),
+            },
+        };
+    }
+    return output[0..sets.len];
+}

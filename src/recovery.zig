@@ -9,6 +9,7 @@ const std = @import("std");
 const primitives = @import("primitives.zig");
 const training = @import("training.zig");
 const volume = @import("volume.zig");
+const cardio = @import("conditioning.zig");
 
 pub const readiness_units: u32 = 1_000_000;
 pub const max_observations: usize = 512;
@@ -43,6 +44,15 @@ pub const Observation = struct {
     level: Level,
     observed_at: primitives.Timestamp,
     valid_for_seconds: u32,
+};
+
+/// Per-workout mechanical work from measured mean watts × actual elapsed seconds.
+/// Version 1 charges one readiness millionth per joule, capped per workout.
+pub const ConditioningEvidence = struct {
+    workout_id: primitives.Id,
+    observed_at: primitives.Timestamp,
+    version: u16 = 1,
+    joules: u64,
 };
 
 pub const Policy = struct {
@@ -141,6 +151,8 @@ pub const Inputs = struct {
     history: training.HistorySnapshot,
     volume_state: volume.State,
     observations: []const Observation = &.{},
+    /// At most max_observations distinct workouts. Omit to disable conditioning stress.
+    conditioning: []const ConditioningEvidence = &.{},
     policy: Policy = Policy.firstParty(),
 };
 
@@ -295,7 +307,7 @@ fn evaluateSystemic(allocator: std.mem.Allocator, inputs: Inputs) EvaluateError!
             const exercise = inputs.catalog.find(completed_exercise.exercise_id) orelse return error.MissingExercise;
             const demand = systemicDemand(exercise.*);
             for (completed_exercise.sets) |*set| {
-                if (set.status == .skipped) continue;
+                if (set.status == .skipped or cardio.isPhaseKind(set.kind)) continue;
                 const at = set.completed_at orelse workout.completed_at;
                 const age = try evidenceAge(inputs.as_of, at);
                 if (age > inputs.policy.evidence_window_seconds) continue;
@@ -320,6 +332,24 @@ fn evaluateSystemic(allocator: std.mem.Allocator, inputs: Inputs) EvaluateError!
             }
         }
     }
+    var conditioning_count: u32 = 0;
+    for (inputs.conditioning) |evidence| {
+        const age = try evidenceAge(inputs.as_of, evidence.observed_at);
+        if (age > inputs.policy.evidence_window_seconds) continue;
+        const cost = @min(evidence.joules, readiness_units);
+        stress = std.math.add(u64, stress, cost) catch return error.Overflow;
+        const remaining = linearRemaining(cost, age, inputs.policy.systemic_recovery_seconds);
+        deficit = @min(@as(u64, readiness_units), deficit + remaining);
+        conditioning_count += 1;
+        try appendFactor(&factors, allocator, .{
+            .code = .recent_completed_training,
+            .direction = .decreased_readiness,
+            .subject = .systemic,
+            .observed_at = evidence.observed_at,
+            .workout_id = evidence.workout_id,
+            .magnitude = @intCast(remaining),
+        });
+    }
     var observation_count: u32 = 0;
     var positive = false;
     var negative = false;
@@ -340,7 +370,7 @@ fn evaluateSystemic(allocator: std.mem.Allocator, inputs: Inputs) EvaluateError!
         .direction = .conflicting,
         .subject = .systemic,
     });
-    const evidence_count = completed_count + observation_count;
+    const evidence_count = completed_count + observation_count + conditioning_count;
     if (evidence_count == 0) try appendFactor(&factors, allocator, .{
         .code = .no_usable_evidence,
         .direction = .reduced_confidence,
@@ -361,7 +391,10 @@ fn evaluateSystemic(allocator: std.mem.Allocator, inputs: Inputs) EvaluateError!
         .readiness = score,
         .fatigue = if (score) |value| readiness_units - value else null,
         .status = status(score),
-        .confidence = confidence(completed_count, observation_count, effort_count, demand_count, positive and negative),
+        .confidence = if (completed_count + observation_count == 0 and conditioning_count > 0)
+            .moderate
+        else
+            confidence(completed_count, observation_count, effort_count, demand_count, positive and negative),
         .recent_training_stress = stress,
         .factors = try factors.toOwnedSlice(allocator),
     };
@@ -520,7 +553,18 @@ fn validate(inputs: Inputs) EvaluateError!void {
         inputs.policy.systemic_recovery_seconds == 0 or inputs.policy.local_capacity_credit == 0 or
         inputs.policy.systemic_set_cost == 0 or inputs.policy.systemic_set_cost > readiness_units)
         return error.InvalidPolicy;
-    if (inputs.observations.len > max_observations) return error.TooManyObservations;
+    if (inputs.observations.len > max_observations or inputs.conditioning.len > max_observations)
+        return error.TooManyObservations;
+    _ = primitives.Timestamp.parse(inputs.as_of.bytes) catch return error.InvalidObservation;
+    for (inputs.conditioning, 0..) |evidence, index| {
+        if (evidence.version != 1 or evidence.joules == 0) return error.InvalidObservation;
+        _ = primitives.Id.parse(evidence.workout_id.bytes) catch return error.InvalidObservation;
+        _ = primitives.Timestamp.parse(evidence.observed_at.bytes) catch return error.InvalidObservation;
+        _ = try evidenceAge(inputs.as_of, evidence.observed_at);
+        for (inputs.conditioning[0..index]) |prior| {
+            if (prior.workout_id.eql(evidence.workout_id)) return error.DuplicateObservation;
+        }
+    }
     var completed_set_count: usize = 0;
     for (inputs.history.workouts) |workout| {
         _ = try evidenceAge(inputs.as_of, workout.completed_at);
@@ -640,4 +684,114 @@ test "soreness expires and skipped work creates no systemic stress" {
     });
     defer result.deinit();
     try std.testing.expectEqual(Status.unknown, result.state.find(quad).?.status);
+}
+
+test "tracked conditioning only contributes systemic stress with explicit measured work" {
+    const at = try primitives.Timestamp.parse("2026-08-22T12:00:00Z");
+    const ride = try primitives.Id.parse("ride");
+    const workout_id = try primitives.Id.parse("workout-1");
+    const sets = [_]training.CompletedSet{.{
+        .id = try .parse("interval"),
+        .kind = try .parse("caudex.conditioning.work"),
+        .status = .completed,
+        .actual_metrics = &.{},
+    }};
+    const completed = [_]training.CompletedExercise{.{ .exercise_id = ride, .sets = &sets }};
+    const workouts = [_]training.CompletedWorkout{.{
+        .id = workout_id,
+        .started_at = try .parse("2026-08-22T11:30:00Z"),
+        .completed_at = at,
+        .exercises = &completed,
+    }};
+    const exercises = [_]training.Exercise{.{
+        .id = ride,
+        .muscle_contributions = &.{.{ .muscle_id = try .parse("quads"), .role = .primary }},
+    }};
+    var credited = try volume.calculate(std.testing.allocator, .{
+        .catalog = .{ .exercises = &exercises },
+        .history = .{ .workouts = &workouts },
+    });
+    defer credited.deinit();
+    try std.testing.expectEqual(0, credited.state.contributions.len);
+    var inputs = Inputs{
+        .as_of = at,
+        .catalog = .{ .exercises = &exercises },
+        .history = .{ .workouts = &workouts },
+        .volume_state = credited.state,
+    };
+    var disabled = try evaluate(std.testing.allocator, inputs);
+    defer disabled.deinit();
+    try std.testing.expectEqual(Status.unknown, disabled.state.systemic.status);
+    try std.testing.expectEqual(0, disabled.state.systemic.recent_training_stress);
+
+    var evidence = [_]ConditioningEvidence{.{
+        .workout_id = workout_id,
+        .observed_at = at,
+        .joules = 1800 * 200,
+    }};
+    inputs.conditioning = &evidence;
+    inputs.as_of = try .parse("2026-08-23T12:00:00Z");
+    var halfway = try evaluate(std.testing.allocator, inputs);
+    defer halfway.deinit();
+    try std.testing.expectEqual(360_000, halfway.state.systemic.recent_training_stress);
+    try std.testing.expectEqual(180_000, halfway.state.systemic.fatigue.?);
+    try std.testing.expectEqual(1, halfway.state.systemic.factors.len);
+    try std.testing.expect(workout_id.eql(halfway.state.systemic.factors[0].workout_id.?));
+    try std.testing.expectEqual(0, halfway.state.muscles.len);
+
+    inputs.as_of = try .parse("2026-08-30T12:00:00Z");
+    var expired = try evaluate(std.testing.allocator, inputs);
+    defer expired.deinit();
+    try std.testing.expectEqual(Status.unknown, expired.state.systemic.status);
+    inputs.as_of = at;
+    evidence[0].joules = std.math.maxInt(u64);
+    var capped = try evaluate(std.testing.allocator, inputs);
+    defer capped.deinit();
+    try std.testing.expectEqual(readiness_units, capped.state.systemic.recent_training_stress);
+    try std.testing.expectEqual(0, capped.state.systemic.readiness.?);
+}
+
+test "conditioning evidence is versioned, bounded, and unique per workout" {
+    const at = try primitives.Timestamp.parse("2026-08-22T12:00:00Z");
+    var ids: [max_observations][16]u8 = undefined;
+    var evidence: [max_observations + 1]ConditioningEvidence = undefined;
+    for (&ids, 0..) |*buf, i| {
+        evidence[i] = .{
+            .workout_id = try .parse(try std.fmt.bufPrint(buf, "ride-{d}", .{i})),
+            .observed_at = at,
+            .joules = 1,
+        };
+    }
+    var inputs = Inputs{
+        .as_of = at,
+        .catalog = .{ .exercises = &.{} },
+        .history = .{},
+        .volume_state = .{
+            .policy_id = volume.CreditPolicy.firstParty().id,
+            .policy_version = 1,
+            .scope = .all_history,
+            .muscles = &.{},
+            .contributions = &.{},
+        },
+        .conditioning = &evidence,
+    };
+    try std.testing.expectError(error.TooManyObservations, validate(inputs));
+    inputs.conditioning = evidence[0..max_observations];
+    try validate(inputs);
+    inputs.conditioning = evidence[0 .. max_observations - 1];
+    try validate(inputs);
+    inputs.conditioning = evidence[0..2];
+    evidence[1] = evidence[0];
+    try std.testing.expectError(error.DuplicateObservation, validate(inputs));
+    inputs.conditioning = evidence[0..1];
+    evidence[0].version = 2;
+    try std.testing.expectError(error.InvalidObservation, validate(inputs));
+    evidence[0].version = 1;
+    evidence[0].joules = 0;
+    try std.testing.expectError(error.InvalidObservation, validate(inputs));
+    evidence[0].joules = 1;
+    evidence[0].observed_at = try .parse("2026-08-22T12:00:01Z");
+    try std.testing.expectError(error.FutureEvidence, validate(inputs));
+    evidence[0].observed_at = .{ .bytes = "" };
+    try std.testing.expectError(error.InvalidObservation, validate(inputs));
 }

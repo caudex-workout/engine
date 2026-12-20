@@ -57,7 +57,7 @@ fn repositoryTestAssets(b: *std.Build) *std.Build.Module {
         "schemas/v0/evaluation-result.schema.json",                       "schemas/methodologies/double-progression-config-v1.schema.json",
         "schemas/methodologies/double-progression-state-v1.schema.json",  "schemas/methodologies/rpe-top-set-backoff-config-v1.schema.json",
         "schemas/methodologies/rpe-top-set-backoff-state-v1.schema.json", "src/progression/policy.zig",
-        "fixtures/tracking/edit-session-v1.json",
+        "fixtures/tracking/edit-session-v1.json",                         "fixtures/templates/conditioning-ride-v1.json",
     };
     for (paths) |path| _ = files.addCopyFile(b.path(path), path);
     const source = files.add("root.zig",
@@ -117,6 +117,7 @@ fn repositoryTestAssets(b: *std.Build) *std.Build.Module {
         \\pub const tracking_snapshot = @embedFile("fixtures/tracking/snapshot-v1.json");
         \\pub const tracking_rejected_batch = @embedFile("fixtures/tracking/rejected-batch-v1.json");
         \\pub const squat_day = @embedFile("fixtures/templates/squat-day-v1.json");
+        \\pub const ride = @embedFile("fixtures/templates/conditioning-ride-v1.json");
         \\pub const portable_export = @embedFile("fixtures/portable/export-v1.json");
         \\pub const sqlite_migration = @embedFile("adapters/sqlite/migrations/001_initial.sql");
         \\pub const canonical_schema = @embedFile("schemas/v0/canonical.schema.json");

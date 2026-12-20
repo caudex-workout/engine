@@ -131,3 +131,96 @@ catalog entries. Oversized catalogs, memberships, set collections or tag
 collections yield `workflow.completion_limit_exceeded`. Invalid metric vectors
 yield `workflow.invalid_metric`. The JSON workflow retains its 256-set total
 document bound. See the [history and credit rules](../tracking/workflows-and-templates.md#completion-history-and-credit).
+
+## Conditioning in Zig
+
+Use `caudex.session_composer.conditioning` for steady or repeated timed work.
+A host supplies the activity identity when building the tracking template.
+The engine accepts whole seconds, meters, seconds per kilometer, mean watts
+and inclusive heart-rate bands in beats per minute. The host defines those
+bands and supplies measured values. Device ingestion and zone diagnosis
+stay outside Caudex.
+
+```zig
+const cardio = caudex.session_composer.conditioning;
+var phases: [cardio.max_phases]cardio.Phase = undefined;
+const ride = try cardio.schedule(null, .{ .hard_maximum_minutes = 25 }, null, .{
+    .prescription = .{
+        .repetitions = 4,
+        .work = .{ .seconds = 240, .watts = 220 },
+        .recovery = .{ .seconds = 180 },
+    },
+}, &phases);
+```
+
+This yields seven phases totaling 1,500 seconds. A single work phase is
+steady state. Supply recovery exactly when repetitions exceed one. Optional
+warmup and cooldown each run once. The limit is 64 efforts and 129 phases.
+All targets are positive. A zone may have identical endpoints.
+
+### Roles and time limits
+
+Set `programs.definition.Role.conditioning` and include it in the host's
+definition fingerprint. Resolve the occurrence normally. An empty `items`
+list is valid only with conditioning. For that role, bypass strength planning
+and call `scheduleRole(resolved, constraints, null, &phases)`. For mixed work,
+pass the finalized strength execution as the third argument. For a moved
+session use the available continuation's `planned` value. The host still
+accepts or declines advancement through the schedule API.
+
+Check `conflict` before acceptance. The tighter of the retained execution
+budget and `hard_maximum_minutes` applies to the sum. A conflict preserves
+both blocks so the host can revise the request. The result borrows the
+execution, occurrence ID and phase buffer. Add `strength_start_seconds` to
+each execution step's start. Run phases consecutively beginning at
+`conditioning_start_seconds`. Choose `before_strength` or `after_strength`
+to force the order. Default `protect_priority` places conditioning last if
+the configured `priority_lift` is present or no priority was supplied.
+Otherwise conditioning goes first. Groups and ramps stay intact.
+
+### Logging and evaluation
+
+The [portable ride template](../../fixtures/templates/conditioning-ride-v1.json)
+uses workflow v1. Decode it with `decodeTemplateDocument` and
+`templateToDomain`, or generate the sets with
+`caudex_workflows.conditioningTemplateSets` using one set and up to six
+metrics per phase. Put them in a template exercise such as `bike`. A mixed
+template can include strength exercises in the same workout. For an accepted
+strength execution, preserve its provenance with `instantiateExecution` and
+add the conditioning membership and sets through tracking commands. Retain
+the accepted phases and ordered set IDs. Respect the existing template and
+tracking limits.
+
+The reserved kinds are `caudex.conditioning.warmup`, `caudex.conditioning.work`,
+`caudex.conditioning.recovery` and `caudex.conditioning.cooldown`. Duration and
+distance use `s` and `m`. Pace uses `pace_seconds_per_km` with `s`. The codes
+`power_watts`, `zone_min_bpm`, `zone_max_bpm` and `heart_rate_bpm` use whole
+`count` values. No wire version changes.
+
+Use `conditioningActualMetrics` with up to four metrics for each tracking
+completion. Record an interrupted effort as partial with actual elapsed
+seconds. Decode with `conditioningLogs` and pass the result to `evaluate`.
+IDs, order and targets must match. Completed and partial phases require
+positive elapsed seconds. Failed phases may have actuals. Open and skipped
+phases have none. Two complete efforts, two recoveries and 81 seconds of
+the third effort give 921 actual seconds. Missing observations stay unknown.
+Duration, distance and power are minima. Pace is a maximum compared before
+rounding. Zero or absent distance yields unknown pace. Display pace rounds
+to the nearest whole second, ties up.
+
+### Recovery and opt-out
+
+The first-party volume policy gives these phases no muscle credit.
+Systemic recovery excludes them from ordinary set stress. Hosts already
+using these four custom kinds for strength should rename them before
+upgrading. To opt in, pass `Evaluation.evidence(workout_id, observed_at)`
+when non-null through `recovery.Inputs.conditioning`. Version 1 sums
+measured mean watts times actual seconds only on phases with measured
+power. Zero measured work produces no evidence. Supply at most one record
+per workout and 512 per snapshot. Each joule costs one readiness millionth
+up to one million per workout, subject to the existing evidence window and
+systemic decay. This is a programming coefficient, not a physiological
+estimate.
+
+Omit role conditioning and recovery evidence for strength-only requests.
+Passing null options to `schedule` also keeps the original execution intact.

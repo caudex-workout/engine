@@ -4,6 +4,7 @@
 //! search is deliberately absent: fixed and adaptive selections are copied
 //! into resolved session intent for the shared planner.
 
+const cardio = @import("../conditioning.zig");
 const mesocycle = @import("mesocycle.zig");
 const std = @import("std");
 const primitives = @import("../primitives.zig");
@@ -49,6 +50,7 @@ pub const Role = struct {
     name: []const u8,
     purpose: ?[]const u8 = null,
     items: []const Item,
+    conditioning: ?cardio.Options = null,
     default_progression: ?progression.Lane = null,
     expected_duration_minutes: ?u16 = null,
 };
@@ -196,13 +198,25 @@ pub fn validate(
         }
 
         for (block.roles, 0..) |role, role_index| {
-            if (role.items.len == 0 or role.items.len > max_items_per_role) {
+            if (role.conditioning) |options| {
+                options.validate() catch {
+                    try appendIssue(
+                        storage,
+                        &count,
+                        "program.role.invalid_conditioning",
+                        "/definition/blocks/roles/conditioning",
+                        "Invalid conditioning prescription or priority lift.",
+                    );
+                    continue;
+                };
+            }
+            if ((role.items.len == 0 and role.conditioning == null) or role.items.len > max_items_per_role) {
                 try appendIssue(
                     storage,
                     &count,
                     "program.role.items_exceeded",
                     "/definition/blocks/roles/items",
-                    "A session role requires a bounded non-empty item list.",
+                    "A role needs strength items or conditioning and must respect the item limit.",
                 );
                 continue;
             }
