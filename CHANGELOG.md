@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add Zig `history.analytics` queries for exercise records, block comparisons,
+  program adherence and versioned strength, volume and readiness history.
+  Existing history helpers and wire formats are unchanged.
+
 - Replace the loose athlete/session settings contract with first-class athlete
   profiles, reusable training locations, session-scoped training context,
   deterministic resolution/provenance, and profile persistence/portable state.

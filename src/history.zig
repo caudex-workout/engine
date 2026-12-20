@@ -1,3 +1,4 @@
+pub const analytics = @import("analytics.zig");
 const std = @import("std");
 const primitives = @import("primitives.zig");
 const training = @import("training.zig");
@@ -452,4 +453,8 @@ test "Epley estimate identifies formula and rounds deterministically" {
             5,
         ),
     );
+}
+
+test {
+    _ = analytics;
 }

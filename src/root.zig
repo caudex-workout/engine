@@ -43,6 +43,7 @@ pub const adaptation = @import("adaptation.zig");
 pub const adaptive_workflow = @import("adaptive_workflow.zig");
 
 test "library test target is wired" {
+    _ = history.analytics;
     _ = athlete_profile;
     _ = exercise_selection;
     _ = planning;

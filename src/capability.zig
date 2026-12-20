@@ -102,7 +102,7 @@ fn divisor(d: training.Decimal) ?u128 {
 }
 
 // At most an i64 mantissa times 100,000,000. Round once to the nearest gram.
-fn grams(m: training.Measurement) ?u32 {
+pub fn grams(m: training.Measurement) ?u32 {
     const scale = divisor(m.value) orelse return null;
     const factor: u128 = switch (m.unit) {
         .g => 100000,
@@ -114,7 +114,7 @@ fn grams(m: training.Measurement) ?u32 {
     return if (amount == 0 or amount > 10000000) null else @intCast(amount);
 }
 
-fn whole(m: training.Measurement) ?u32 {
+pub fn whole(m: training.Measurement) ?u32 {
     const scale = divisor(m.value) orelse return null;
     const n: u128 = @intCast(m.value.mantissa);
     return if (n % scale == 0) std.math.cast(u32, n / scale) else null;
@@ -132,7 +132,28 @@ fn include(e: *Evidence, mass: u32, quality: u32, request: Request) void {
     e.weight = quality * freshness * @as(u32, if (e.transferred) 1 else 4);
 }
 
+/// Score one comparable set before session selection, aging and outlier filtering.
+/// The caller supplies the exercise definition and bounded metrics from accepted history.
+pub fn setEstimate(exercise: training.Exercise, set: training.CompletedSet) ?u32 {
+    if (!compatible(exercise) or set.actual_metrics.len > 32) return null;
+    var projection: Projection = .{};
+    _ = project(&projection, set);
+    return projection.grams;
+}
+
+const Projection = struct { grams: ?u32 = null, reps: u32 = 0, quality: u32 = 0 };
+
 fn score(e: *Evidence, set: training.CompletedSet, request: Request) Reason {
+    var projection: Projection = .{};
+    const reason = project(&projection, set);
+    const mass = projection.grams orelse return reason;
+    const n = projection.reps;
+    const proximity = 13 - @max(n, request.target_reps) + @min(n, request.target_reps);
+    include(e, mass, projection.quality * proximity, request);
+    return if (e.weight == 0) .incompatible_load else reason;
+}
+
+fn project(result: *Projection, set: training.CompletedSet) Reason {
     switch (set.status) {
         .failed => return .failed,
         .skipped => return .skipped,
@@ -167,8 +188,7 @@ fn score(e: *Evidence, set: training.CompletedSet, request: Request) Reason {
     const effective = n + (rir orelse 0);
     const projected = if (effective == 1) mass else (mass * (30 + effective) + 15) / 30;
     const quality: u32 = if (set.status == .partial) 1 else if (rir == null) 2 else 4;
-    include(e, projected, quality * (13 - @max(n, request.target_reps) + @min(n, request.target_reps)), request);
-    if (e.weight == 0) return .incompatible_load;
+    result.* = .{ .grams = projected, .reps = n, .quality = quality };
     return if (set.status == .partial) .partial else if (rir == null) .missing_effort else .included;
 }
 

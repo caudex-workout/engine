@@ -29,6 +29,8 @@ fn repositoryTestAssets(b: *std.Build) *std.Build.Module {
         "src/double_progression.zig",                                     "src/duration.zig",
         "src/engine.zig",                                                 "src/exercise_knowledge.zig",
         "src/exercise_selection.zig",                                     "src/filtering.zig",
+        "src/analytics.zig",                                              "src/analytics_window.zig",
+        "src/analytics_occurrences.zig",                                  "src/analytics_snapshots.zig",
         "src/history.zig",                                                "src/load_math.zig",
         "src/methodology.zig",                                            "src/ordering.zig",
         "src/primitives.zig",                                             "src/programming.zig",
@@ -73,6 +75,10 @@ fn repositoryTestAssets(b: *std.Build) *std.Build.Module {
         \\pub const src_exercise_knowledge = @embedFile("src/exercise_knowledge.zig");
         \\pub const src_exercise_selection = @embedFile("src/exercise_selection.zig");
         \\pub const src_filtering = @embedFile("src/filtering.zig");
+        \\pub const src_analytics = @embedFile("src/analytics.zig");
+        \\pub const src_analytics_window = @embedFile("src/analytics_window.zig");
+        \\pub const src_analytics_occurrences = @embedFile("src/analytics_occurrences.zig");
+        \\pub const src_analytics_snapshots = @embedFile("src/analytics_snapshots.zig");
         \\pub const src_history = @embedFile("src/history.zig");
         \\pub const src_load_math = @embedFile("src/load_math.zig");
         \\pub const src_methodology = @embedFile("src/methodology.zig");

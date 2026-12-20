@@ -38,14 +38,15 @@ test "public root exports are intentional" {
 
 test "core source has no forbidden effect or dependency imports" {
     const sources = .{
-        assets.src_root,                 assets.src_athlete_profile,     assets.src_canonical,          assets.src_canonical_json,     assets.src_diagnostics,
-        assets.src_discovery,            assets.src_double_progression,  assets.src_duration,           assets.src_engine,             assets.src_exercise_knowledge,
-        assets.src_exercise_selection,   assets.src_filtering,           assets.src_history,            assets.src_load_math,          assets.src_methodology,
-        assets.src_ordering,             assets.src_primitives,          assets.src_program_planning,   assets.src_session_composer,   assets.src_rpe_top_set_backoff,
-        assets.src_training,             assets.src_adaptation,          assets.src_adaptive_workflow,  assets.src_recovery,           assets.src_planning_root,
-        assets.src_planning_problem,     assets.src_planning_build,      assets.src_planning_solver,    assets.src_programs_root,      assets.src_programs_intent,
-        assets.src_programs_hypertrophy, assets.src_programs_definition, assets.src_programs_lifecycle, assets.src_programs_mesocycle, assets.src_progression_root,
-        assets.src_progression_policy,   assets.src_capability,          assets.src_programs_schedule,
+        assets.src_root,                 assets.src_athlete_profile,     assets.src_canonical,             assets.src_canonical_json,      assets.src_diagnostics,
+        assets.src_discovery,            assets.src_double_progression,  assets.src_duration,              assets.src_engine,              assets.src_exercise_knowledge,
+        assets.src_exercise_selection,   assets.src_filtering,           assets.src_history,               assets.src_load_math,           assets.src_methodology,
+        assets.src_ordering,             assets.src_primitives,          assets.src_program_planning,      assets.src_session_composer,    assets.src_rpe_top_set_backoff,
+        assets.src_training,             assets.src_adaptation,          assets.src_adaptive_workflow,     assets.src_recovery,            assets.src_planning_root,
+        assets.src_planning_problem,     assets.src_planning_build,      assets.src_planning_solver,       assets.src_programs_root,       assets.src_programs_intent,
+        assets.src_programs_hypertrophy, assets.src_programs_definition, assets.src_programs_lifecycle,    assets.src_programs_mesocycle,  assets.src_progression_root,
+        assets.src_analytics,            assets.src_analytics_window,    assets.src_analytics_occurrences, assets.src_analytics_snapshots, assets.src_progression_policy,
+        assets.src_capability,           assets.src_programs_schedule,
     };
     const forbidden = .{
         "std.fs",
