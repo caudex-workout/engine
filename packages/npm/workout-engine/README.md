@@ -28,6 +28,34 @@ Use `caudex.runtime` or the existing v0.1 top-level methods when you want to
 supply complete canonical request snapshots directly. The convenience facade
 does not add hidden engine state; clocks and IDs remain injectable.
 
+## Exercise preference review
+
+In builds that advertise `reviewPreferences`, call `caudex.reviewPreferences`
+or `caudex.runtime.reviewPreferences` with a `PreferenceReviewRequest`.
+The schema is available at `@caudex-workout/engine/schema/preferences`.
+
+```ts
+const scope = { locationId: "gym", roleId: "press" };
+const review = caudex.reviewPreferences({
+  version: 1, ...scope, exerciseId: "incline-press", asOfDay, opportunities,
+});
+if (review.proposal && athleteAccepted(review.proposal, review.sources)) {
+  const ranked = caudex.rankExercises({
+    role, catalog,
+    context: { preferenceReview: { ...scope, asOfDay, accepted: [review.proposal] } },
+  });
+  console.log(ranked.selected);
+}
+```
+
+Join recommendations and actual exercises using stable opportunity IDs.
+Preserve each ID and increase its revision for corrections. Mark voluntary
+choices explicitly. Supply whole days on the same timeline throughout.
+Review the sources and confidence before deciding. If the athlete declines,
+save `review.rejection` and pass it as `rejection` on the next review.
+To revoke an accepted preference, remove it from `accepted`. Explicit policy
+and hard constraints remain authoritative.
+
 ## Adaptive muscle volume
 
 In builds with adaptive-volume support, `caudex.adaptVolume(request)` and

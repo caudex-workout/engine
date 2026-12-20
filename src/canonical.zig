@@ -146,6 +146,7 @@ pub const ExerciseSelectionPolicy = struct {
 };
 
 pub const ExerciseSelectionContext = struct {
+    preferenceReview: ?@import("programs/preferences.zig").Ranking = null,
     availableEquipmentIds: ?[]const []const u8 = null,
     excludedRestrictionIds: []const []const u8 = &.{},
     excludedExerciseIds: []const []const u8 = &.{},

@@ -27,6 +27,7 @@ and whether a proposal is accepted or stored.
 - [CLI and TUI reference client](apps/caudex-cli/README.md)
 - [Browser playground](examples/browser/README.md)
 - [Program planning](docs/programs.md)
+- [Exercise preference review](docs/contracts/preferences.md) (unreleased)
 - [Plateau detection and intervention review](docs/contracts/plateaus.md) (unreleased)
 - [Training history and progress analytics](docs/contracts/analytics.md) (unreleased)
 - [Exercise capability estimates and calibration](docs/contracts/capability.md) (unreleased)

@@ -6,6 +6,7 @@ const primitives = @import("../primitives.zig");
 const training = @import("../training.zig");
 const program_intent = @import("../programs/intent.zig");
 const hypertrophy = @import("../programs/hypertrophy.zig");
+const preference_ranking = @import("../programs/preference_ranking.zig");
 const model = @import("problem.zig");
 const solver = @import("solver.zig");
 
@@ -21,6 +22,7 @@ pub const SessionContext = struct {
     /// User preferences remain distinct from an adaptive slot's inline
     /// preferred set, which belongs to the program-correctness tier.
     exercise_preferences: []const ExercisePreference = &.{},
+    preference_review: ?@import("../programs/preferences.zig").Ranking = null,
     muscle_priorities: []const hypertrophy.MusclePriority = &.{},
     target_duration_minutes: ?u16 = null,
     volume_context: ?model.VolumeContext = null,
@@ -76,7 +78,9 @@ pub fn build(
     if (policy != null and intent.strategy != .adaptive_hypertrophy)
         return error.PolicyForNonAdaptiveIntent;
 
-    const objective_count = try requiredObjectiveCount(context, policy);
+    var accepted: [preference_ranking.max_accepted]ExercisePreference = undefined;
+    const exercise_preferences = try resolvePreferences(intent, context, &accepted);
+    const objective_count = try requiredObjectiveCount(context, policy, exercise_preferences.len);
     const authored = if (policy) |value| value.duration_estimates else &.{};
     if (authored.len != 0 and context.duration_estimates.len != 0)
         return error.InvalidConstraints;
@@ -102,7 +106,7 @@ pub fn build(
         }
     }
     var objective_count_written: usize = 0;
-    for (context.exercise_preferences) |preference| {
+    for (exercise_preferences) |preference| {
         storage.objectives[objective_count_written] = .{ .exercise_preference = .{
             .target = preference.target,
             .direction = preference.direction,
@@ -207,8 +211,43 @@ pub const default_avoid_exercise_reuse_weight: u16 = 100;
 pub const default_movement_variety_weight: u16 = 10;
 pub const default_equipment_transition_weight: u16 = 1;
 
-fn requiredObjectiveCount(context: SessionContext, policy: ?hypertrophy.SessionPolicy) BuildError!usize {
-    var count = std.math.add(usize, context.exercise_preferences.len, context.muscle_priorities.len) catch
+fn resolvePreferences(
+    intent: program_intent.PlannedSessionIntent,
+    context: SessionContext,
+    accepted: []ExercisePreference,
+) BuildError![]const ExercisePreference {
+    const explicit = context.exercise_preferences;
+    const review = context.preference_review orelse return explicit;
+    preference_ranking.validate(review) catch return error.InvalidConstraints;
+    if (!std.mem.eql(u8, intent.role_id.bytes, review.roleId) or explicit.len != 0)
+        return explicit;
+
+    // Objectives apply to the whole session. Even the smallest explicit slot
+    // preference must outrank a learned choice in that session.
+    for (intent.slots) |slot| {
+        if (slot.selection != .adaptive) continue;
+        const preferred = slot.selection.adaptive.preferred;
+        if (preferred.exercise_ids.len != 0 or preferred.family_ids.len != 0) return explicit;
+    }
+    var count: usize = 0;
+    for (review.accepted) |item| {
+        if (!preference_ranking.active(review, item)) continue;
+        accepted[count] = .{
+            .target = .{ .exercise = .{ .bytes = item.exerciseId } },
+            .direction = if (item.direction == .prefer) .prefer else .avoid,
+            .weight = 1,
+        };
+        count += 1;
+    }
+    return accepted[0..count];
+}
+
+fn requiredObjectiveCount(
+    context: SessionContext,
+    policy: ?hypertrophy.SessionPolicy,
+    preference_count: usize,
+) BuildError!usize {
+    var count = std.math.add(usize, preference_count, context.muscle_priorities.len) catch
         return error.TooManyObjectives;
     count = std.math.add(usize, count, 3) catch
         return error.TooManyObjectives;
@@ -467,4 +506,57 @@ test "build rejects insufficient caller storage before writing" {
         .catalog = .{ .exercises = &.{} },
         .exercise_preferences = &.{.{ .target = .{ .exercise = id }, .weight = 1 }},
     }, null, .{ .objectives = &objectives, .duration_estimates = &durations }));
+}
+
+test "adaptive planning lowers accepted choices to soft objectives in the intended role only" {
+    const id = try primitives.Id.parse("upper");
+    const a = try primitives.Id.parse("a");
+    const b = try primitives.Id.parse("b");
+    const slots = [_]program_intent.Slot{.{
+        .id = id,
+        .selection = .{ .adaptive = .{} },
+        .progression = .{ .state_id = id, .method = undefined },
+    }};
+    const intent = program_intent.PlannedSessionIntent{
+        .definition_id = id,
+        .definition_version = 1,
+        .definition_fingerprint = "fingerprint",
+        .instance_id = id,
+        .occurrence_id = id,
+        .block_id = id,
+        .role_id = id,
+        .planning_state_revision = 1,
+        .strategy = .adaptive_hypertrophy,
+        .slots = &slots,
+    };
+    var context = SessionContext{
+        .as_of = try primitives.Timestamp.parse("2026-08-17T12:00:00Z"),
+        .catalog = .{ .exercises = &.{ .{ .id = a }, .{ .id = b } } },
+        .preference_review = .{
+            .asOfDay = 5,
+            .locationId = "gym",
+            .roleId = "upper",
+            .accepted = &.{.{
+                .exerciseId = "b",
+                .locationId = "gym",
+                .roleId = "upper",
+                .expiresAtDay = 20,
+                .direction = .prefer,
+            }},
+        },
+    };
+    var objectives: [4]model.Objective = undefined;
+    const storage = Storage{ .objectives = &objectives, .duration_estimates = &.{} };
+    const learned = try build(intent, context, null, storage);
+    try std.testing.expectEqual(4, learned.objectives.len);
+    try std.testing.expect(learned.objectives[0].exercise_preference.target.exercise.eql(b));
+    context.exercise_preferences = &.{.{ .target = .{ .exercise = a }, .weight = 1 }};
+    const explicit = try build(intent, context, null, storage);
+    try std.testing.expectEqual(4, explicit.objectives.len);
+    try std.testing.expect(explicit.objectives[0].exercise_preference.target.exercise.eql(a));
+    context.exercise_preferences = &.{};
+    var other = intent;
+    other.role_id = try .parse("lower");
+    const unrelated = try build(other, context, null, storage);
+    try std.testing.expectEqual(3, unrelated.objectives.len);
 }

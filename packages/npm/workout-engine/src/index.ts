@@ -1,5 +1,7 @@
+import type { PreferenceRanking, PreferenceReviewResult, PreferenceReviewRequest } from "../types/preferences.js";
 import type { AdaptiveRequest, AdaptiveResponse } from "../types/adaptation.js";
 export type * from "../types/adaptation.js";
+export type * from "../types/preferences.js";
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -163,6 +165,7 @@ export interface ExerciseSelectionPolicy {
   overlapPenalty?: number;
 }
 export interface ExerciseSelectionContext {
+  preferenceReview?: PreferenceRanking;
   availableEquipmentIds?: string[];
   excludedRestrictionIds?: string[];
   excludedExerciseIds?: string[];
@@ -1330,6 +1333,7 @@ export interface RuntimeFacade {
   calculateVolume(request: VolumeCalculateRequest): MuscleVolumeState;
   estimateVolume(request: VolumeEstimateRequest): VolumeEstimateImpact;
   adaptVolume(request: AdaptiveRequest): AdaptiveResponse;
+  reviewPreferences(request: PreferenceReviewRequest): PreferenceReviewResult;
 }
 
 function invalidProgramRequest(request: ProgramRecommendationRequest): ProgramRecommendationResult | null {
@@ -1429,6 +1433,7 @@ export interface Caudex {
   calculateVolume(request: VolumeCalculateRequest): MuscleVolumeState;
   estimateVolume(request: VolumeEstimateRequest): VolumeEstimateImpact;
   adaptVolume(request: AdaptiveRequest): AdaptiveResponse;
+  reviewPreferences(request: PreferenceReviewRequest): PreferenceReviewResult;
   listMethodologies(): DiscoveryRegistry;
   describeMethodology(id: string): MethodologyDescriptor;
   listCapabilities(): DiscoveryRegistry;
@@ -1456,9 +1461,9 @@ export async function createCaudex(
 }
 
 // Accepted state is replayed verbatim. Never silently round a revision, credit, or ID.
-function checkAdaptiveNumber(_key: string, value: unknown): unknown {
+function checkInteger(operation: string, value: unknown): unknown {
   if (typeof value === "number" && !Number.isSafeInteger(value)) {
-    throw new CaudexRuntimeError("Adaptive volume requires safe integer numbers.", STATUS_INVALID_REQUEST);
+    throw new CaudexRuntimeError(`${operation} requires safe integer numbers.`, STATUS_INVALID_REQUEST);
   }
   return value;
 }
@@ -1471,14 +1476,18 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
   const volatileActiveWorkouts = new Map<string, ActiveWorkoutRecord>();
   const execute = <Request, Result>(
     request: Request,
-    operation: "recommend" | "evaluate" | "recommendProgram" | "evaluateProgram" | "composeSession" | "rankExercises" | "findSubstitutes" | "validateProgramDefinition" | "instantiateProgram" | "resolvePlannedSession" | "proposeProgramAdvancement" | "applyTrackingCommand" | "applyTrackingBatch" | "instantiateRecommendation" | "instantiateTemplate" | "completeForEvaluation" | "calculateVolume" | "estimateVolume" | "adaptVolume" | "listMethodologies" | "describeMethodology" | "validateMethodologyConfig" | "validateMethodologyState" | "listCapabilities" | "exportPortable" | "validatePortableImport",
+    operation: "recommend" | "evaluate" | "recommendProgram" | "evaluateProgram" | "composeSession" | "rankExercises" | "findSubstitutes" | "validateProgramDefinition" | "instantiateProgram" | "resolvePlannedSession" | "proposeProgramAdvancement" | "applyTrackingCommand" | "applyTrackingBatch" | "instantiateRecommendation" | "instantiateTemplate" | "completeForEvaluation" | "calculateVolume" | "estimateVolume" | "adaptVolume" | "reviewPreferences" | "listMethodologies" | "describeMethodology" | "validateMethodologyConfig" | "validateMethodologyState" | "listCapabilities" | "exportPortable" | "validatePortableImport",
     programmingResult: boolean,
   ): Result => {
     if (disposed) {
       throw new CaudexRuntimeError("The Caudex runtime has been disposed.");
     }
     let requestBytes: Uint8Array;
-    const validateNumber = operation === "adaptVolume" ? checkAdaptiveNumber : undefined;
+    const validateNumber = operation === "adaptVolume" || operation === "reviewPreferences"
+      ? (_key: string, value: unknown) => checkInteger(
+          operation === "adaptVolume" ? "Adaptive volume" : "Preference review", value,
+        )
+      : undefined;
     try {
       const envelope = { schemaVersion: 1, operation, payload: request };
       requestBytes = new TextEncoder().encode(JSON.stringify(envelope, validateNumber));
@@ -1595,6 +1604,7 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
     instantiateTemplate: (request) => execute(request, "instantiateTemplate", false),
     completeForEvaluation: (request) => execute(request, "completeForEvaluation", false),
     calculateVolume: (request) => execute<VolumeCalculateRequest, MuscleVolumeState>(request, "calculateVolume", false),
+    reviewPreferences: (request) => execute<PreferenceReviewRequest, PreferenceReviewResult>(request, "reviewPreferences", false),
     adaptVolume: (request) => execute<AdaptiveRequest, AdaptiveResponse>(request, "adaptVolume", false),
     estimateVolume: (request) => execute<VolumeEstimateRequest, VolumeEstimateImpact>(request, "estimateVolume", false),
   };
@@ -1708,6 +1718,7 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
       return execute<VolumeCalculateRequest, MuscleVolumeState>(request, "calculateVolume", false);
     },
     adaptVolume: runtimeFacade.adaptVolume,
+    reviewPreferences: runtimeFacade.reviewPreferences,
     estimateVolume(request) {
       return execute<VolumeEstimateRequest, VolumeEstimateImpact>(request, "estimateVolume", false);
     },

@@ -140,6 +140,7 @@ const Operation = enum {
     calculateVolume,
     estimateVolume,
     adaptVolume,
+    reviewPreferences,
 };
 
 const ExecutionRequest = struct {
@@ -182,6 +183,16 @@ fn executeDispatch(runtime: *Runtime, input: []const u8, out: *OwnedBuffer) Exec
         .findSubstitutes => executeExerciseSelection(runtime, writer.buffered(), out, true),
         .calculateVolume => executeVolumeCalculation(runtime, writer.buffered(), out),
         .estimateVolume => executeVolumeEstimate(runtime, writer.buffered(), out),
+        .reviewPreferences => {
+            const preferences = caudex.programs.preferences;
+            const request = try canonical_json.decodeValue(preferences.Request, runtime.allocator(), writer.buffered(), .{ .max_collection_items = 16_384 });
+            defer request.deinit();
+            if (request.value.version != 1) return error.UnsupportedVersion;
+            const sources = try runtime.allocator().alloc(preferences.Source, preferences.max_events);
+            defer runtime.allocator().free(sources);
+            const review = preferences.review(request.value, sources) catch return error.InvalidRequest;
+            return encodeOwned(runtime, review, out);
+        },
         .adaptVolume => {
             const bytes = caudex.adaptive_workflow.run(runtime.allocator(), writer.buffered()) catch |err| return switch (err) {
                 error.OutOfMemory => error.OutOfMemory,
@@ -318,7 +329,7 @@ fn translateSelectionRole(allocator: std.mem.Allocator, value: canonical.Exercis
 }
 
 fn translateSelectionContext(allocator: std.mem.Allocator, value: canonical.ExerciseSelectionContext) ExecuteError!exercise_selection.Context {
-    return .{ .available_equipment_ids = if (value.availableEquipmentIds) |ids| try translateIds(allocator, ids) else null, .excluded_restriction_ids = try translateIds(allocator, value.excludedRestrictionIds), .excluded_exercise_ids = try translateIds(allocator, value.excludedExerciseIds), .recent_exercise_ids = try translateIds(allocator, value.recentExerciseIds), .already_selected_exercise_ids = try translateIds(allocator, value.alreadySelectedExerciseIds), .already_selected_family_ids = try translateIds(allocator, value.alreadySelectedFamilyIds), .policy = .{ .preferred_exercises = try translateIds(allocator, value.policy.preferredExercises), .disliked_exercises = try translateIds(allocator, value.policy.dislikedExercises), .excluded_exercises = try translateIds(allocator, value.policy.excludedExercises), .continuity = @enumFromInt(@intFromEnum(value.policy.continuity)), .preferred_family_ids = try translateIds(allocator, value.policy.preferredFamilyIds), .dislike_penalty = value.policy.dislikePenalty, .preference_bonus = value.policy.preferenceBonus, .continuity_bonus = value.policy.continuityBonus, .novelty_bonus = value.policy.noveltyBonus, .overlap_penalty = value.policy.overlapPenalty } };
+    return .{ .preference_review = value.preferenceReview, .available_equipment_ids = if (value.availableEquipmentIds) |ids| try translateIds(allocator, ids) else null, .excluded_restriction_ids = try translateIds(allocator, value.excludedRestrictionIds), .excluded_exercise_ids = try translateIds(allocator, value.excludedExerciseIds), .recent_exercise_ids = try translateIds(allocator, value.recentExerciseIds), .already_selected_exercise_ids = try translateIds(allocator, value.alreadySelectedExerciseIds), .already_selected_family_ids = try translateIds(allocator, value.alreadySelectedFamilyIds), .policy = .{ .preferred_exercises = try translateIds(allocator, value.policy.preferredExercises), .disliked_exercises = try translateIds(allocator, value.policy.dislikedExercises), .excluded_exercises = try translateIds(allocator, value.policy.excludedExercises), .continuity = @enumFromInt(@intFromEnum(value.policy.continuity)), .preferred_family_ids = try translateIds(allocator, value.policy.preferredFamilyIds), .dislike_penalty = value.policy.dislikePenalty, .preference_bonus = value.policy.preferenceBonus, .continuity_bonus = value.policy.continuityBonus, .novelty_bonus = value.policy.noveltyBonus, .overlap_penalty = value.policy.overlapPenalty } };
 }
 
 fn selectionResultToCanonical(allocator: std.mem.Allocator, value: exercise_selection.Result) ExecuteError!canonical.ExerciseSelectionResult {

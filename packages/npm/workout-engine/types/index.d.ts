@@ -1,5 +1,7 @@
+import type { PreferenceRanking, PreferenceReviewResult, PreferenceReviewRequest } from "./preferences.js";
 import type { AdaptiveRequest, AdaptiveResponse } from "./adaptation.js";
 export type * from "./adaptation.js";
+export type * from "./preferences.js";
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -60,7 +62,16 @@ export interface Exercise {
 export interface ExerciseSelectionRole { targetMuscles?: string[]; movementPatterns?: string[]; exerciseFamilies?: string[]; fixedExerciseId?: string; progressionRequirement?: "externally_loadable_repetitions" | "repetitions" | "duration" | "distance"; requiredLaterality?: boolean; requiredStructuralType?: ExerciseKnowledge["structuralType"] }
 export type ExerciseSelectionContinuity = "dynamic" | "sticky" | "fixed" | "novelty_biased";
 export interface ExerciseSelectionPolicy { preferredExercises?: string[]; dislikedExercises?: string[]; excludedExercises?: string[]; continuity?: ExerciseSelectionContinuity; preferredFamilyIds?: string[]; dislikePenalty?: number; preferenceBonus?: number; continuityBonus?: number; noveltyBonus?: number; overlapPenalty?: number }
-export interface ExerciseSelectionContext { availableEquipmentIds?: string[]; excludedRestrictionIds?: string[]; excludedExerciseIds?: string[]; recentExerciseIds?: string[]; alreadySelectedExerciseIds?: string[]; alreadySelectedFamilyIds?: string[]; policy?: ExerciseSelectionPolicy }
+export interface ExerciseSelectionContext {
+  preferenceReview?: PreferenceRanking;
+  availableEquipmentIds?: string[];
+  excludedRestrictionIds?: string[];
+  excludedExerciseIds?: string[];
+  recentExerciseIds?: string[];
+  alreadySelectedExerciseIds?: string[];
+  alreadySelectedFamilyIds?: string[];
+  policy?: ExerciseSelectionPolicy;
+}
 export interface ExerciseSelectionRequest { schemaVersion?: 1; role: ExerciseSelectionRole; catalog: Exercise[]; context?: ExerciseSelectionContext; alternativeLimit?: number; rejectionLimit?: number }
 export interface ExerciseSubstitutionRequest extends Omit<ExerciseSelectionRequest, "role"> { exerciseId: string; role?: ExerciseSelectionRole }
 export interface ExerciseSelectionScore { targetMatch: number; movementMatch: number; familyMatch: number; preference: number; continuity: number; novelty: number; overlap: number; equipmentConvenience: number; substitutionSimilarity: number; total: number }
@@ -596,6 +607,7 @@ export interface RuntimeFacade {
   calculateVolume(request: VolumeCalculateRequest): MuscleVolumeState;
   estimateVolume(request: VolumeEstimateRequest): VolumeEstimateImpact;
   adaptVolume(request: AdaptiveRequest): AdaptiveResponse;
+  reviewPreferences(request: PreferenceReviewRequest): PreferenceReviewResult;
 }
 export interface WorkflowFacade {
   recommend(request: RecommendationRequest): RecommendationResult;
@@ -628,6 +640,7 @@ export interface Caudex {
   calculateVolume(request: VolumeCalculateRequest): MuscleVolumeState;
   estimateVolume(request: VolumeEstimateRequest): VolumeEstimateImpact;
   adaptVolume(request: AdaptiveRequest): AdaptiveResponse;
+  reviewPreferences(request: PreferenceReviewRequest): PreferenceReviewResult;
   listMethodologies(): DiscoveryRegistry;
   describeMethodology(id: string): MethodologyDescriptor;
   listCapabilities(): DiscoveryRegistry;

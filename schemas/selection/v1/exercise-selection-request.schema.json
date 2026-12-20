@@ -53,6 +53,7 @@
         "recentExerciseIds": { "$ref": "#/$defs/ids" },
         "alreadySelectedExerciseIds": { "$ref": "#/$defs/ids" },
         "alreadySelectedFamilyIds": { "$ref": "#/$defs/ids" },
+        "preferenceReview": { "$ref": "../../preferences/v1/preferences.schema.json#/$defs/PreferenceRanking" },
         "policy": { "$ref": "#/$defs/policy" }
       },
       "additionalProperties": false

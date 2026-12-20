@@ -126,6 +126,7 @@ import { createCaudex, lb, methodologies } from "@caudex-workout/engine";
 import {} from "@caudex-workout/engine/runtime";
 import {} from "@caudex-workout/engine/canonical";
 import canonicalSchema from "@caudex-workout/engine/schema/canonical" with { type: "json" };
+import preferenceSchema from "@caudex-workout/engine/schema/preferences" with { type: "json" };
 import adaptiveSchema from "@caudex-workout/engine/schema/adaptation" with { type: "json" };
 import discoverySchema from "@caudex-workout/engine/schema/discovery" with { type: "json" };
 
@@ -145,6 +146,12 @@ const { evaluate } = JSON.parse(await readFile(new URL("./adaptive.json", import
 const response = caudex.adaptVolume({ version: 1, operation: { evaluate } });
 if (!adaptiveSchema.$defs.AdaptiveRequest || !response.result.proposal) {
   throw new Error("npm clean-consumer packaging: adaptive schema or evaluation failed");
+}
+const review = caudex.reviewPreferences({
+  version: 1, asOfDay: 10, locationId: "gym", roleId: "press", exerciseId: "bench", opportunities: [],
+});
+if (!preferenceSchema.$defs.PreferenceReviewRequest || review.sources.length || review.proposal) {
+  throw new Error("npm clean-consumer packaging: preference review failed");
 }
 const id = bytes => ({ bytes });
 const phase = { version: 1, position: "microcycle", index: 5, step_start: 2, phase: "deload", source: "scheduled" };
@@ -201,13 +208,17 @@ if (discoverySchema.$id !== "https://caudex.dev/schemas/discovery/v1/discovery.s
   type RecommendationRequest,
   type RecommendationResult,
 } from "@caudex-workout/engine";
-import type { AdaptiveRequest, AdaptiveResponse, RuntimeFacade } from "@caudex-workout/engine/runtime";
+import type { AdaptiveRequest, AdaptiveResponse, PreferenceReviewRequest, PreferenceReviewResult, RuntimeFacade } from "@caudex-workout/engine/runtime";
 import type { Measurement } from "@caudex-workout/engine/canonical";
 
 function evaluateAdaptive(runtime: RuntimeFacade, request: AdaptiveRequest): AdaptiveResponse {
   return runtime.adaptVolume(request);
 }
 void evaluateAdaptive;
+function reviewPreferences(runtime: RuntimeFacade, request: PreferenceReviewRequest): PreferenceReviewResult {
+  return runtime.reviewPreferences(request);
+}
+void reviewPreferences;
 
 const methodology = methodologies.doubleProgression({
   repRange: { min: 8, max: 12 },

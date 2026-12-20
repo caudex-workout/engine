@@ -1,5 +1,6 @@
 /** Canonical immutable document types shared by runtime and wire integrations. */
 export type * from "../types/adaptation.js";
+export type * from "../types/preferences.js";
 export type {
   AthleteProfile,
   CapabilityObservation,

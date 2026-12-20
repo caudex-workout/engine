@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add optional [exercise preference review](docs/contracts/preferences.md) to Zig,
+  C/WASM dispatch and npm. Accepted preferences can influence soft ranking.
+  Existing requests and persisted state require no migration.
+
 - Add Zig [programs.plateaus](docs/contracts/plateaus.md) v1 for local and
   systemic findings, ranked alternatives and follow-up after host acceptance.
   Existing programming policies and wire formats are unchanged.

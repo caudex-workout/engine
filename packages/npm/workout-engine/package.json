@@ -35,6 +35,7 @@
     "./schema/recommendation-result": "./schemas/v0/recommendation-result.schema.json",
     "./schema/evaluation-request": "./schemas/v0/evaluation-request.schema.json",
     "./schema/evaluation-result": "./schemas/v0/evaluation-result.schema.json",
+    "./schema/preferences": "./schemas/preferences/v1/preferences.schema.json",
     "./schema/adaptation": "./schemas/adaptation/v1/adaptation.schema.json",
     "./schema/execution-request": "./schemas/operations/v1/execution-request.schema.json",
     "./schema/exercise-selection-request": "./schemas/selection/v1/exercise-selection-request.schema.json",

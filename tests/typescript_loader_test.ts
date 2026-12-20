@@ -21,6 +21,7 @@ import {
   type ExerciseSelectionRequest,
   type ExerciseSubstitutionRequest,
   type AdaptiveRequest,
+  type PreferenceReviewRequest,
   type VolumeCalculateRequest,
   type VolumeEstimateRequest,
 } from "../packages/npm/workout-engine/src/index.ts";
@@ -329,6 +330,41 @@ const tieB = caudex.rankExercises({ role: {}, catalog: [{ id: "a" }, { id: "b" }
 if (tieA.selected?.exerciseId !== "a" || tieB.selected?.exerciseId !== "a") {
   throw new Error("catalog order changed deterministic selection tie-breaking");
 }
+const scope = { roleId: "press", locationId: "gym" };
+const reviewRequest = {
+  version: 1,
+  ...scope,
+  asOfDay: 12,
+  exerciseId: "b",
+  opportunities: [10, 11, 12].map(day => ({
+    ...scope, day, revision: 1, opportunityId: `slot-${day}`, workoutId: `workout-${day}`,
+    recommendationId: `plan-${day}`, recommendedId: "a", actualId: "b", reason: "voluntary" as const,
+  })),
+} satisfies PreferenceReviewRequest;
+const review = caudex.reviewPreferences(reviewRequest);
+if (review.proposal?.direction !== "prefer" || !review.rejection || review.positive !== 3 ||
+    review.sources.some(source => source.change !== "swap" || source.signal !== "positive") ||
+    JSON.stringify(review) !== JSON.stringify(caudex.runtime.reviewPreferences(reviewRequest))) {
+  throw new Error("preference review did not retain scoped voluntary swaps");
+}
+const preferenceReview = { ...scope, asOfDay: 12, accepted: [review.proposal] };
+const options = { role: {}, catalog: [{ id: "a" }, { id: "b" }] };
+if (caudex.rankExercises(options).selected?.exerciseId !== "a" ||
+    caudex.rankExercises({ ...options, context: { preferenceReview } }).selected?.exerciseId !== "b" ||
+    caudex.rankExercises({ ...options, context: {
+      preferenceReview, policy: { preferredExercises: ["a"] },
+    } }).selected?.exerciseId !== "a") {
+  throw new Error("ranking did not respect host acceptance and explicit intent");
+}
+if (caudex.reviewPreferences({ ...reviewRequest, rejection: review.rejection }).proposal) {
+  throw new Error("rejected evidence produced another preference proposal");
+}
+try {
+  caudex.reviewPreferences({ ...reviewRequest, asOfDay: Number.NaN });
+  throw new Error("preference review accepted a non-integer day");
+} catch (error) {
+  if (!(error instanceof CaudexRuntimeError)) throw error;
+}
 for (const catalogSize of [50, 250, 1000]) {
   const benchmarkCatalog: Exercise[] = Array.from(
     { length: catalogSize },
@@ -395,7 +431,8 @@ if (
 }
 const registry = caudex.listMethodologies();
 if (registry.methodologies.length !== 2 || !registry.supportedOperations.includes("applyTrackingCommand") ||
-    !registry.supportedOperations.includes("adaptVolume")) {
+    !registry.supportedOperations.includes("adaptVolume") ||
+    !registry.supportedOperations.includes("reviewPreferences")) {
   throw new Error("methodology discovery did not expose registry capabilities");
 }
 const descriptor = caudex.describeMethodology("caudex.double-progression");

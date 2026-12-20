@@ -5,6 +5,7 @@
 //! state), composes sessions, or infers medical restrictions.
 
 const std = @import("std");
+const preference_ranking = @import("programs/preference_ranking.zig");
 const training = @import("training.zig");
 const knowledge = @import("exercise_knowledge.zig");
 
@@ -50,6 +51,7 @@ pub const Context = struct {
     already_selected_exercise_ids: []const Id = &.{},
     already_selected_family_ids: []const Id = &.{},
     policy: Policy = .{},
+    preference_review: ?@import("programs/preferences.zig").Ranking = null,
 };
 
 pub const Reason = enum {
@@ -152,7 +154,7 @@ pub fn rankExercises(
     rejected_storage: []Rejected,
 ) Error!Result {
     try validateLimits(request.catalog.exercises.len, request.alternative_limit, request.rejection_limit);
-    try validatePolicy(request.context.policy);
+    try validateContext(request.context);
     const requested_count = std.math.add(usize, request.alternative_limit, 1) catch std.math.maxInt(usize);
     const top_limit = @min(requested_count, candidate_storage.len);
     var count: usize = 0;
@@ -182,7 +184,7 @@ pub fn findSubstitutes(
     rejected_storage: []Rejected,
 ) Error!Result {
     try validateLimits(request.catalog.exercises.len, request.alternative_limit, request.rejection_limit);
-    try validatePolicy(request.context.policy);
+    try validateContext(request.context);
     const original = request.catalog.find(request.exercise) orelse {
         return .{
             .selected = null,
@@ -228,7 +230,9 @@ fn validateLimits(catalog_count: usize, alternative_limit: usize, rejection_limi
         rejection_limit > max_rejections) return error.LimitExceeded;
 }
 
-fn validatePolicy(policy: Policy) Error!void {
+fn validateContext(context: Context) Error!void {
+    if (context.preference_review) |review| try preference_ranking.validate(review);
+    const policy = context.policy;
     if (policy.dislike_penalty < 0 or policy.preference_bonus < 0 or
         policy.continuity_bonus < 0 or policy.novelty_bonus < 0 or
         policy.overlap_penalty < 0) return error.InvalidPolicy;
@@ -271,6 +275,20 @@ fn scoreCandidate(exercise: *const training.Exercise, role: Role, context: Conte
     if (anyFamily(exercise.*, context.policy.preferred_family_ids))
         candidate.score.preference +|= context.policy.preference_bonus;
     if (contains(context.policy.disliked_exercises, exercise.id)) candidate.score.preference -|= context.policy.dislike_penalty;
+    if (context.preference_review) |review| {
+        const policy = context.policy;
+        // Never let an inferred choice cancel or amplify explicit intent.
+        if (policy.preferred_exercises.len == 0 and policy.disliked_exercises.len == 0 and
+            policy.preferred_family_ids.len == 0)
+        {
+            for (review.accepted) |item| {
+                if (!preference_ranking.active(review, item) or
+                    !std.mem.eql(u8, item.exerciseId, exercise.id.bytes)) continue;
+                candidate.score.preference = if (item.direction == .prefer) 1 else -1;
+                break;
+            }
+        }
+    }
     if (contains(context.recent_exercise_ids, exercise.id)) {
         candidate.score.continuity = if (context.policy.continuity == .dynamic or context.policy.continuity == .novelty_biased) 0 else context.policy.continuity_bonus;
         if (context.policy.continuity == .novelty_biased) candidate.score.novelty = negate(context.policy.novelty_bonus);
@@ -657,4 +675,54 @@ test "undersized output storage and negative policy weights are rejected" {
         .alternative_limit = 0,
         .rejection_limit = 0,
     }, &one_candidate, &one_rejected));
+}
+
+test "accepted preferences are scoped, expire and defer to explicit choices and hard constraints" {
+    const a = training.Exercise{ .id = try .parse("a") };
+    const b = training.Exercise{ .id = try .parse("b"), .equipment_ids = &.{try .parse("rack")} };
+    const accepted = @import("programs/preferences.zig").Accepted{
+        .exerciseId = "b",
+        .locationId = "gym",
+        .roleId = "upper",
+        .expiresAtDay = 100,
+        .direction = .prefer,
+    };
+    var candidates: [2]Candidate = undefined;
+    var rejected: [2]Rejected = undefined;
+    var request = Request{ .role = .{}, .catalog = .{ .exercises = &.{ a, b } } };
+    const baseline = try rankExercises(request, &candidates, &rejected);
+    try std.testing.expect(baseline.selected.?.exercise.id.eql(a.id));
+    request.context.preference_review = .{
+        .asOfDay = 99,
+        .locationId = "gym",
+        .roleId = "upper",
+        .accepted = &.{accepted},
+    };
+    const ranked = try rankExercises(request, &candidates, &rejected);
+    try std.testing.expect(ranked.selected.?.exercise.id.eql(b.id));
+    try std.testing.expect(hasReason(ranked.selected.?, .preference));
+    request.context.preference_review.?.locationId = "home";
+    try std.testing.expect((try rankExercises(request, &candidates, &rejected)).selected.?.exercise.id.eql(a.id));
+    request.context.preference_review.?.locationId = "gym";
+    request.context.preference_review.?.roleId = "lower";
+    try std.testing.expect((try rankExercises(request, &candidates, &rejected)).selected.?.exercise.id.eql(a.id));
+    request.context.preference_review.?.roleId = "upper";
+    request.context.preference_review.?.asOfDay = 100;
+    try std.testing.expect((try rankExercises(request, &candidates, &rejected)).selected.?.exercise.id.eql(a.id));
+    request.context.preference_review.?.asOfDay = 99;
+    request.context.policy = .{ .preferred_exercises = &.{a.id}, .preference_bonus = 1 };
+    const preferred = try rankExercises(request, &candidates, &rejected);
+    try std.testing.expectEqual(0, preferred.alternatives[0].score.preference);
+    request.context.policy = .{ .disliked_exercises = &.{b.id} };
+    const explicit = try rankExercises(request, &candidates, &rejected);
+    try std.testing.expect(explicit.selected.?.exercise.id.eql(a.id));
+    try std.testing.expectEqual(-request.context.policy.dislike_penalty, explicit.alternatives[0].score.preference);
+    request.context.policy = .{};
+    request.role.fixed_exercise_id = a.id;
+    const fixed = try rankExercises(request, &candidates, &rejected);
+    try std.testing.expectEqual(EligibilityReason.fixed_conflict, fixed.rejected[0].reason);
+    request.role = .{};
+    request.context.available_equipment_ids = &.{};
+    const unavailable = try rankExercises(request, &candidates, &rejected);
+    try std.testing.expectEqual(EligibilityReason.equipment_unavailable, unavailable.rejected[0].reason);
 }

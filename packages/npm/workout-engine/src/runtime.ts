@@ -1,5 +1,6 @@
 /** Advanced direct-operation types for complete deterministic requests. */
 export type * from "../types/adaptation.js";
+export type * from "../types/preferences.js";
 export type {
   Caudex,
   CompletionConversionRequest,

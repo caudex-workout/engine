@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://caudex.dev/schemas/preferences/v1/preferences.schema.json",
+  "title": "Exercise preference review v1",
+  "oneOf": [
+    { "$ref": "#/$defs/PreferenceReviewRequest" },
+    { "$ref": "#/$defs/PreferenceReviewResult" }
+  ],
+  "$defs": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 200, "description": "At most 200 UTF-8 bytes." },
+    "uint32": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "position": { "type": ["integer", "null"], "minimum": 0, "maximum": 65535 },
+    "reason": { "enum": ["voluntary", "forced", "time_limit", "restriction", "unavailable_equipment", "unknown"] },
+    "PreferenceReviewRequest": {
+      "type": "object",
+      "required": ["version", "asOfDay", "locationId", "roleId", "exerciseId", "opportunities"],
+      "properties": {
+        "version": { "const": 1 },
+        "asOfDay": { "$ref": "#/$defs/uint32" },
+        "locationId": { "$ref": "#/$defs/id" },
+        "roleId": { "$ref": "#/$defs/id" },
+        "exerciseId": { "$ref": "#/$defs/id" },
+        "opportunities": { "type": "array", "maxItems": 256, "items": { "$ref": "#/$defs/PreferenceOpportunity" } },
+        "rejection": { "anyOf": [{ "$ref": "#/$defs/PreferenceRejection" }, { "type": "null" }] }
+      },
+      "additionalProperties": false
+    },
+    "PreferenceOpportunity": {
+      "type": "object",
+      "required": ["opportunityId", "workoutId", "recommendationId", "revision", "day", "locationId", "roleId"],
+      "anyOf": [
+        { "required": ["recommendedId"], "properties": { "recommendedId": { "type": "string" } } },
+        { "required": ["actualId"], "properties": { "actualId": { "type": "string" } } }
+      ],
+      "allOf": [
+        {
+          "if": { "required": ["skipped"], "properties": { "skipped": { "const": true } } },
+          "then": { "properties": { "actualId": { "type": "null" } } }
+        },
+        {
+          "if": {
+            "anyOf": [
+              { "required": ["recommendedPosition"], "properties": { "recommendedPosition": { "type": "integer" } } },
+              { "required": ["actualPosition"], "properties": { "actualPosition": { "type": "integer" } } }
+            ]
+          },
+          "then": {
+            "required": ["recommendedPosition", "actualPosition"],
+            "properties": { "recommendedPosition": { "type": "integer" }, "actualPosition": { "type": "integer" } }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              { "required": ["prescriptionEdited"], "properties": { "prescriptionEdited": { "const": true } } },
+              { "required": ["actualPosition"], "properties": { "actualPosition": { "type": "integer" } } }
+            ]
+          },
+          "then": {
+            "required": ["recommendedId", "actualId"],
+            "properties": { "recommendedId": { "type": "string" }, "actualId": { "type": "string" } }
+          }
+        }
+      ],
+      "properties": {
+        "opportunityId": { "$ref": "#/$defs/id" },
+        "workoutId": { "$ref": "#/$defs/id" },
+        "recommendationId": { "$ref": "#/$defs/id" },
+        "revision": { "$ref": "#/$defs/uint32" },
+        "day": { "$ref": "#/$defs/uint32" },
+        "locationId": { "$ref": "#/$defs/id" },
+        "roleId": { "$ref": "#/$defs/id" },
+        "recommendedId": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "actualId": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "skipped": { "type": "boolean", "default": false },
+        "recommendedPosition": { "$ref": "#/$defs/position" },
+        "actualPosition": { "$ref": "#/$defs/position" },
+        "prescriptionEdited": { "type": "boolean", "default": false },
+        "reason": { "$ref": "#/$defs/reason", "default": "unknown" }
+      },
+      "additionalProperties": false
+    },
+    "PreferenceReviewResult": {
+      "type": "object",
+      "required": ["version", "positive", "negative", "confidencePercent", "sources"],
+      "dependentRequired": { "proposal": ["rejection"], "rejection": ["proposal"] },
+      "properties": {
+        "version": { "const": 1 },
+        "positive": { "type": "integer", "minimum": 0, "maximum": 256 },
+        "negative": { "type": "integer", "minimum": 0, "maximum": 256 },
+        "confidencePercent": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "sources": { "type": "array", "maxItems": 256, "items": { "$ref": "#/$defs/PreferenceSource" } },
+        "proposal": { "$ref": "#/$defs/AcceptedPreference" },
+        "rejection": { "$ref": "#/$defs/PreferenceRejection" }
+      },
+      "additionalProperties": false
+    },
+    "PreferenceSource": {
+      "type": "object",
+      "required": ["opportunityId", "workoutId", "recommendationId", "revision", "day", "change", "reordered", "prescriptionEdited", "reason", "signal"],
+      "properties": {
+        "opportunityId": { "$ref": "#/$defs/id" },
+        "workoutId": { "$ref": "#/$defs/id" },
+        "recommendationId": { "$ref": "#/$defs/id" },
+        "revision": { "$ref": "#/$defs/uint32" },
+        "day": { "$ref": "#/$defs/uint32" },
+        "change": { "enum": ["swap", "skip", "addition", "kept", "missing"] },
+        "reordered": { "type": "boolean" },
+        "prescriptionEdited": { "type": "boolean" },
+        "reason": { "$ref": "#/$defs/reason" },
+        "signal": { "enum": ["positive", "negative", "neutral", "excluded", "suppressed", "expired"] }
+      },
+      "additionalProperties": false
+    },
+    "PreferenceRejection": {
+      "type": "object",
+      "required": ["exerciseId", "locationId", "roleId", "throughDay"],
+      "properties": {
+        "exerciseId": { "$ref": "#/$defs/id" },
+        "locationId": { "$ref": "#/$defs/id" },
+        "roleId": { "$ref": "#/$defs/id" },
+        "throughDay": { "$ref": "#/$defs/uint32" }
+      },
+      "additionalProperties": false
+    },
+    "AcceptedPreference": {
+      "type": "object",
+      "required": ["exerciseId", "locationId", "roleId", "expiresAtDay", "direction"],
+      "properties": {
+        "exerciseId": { "$ref": "#/$defs/id" },
+        "locationId": { "$ref": "#/$defs/id" },
+        "roleId": { "$ref": "#/$defs/id" },
+        "expiresAtDay": { "$ref": "#/$defs/uint32" },
+        "direction": { "enum": ["prefer", "avoid"] }
+      },
+      "additionalProperties": false
+    },
+    "PreferenceRanking": {
+      "type": "object",
+      "required": ["asOfDay", "locationId", "roleId", "accepted"],
+      "properties": {
+        "asOfDay": { "$ref": "#/$defs/uint32" },
+        "locationId": { "$ref": "#/$defs/id" },
+        "roleId": { "$ref": "#/$defs/id" },
+        "accepted": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/AcceptedPreference" } }
+      },
+      "additionalProperties": false
+    }
+  }
+}
