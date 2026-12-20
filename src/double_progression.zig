@@ -1,3 +1,4 @@
+const guard = @import("progression/evidence.zig");
 const std = @import("std");
 const canonical = @import("canonical.zig");
 const diagnostics = @import("diagnostics.zig");
@@ -247,6 +248,7 @@ pub const RecommendationDecision = enum {
     failure_regressed,
     insufficient_sets_held,
     equipment_held,
+    suspect_actual_held,
 };
 
 pub const DecisionExplanation = struct {
@@ -396,6 +398,11 @@ fn evaluateInternal(
             any_held = true;
         }
 
+        // Equipment and rounding can change a display prescription. A held
+        // observation must not write that difference back into accepted state.
+        if (recommendation.decision == .suspect_actual_held and
+            findStateIndex(buffers.state_exercises[0..state_len], completed_exercise.exercise_id) != null)
+            continue;
         const amount = recommendation.load.value.format(
             buffers.load_amounts[load_amount_len..],
         ) catch return error.OutputLimitReached;
@@ -445,6 +452,7 @@ fn outcomeFor(decision: RecommendationDecision) []const u8 {
         .failure_held,
         .insufficient_sets_held,
         .equipment_held,
+        .suspect_actual_held,
         => "held",
     };
 }
@@ -485,7 +493,7 @@ pub fn recommendExerciseWithConstraints(
     const input = try prepare(config, state, history, exercise_id);
     var recommendation = try requested(input, try input.evidence(input.state_load));
     switch (recommendation.decision) {
-        .initial, .state_without_history, .load_advanced, .partial_regressed, .failure_regressed => {
+        .initial, .state_without_history, .suspect_actual_held, .load_advanced, .partial_regressed, .failure_regressed => {
             recommendation.load = try roundLoad(recommendation.load, input.resolved.rounding);
         },
         else => {},
@@ -619,6 +627,16 @@ fn requested(input: Prepared, prior: ?PriorPerformance) RecommendationError!Reco
     }
 
     const evidence = prior.?;
+    if (evidence.suspect) {
+        var held = recommendationWith(
+            evidence.load,
+            evidence.target_repetitions,
+            resolved.workingSets,
+            .suspect_actual_held,
+        );
+        held.warning = guard.warning();
+        return held;
+    }
     if (evidence.successful_sets >= resolved.advancementCriteria.minimumSuccessfulSets) {
         if (evidence.target_repetitions >=
             resolved.advancementCriteria.minimumRepetitions)
@@ -682,6 +700,7 @@ const PriorPerformance = struct {
     successful_sets: u16,
     had_partial: bool,
     had_failure: bool,
+    suspect: bool = false,
 };
 
 fn analyzePerformance(
@@ -690,6 +709,8 @@ fn analyzePerformance(
     state_load: ?primitives.Measurement,
     resolved: ResolvedConfig,
 ) RecommendationError!?PriorPerformance {
+    const baseline = state_load orelse parseBoundaryMeasurement(resolved.initialLoad) catch
+        return error.InvalidConfig;
     var load = state_load;
     var inferred_target: ?u16 = if (state_entry) |entry|
         entry.targetRepetitions
@@ -717,11 +738,18 @@ fn analyzePerformance(
         }
         const set_load = try metricMeasurement(set.actual_metrics, "load");
         const set_repetitions = try metricRepetitions(set.actual_metrics);
-        if (load) |known| {
-            if (known.unit != set_load.unit) return error.IncompatibleUnit;
-        } else {
-            load = set_load;
+        if (set_load.unit != baseline.unit) return error.IncompatibleUnit;
+        if ((guard.Limits{}).suspect(set_repetitions, set_load.value, baseline.value)) {
+            return .{
+                .load = baseline,
+                .target_repetitions = if (state_entry) |entry| entry.targetRepetitions else resolved.repRange.min,
+                .successful_sets = 0,
+                .had_partial = false,
+                .had_failure = false,
+                .suspect = true,
+            };
         }
+        if (load == null) load = set_load;
         if (set_load.unit != load.?.unit or
             !decimalEqual(set_load.value, load.?.value))
         {
@@ -854,6 +882,11 @@ fn explanationFor(decision: RecommendationDecision) DecisionExplanation {
             .code = "load.regressed.failed_completion",
             .summary = "Failed completion applied the configured regression.",
             .rule_id = "double-progression.failure-regress",
+        },
+        .suspect_actual_held => .{
+            .code = guard.code,
+            .summary = guard.summary,
+            .rule_id = "double-progression.suspect-actual-hold",
         },
         .equipment_held => .{
             .code = "load.held.equipment_limit",
@@ -1598,4 +1631,57 @@ test "double progression starts from the realized state and preserves a hard cei
     const at_floor = try recommendExerciseWithEquipment(config, state, performance.history(), id, constraint);
     try std.testing.expectEqual(.equipment_held, at_floor.prescription.decision);
     try std.testing.expectEqual(12, at_floor.prescription.repetitions);
+}
+
+test "anomalous repetitions cannot advance double progression" {
+    var performance: TestPerformance = undefined;
+    try performance.init(.completed, 45, 101, 12, .lb);
+    const result = try recommendExercise(validConfig(&.{}), null, performance.history(), try .parse("squat"));
+    try std.testing.expectEqual(RecommendationDecision.suspect_actual_held, result.decision);
+    try std.testing.expectEqualStrings(guard.code, result.warning.?.code);
+    try std.testing.expectEqual(101, performance.metrics[1].value.value.mantissa);
+}
+
+test "outlying actuals cannot write a rounded recommendation back into accepted state" {
+    var performance: TestPerformance = undefined;
+    try performance.init(.completed, 1000, 12, 12, .lb);
+    const accepted = State{ .schemaVersion = 1, .data = .{ .exercises = &.{.{
+        .exerciseId = "squat",
+        .load = .{ .amount = "47", .unit = "lb" },
+        .targetRepetitions = 10,
+    }} } };
+    var states: [1]ExerciseState = undefined;
+    var evaluations: [1]ExerciseEvaluation = undefined;
+    var amounts: [32]u8 = undefined;
+    const result = try evaluatePerformance(validConfig(&.{}), accepted, &performance.workout[0], .{
+        .state_exercises = &states,
+        .exercise_evaluations = &evaluations,
+        .load_amounts = &amounts,
+    });
+    try std.testing.expectEqualStrings("held", result.outcome);
+    try std.testing.expectEqualStrings(guard.code, result.exercises[0].warning.?.code);
+    try std.testing.expectEqualStrings("47", result.next_state.data.exercises[0].load.amount);
+    try std.testing.expectEqual(10, result.next_state.data.exercises[0].targetRepetitions);
+}
+
+test "configuration accepts inclusive set and advancement bounds but requires positive increments" {
+    var storage: [4]canonical.ValidationIssue = undefined;
+    var config = validConfig(&.{});
+    for ([_]u16{ 63, 64, 65 }) |count| {
+        var issues = diagnostics.IssueWriter.init(&storage);
+        config.workingSets = count;
+        try validateConfig(config, &issues);
+        try std.testing.expectEqual(count <= 64, issues.items().len == 0);
+    }
+    config.workingSets = 3;
+    for ([_]u16{ 7, 8, 9 }) |reps| {
+        var issues = diagnostics.IssueWriter.init(&storage);
+        config.advancementCriteria.minimumRepetitions = reps;
+        try validateConfig(config, &issues);
+        try std.testing.expectEqual(reps >= config.repRange.min, issues.items().len == 0);
+    }
+    config.loadIncrement.amount = "0";
+    var issues = diagnostics.IssueWriter.init(&storage);
+    try validateConfig(config, &issues);
+    try std.testing.expectEqual(1, issues.items().len);
 }

@@ -20,6 +20,10 @@ Pass the returned `compose` request to `adaptVolume`.
 
 Use [program_library](program-library.md) through `adaptVolume` v1 for preset discovery and instantiation.
 
+The same operation envelope accepts `check_bounds` for [programming bounds](programming-bounds.md).
+Pass the policy in `compose.bounds` to check the realized prescription.
+Inspect `result.bounds` for a blocked plan and `result.session.bounds` for warnings.
+
 Adaptive `compose` supports [multiple goals](goals.md) with optional
 `goal_intent` on success and a structured `goal_conflict` result.
 

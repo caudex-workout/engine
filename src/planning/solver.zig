@@ -214,7 +214,10 @@ pub fn solve(
         } };
     }
 
-    @memset(workspace.digits, 0);
+    // A workspace may have been sized for a larger problem. Only the active
+    // prefix contains assignments and candidate ranges for this search.
+    const current = workspace.current[0..problem.slots.len];
+    @memset(workspace.digits[0..problem.slots.len], 0);
     var explored: u32 = 0;
     var found = false;
     var best_score: model.ScoreVector = .{};
@@ -226,14 +229,14 @@ pub fn solve(
         if (try assignmentScore(
             problem,
             workspace.candidates,
-            workspace.current,
+            current,
             workspace.order_indices,
             workspace.in_degrees,
         )) |score| {
             if (!found or model.ScoreVector.order(score, best_score) == .gt) {
                 found = true;
                 best_score = score;
-                @memcpy(workspace.best, workspace.current);
+                @memcpy(workspace.best[0..current.len], current);
             }
         }
         if (!incrementDigits(problem, workspace)) {
@@ -243,7 +246,7 @@ pub fn solve(
     }
 
     if (!found) {
-        const truncated = anyCandidateRangeTruncated(workspace.ranges);
+        const truncated = anyCandidateRangeTruncated(workspace.ranges[0..problem.slots.len]);
         if (!enumeration_complete or truncated) return .{ .search_exhausted = .{
             .planner = provenance(options, explored),
             .problem_fingerprint = &workspace.fingerprint_storage,
@@ -275,7 +278,8 @@ pub fn validateResolvedPlan(
     try validateProblem(problem);
     if (plan.schema_version != model.schema_version or
         !sameOrigin(problem.origin, plan.origin) or
-        plan.slots.len + plan.omitted_slots.len != problem.slots.len)
+        plan.slots.len > problem.slots.len or
+        plan.omitted_slots.len != problem.slots.len - plan.slots.len)
         return error.InvalidResolvedPlan;
 
     for (problem.slots) |slot| {
@@ -288,7 +292,7 @@ pub fn validateResolvedPlan(
                 return error.InvalidResolvedPlan;
             if (!slot.progression.state_id.eql(placed.progression.state_id) or
                 !std.mem.eql(u8, slot.progression.method.id(), placed.progression.method.id()) or
-                !candidateEligible(problem, slot, exercise.*))
+                !try candidateEligible(problem, slot, exercise.*))
                 return error.InvalidResolvedPlan;
         }
     }
@@ -309,10 +313,22 @@ fn validateProblem(problem: model.PlanningProblem) SolveError!void {
         problem.objectives.len > max_objectives or problem.duration_estimates.len > max_duration_estimates)
         return error.ProblemLimitExceeded;
     if (problem.volume_context) |context| {
+        try validateIdSet(context.policy.qualifying_set_kinds);
         volume.validatePolicy(context.policy) catch return error.InvalidProblem;
         if (!context.state.policy_id.eql(context.policy.id) or
             context.state.policy_version != context.policy.version) return error.InvalidProblem;
         if (context.state.muscles.len > volume.max_muscles) return error.ProblemLimitExceeded;
+        for (context.state.muscles, 0..) |row, index| {
+            if (row.completed_credit > volume.max_state_credit or
+                row.prescribed_credit > volume.max_state_credit) return error.InvalidProblem;
+            if (row.target) |target| {
+                if (!row.muscle_id.eql(target.muscle_id) or !volume.validTarget(target))
+                    return error.InvalidProblem;
+            }
+            for (context.state.muscles[0..index]) |prior| {
+                if (prior.muscle_id.eql(row.muscle_id)) return error.InvalidProblem;
+            }
+        }
     }
     if (problem.constraints.minimum_exercises) |minimum| {
         if (problem.constraints.maximum_exercises) |maximum| if (minimum > maximum)
@@ -324,6 +340,13 @@ fn validateProblem(problem: model.PlanningProblem) SolveError!void {
             exercise.movement_tags.len > max_constraint_ids or
             exercise.muscle_contributions.len > max_constraint_ids)
             return error.ProblemLimitExceeded;
+        if (problem.volume_context != null) {
+            for (exercise.muscle_contributions, 0..) |item, i| {
+                for (exercise.muscle_contributions[0..i]) |prior| {
+                    if (prior.muscle_id.eql(item.muscle_id)) return error.InvalidProblem;
+                }
+            }
+        }
         if (exercise.knowledge) |knowledge| {
             if (knowledge.movementPatterns.len > max_constraint_ids or
                 knowledge.restrictionTags.len > max_constraint_ids or
@@ -335,6 +358,11 @@ fn validateProblem(problem: model.PlanningProblem) SolveError!void {
     }
     var required_slot_count: usize = 0;
     for (problem.slots, 0..) |slot, index| {
+        // Selection reads per-exercise overrides before the equipment-aware
+        // prescriber can validate the lane against its actual load inventory.
+        if (slot.progression.method == .double_progression and
+            slot.progression.method.double_progression.config.exerciseOverrides.len > max_catalog_exercises)
+            return error.ProblemLimitExceeded;
         if (slot.presence == .required) required_slot_count += 1;
         for (problem.slots[0..index]) |prior| {
             if (prior.id.eql(slot.id) or
@@ -459,7 +487,7 @@ fn generateCandidates(
         const range = &workspace.ranges[slot_index];
         range.* = .{ .offset = total };
         for (problem.catalog.exercises, 0..) |exercise, exercise_index| {
-            if (!candidateEligible(problem, slot, exercise)) continue;
+            if (!try candidateEligible(problem, slot, exercise)) continue;
             range.eligible_count = std.math.add(u16, range.eligible_count, 1) catch
                 return error.ProblemLimitExceeded;
             const candidate = Candidate{
@@ -525,9 +553,9 @@ fn tieOrder(policy: model.TieBreakPolicy, left: []const u8, right: []const u8) s
     };
 }
 
-fn candidateEligible(problem: model.PlanningProblem, slot: model.Slot, exercise: training.Exercise) bool {
+fn candidateEligible(problem: model.PlanningProblem, slot: model.Slot, exercise: training.Exercise) SolveError!bool {
     if (!candidateEligibleWithoutVolume(problem, slot, exercise)) return false;
-    if (candidateVolumeConflict(problem, slot, exercise) != null) return false;
+    if (try candidateVolumeConflict(problem, slot, exercise) != null) return false;
     return true;
 }
 
@@ -595,15 +623,15 @@ fn candidateVolumeConflict(
     problem: model.PlanningProblem,
     slot: model.Slot,
     exercise: training.Exercise,
-) ?volume.CapConflict {
+) SolveError!?volume.CapConflict {
     if (problem.volume_context) |context| {
         const sets = expectedQualifyingSetCount(
             slot.progression,
             exercise.id,
             context.policy,
-        ) orelse return null;
-        if (volume.capConflictForExercise(context.state, exercise, sets, context.policy) catch
-            return null) |conflict| return conflict;
+        ) orelse return error.ProblemLimitExceeded;
+        return volume.capConflictForExercise(context.state, exercise, sets, context.policy) catch
+            return error.InvalidProblem;
     }
     return null;
 }
@@ -789,7 +817,7 @@ fn proveCheapContradictions(
         if (slot.presence == .optional) continue;
         required_slot_count += 1;
         if (range.eligible_count == 0) {
-            if (firstSlotVolumeConflict(problem, slot)) |conflict| {
+            if (try firstSlotVolumeConflict(problem, slot)) |conflict| {
                 appendViolation(workspace, violation_count, .{ .volume_cap_prevents_required_slot = .{
                     .slot_id = slot.id,
                     .muscle_id = conflict.muscle_id,
@@ -828,7 +856,7 @@ fn proveCheapContradictions(
         var assignable = false;
         const exercise = problem.catalog.find(required);
         if (exercise) |candidate| for (problem.slots) |slot| {
-            if (candidateEligible(problem, slot, candidate.*)) assignable = true;
+            if (try candidateEligible(problem, slot, candidate.*)) assignable = true;
             if (assignable) break;
         };
         if (!assignable) appendViolation(workspace, violation_count, .{ .required_exercise_cannot_be_assigned = required });
@@ -836,17 +864,17 @@ fn proveCheapContradictions(
 
     for (problem.slots, 0..) |slot, index| workspace.current[index] = if (slot.presence == .required and
         workspace.ranges[index].retained_count != 0) workspace.ranges[index].offset else null;
-    if (!orderingFeasible(problem, workspace.current, workspace.order_indices, workspace.in_degrees))
+    if (!orderingFeasible(problem, workspace.current[0..problem.slots.len], workspace.order_indices, workspace.in_degrees))
         appendViolation(workspace, violation_count, .ordering_cycle);
 }
 
 fn firstSlotVolumeConflict(
     problem: model.PlanningProblem,
     slot: model.Slot,
-) ?volume.CapConflict {
+) SolveError!?volume.CapConflict {
     for (problem.catalog.exercises) |exercise| {
         if (!candidateEligibleWithoutVolume(problem, slot, exercise)) continue;
-        if (candidateVolumeConflict(problem, slot, exercise)) |conflict| return conflict;
+        if (try candidateVolumeConflict(problem, slot, exercise)) |conflict| return conflict;
     }
     return null;
 }
@@ -1140,10 +1168,11 @@ fn buildResolvedPlan(
     score: model.ScoreVector,
     explored: u32,
 ) SolveError!model.ResolvedSessionPlan {
-    if (!orderingFeasible(problem, workspace.best, workspace.order_indices, workspace.in_degrees))
+    const best = workspace.best[0..problem.slots.len];
+    if (!orderingFeasible(problem, best, workspace.order_indices, workspace.in_degrees))
         unreachable;
     var selected_count: usize = 0;
-    for (workspace.best) |candidate| {
+    for (best) |candidate| {
         if (candidate != null) selected_count += 1;
     }
     var reason_count: usize = 0;
@@ -1227,7 +1256,7 @@ fn buildResolvedPlan(
     const metrics = planMetrics(
         problem,
         workspace.candidates,
-        workspace.best,
+        best,
         workspace.order_indices[0..selected_count],
     );
     var required_slot_count: usize = 0;
@@ -1945,4 +1974,88 @@ test "goal constraints intersect exercise pins, equipment availability and lane 
     try std.testing.expect((try solve(problem, .{}, &workspace)) == .infeasible);
     problem.constraints.slot_exercises = &.{ pin, pin };
     try std.testing.expectError(error.InvalidProblem, solve(problem, .{}, &workspace));
+}
+
+test "candidate truncation is exhaustion and larger workspace tails never affect proof" {
+    const exercises = [_]training.Exercise{ .{ .id = testId("a") }, .{ .id = testId("b") } };
+    const slots = [_]model.Slot{
+        .{ .id = testId("one"), .selection = .{ .adaptive = .{} }, .progression = testLane("lane-a") },
+        .{ .id = testId("two"), .selection = .{ .adaptive = .{} }, .progression = testLane("lane-b") },
+    };
+    var problem = testProblem(&exercises, &slots);
+    problem.constraints.required_exercise_ids = &.{ testId("a"), testId("b") };
+    const tight = model.SolveOptions{ .candidate_limit_per_slot = 1 };
+    const full = model.SolveOptions{ .candidate_limit_per_slot = 2 };
+    var storage: FixedWorkspace = .{};
+    var workspace = try storage.workspace(problem, full);
+    const exhausted = (try solve(problem, tight, &workspace)).search_exhausted;
+    try std.testing.expectEqual(1, exhausted.explored_state_count);
+    problem.slots = slots[0..1];
+    try std.testing.expect((try solve(problem, full, &workspace)) == .infeasible);
+    problem.constraints.required_exercise_ids = &.{testId("b")};
+    const resolved = (try solve(problem, full, &workspace)).resolved;
+    try std.testing.expectEqual(1, resolved.slots.len);
+    try std.testing.expectEqualStrings("b", resolved.slots[0].exercise_id.bytes);
+}
+
+test "invalid credit and conflicting targets cannot silently disable a candidate cap" {
+    const muscle = testId("triceps");
+    var contributions = [_]training.MuscleContribution{.{
+        .muscle_id = muscle,
+        .role = .secondary,
+        .weight = .{ .mantissa = 1, .scale = 0 },
+    }};
+    const exercises = [_]training.Exercise{.{ .id = testId("press"), .muscle_contributions = &contributions }};
+    const slots = [_]model.Slot{.{
+        .id = testId("slot"),
+        .selection = .{ .adaptive = .{} },
+        .progression = testLane("lane"),
+    }};
+    var problem = testProblem(&exercises, &slots);
+    var policy = volume.CreditPolicy.firstParty();
+    policy.mode = .catalog_weight;
+    var muscles = [_]volume.Observation{.{
+        .muscle_id = muscle,
+        .target = .{
+            .muscle_id = muscle,
+            .hard_cap = 3 * volume.units_per_set,
+            .source = .{ .kind = .program_strategy, .id = testId("strategy") },
+        },
+    }};
+    problem.volume_context = .{ .policy = policy, .state = .{
+        .policy_id = policy.id,
+        .policy_version = policy.version,
+        .scope = .all_history,
+        .muscles = &muscles,
+        .contributions = &.{},
+    } };
+    var storage: FixedWorkspace = .{};
+    var workspace = try storage.workspace(problem, .{});
+    try std.testing.expect((try solve(problem, .{}, &workspace)) == .resolved);
+    muscles[0].completed_credit = 1;
+    try std.testing.expect((try solve(problem, .{}, &workspace)) == .infeasible);
+    contributions[0].weight = .{ .mantissa = 1_000_001, .scale = 6 };
+    try std.testing.expectError(error.InvalidProblem, solve(problem, .{}, &workspace));
+    contributions[0].weight = null;
+    muscles[0].target.?.minimum = 3 * volume.units_per_set + 1;
+    try std.testing.expectError(error.InvalidProblem, solve(problem, .{}, &workspace));
+}
+
+test "retention limits reject excessive expansion before allocating" {
+    const exercises = [_]training.Exercise{.{ .id = testId("press") }};
+    const slots = [_]model.Slot{.{
+        .id = testId("slot"),
+        .selection = .{ .adaptive = .{} },
+        .progression = testLane("lane"),
+    }};
+    const problem = testProblem(&exercises, &slots);
+    var storage: FixedWorkspace = .{};
+    inline for (.{ max_retained_candidates_per_slot - 1, max_retained_candidates_per_slot }) |limit| {
+        const options = model.SolveOptions{ .candidate_limit_per_slot = limit };
+        var workspace = try storage.workspace(problem, options);
+        try std.testing.expect((try solve(problem, options, &workspace)) == .resolved);
+    }
+    try std.testing.expectError(error.InvalidOptions, Workspace.init(std.testing.allocator, problem, .{
+        .candidate_limit_per_slot = max_retained_candidates_per_slot + 1,
+    }));
 }

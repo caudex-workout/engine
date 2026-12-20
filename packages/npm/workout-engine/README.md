@@ -64,6 +64,27 @@ In builds with adaptive-volume support, `caudex.adaptVolume(request)` and
 at `@caudex-workout/engine/schema/adaptation`. Use version 1 and a single
 operation per request. Numeric values must be safe integers.
 
+Use `check_bounds` to review the proposed work before accepting it. For example,
+this set exceeds the advisory threshold and meets the hard limit.
+
+```ts
+const policy = { warn_repetitions: 10, max_repetitions: 12 };
+const { result } = caudex.adaptVolume({ version: 1, operation: { check_bounds: {
+  policy,
+  exercises: [{ exercise_id: "row", sets: [{
+    kind: "working", targetMetrics: [{ code: "repetitions", value: { amount: "12", unit: "count" } }],
+  }] }],
+} } });
+if ("bounds" in result) console.log(result.bounds.valid, result.bounds.diagnostics);
+```
+
+Pass the same policy as `compose.bounds` to check the final work after rounding
+and adjustment. A hard violation returns `result.bounds` without a session.
+Warnings remain available on `result.session.bounds`. A report with
+`truncated: true` omits warnings after the first 32 and retains the first
+hard violation if one occurred. Choose limits for your
+program. Passing these checks does not guarantee safety.
+
 For multi-goal sessions, spread `toAdaptiveGoals(resolvedContext)` into
 `compose` and list fresh policy lanes in `goal_managed_slots` to delegate
 sets, reps and progression. Supply the program's constraints and catalog.

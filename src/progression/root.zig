@@ -7,6 +7,7 @@ pub const double_progression = @import("../double_progression.zig");
 pub const rpe_top_set_backoff = @import("../rpe_top_set_backoff.zig");
 
 pub const policy = @import("policy.zig");
+pub const evidence = @import("evidence.zig");
 pub const capability = @import("../capability.zig");
 
 pub const Method = union(enum) {

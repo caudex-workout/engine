@@ -341,6 +341,11 @@ fn validateIntent(intent: program_intent.PlannedSessionIntent) BuildError!void {
 fn validateContext(context: SessionContext) BuildError!void {
     if (context.catalog.exercises.len > solver.max_catalog_exercises)
         return error.TooManyCatalogExercises;
+    if (context.exercise_preferences.len > solver.max_objectives) return error.TooManyObjectives;
+    if (context.volume_context) |facts| {
+        if (facts.state.muscles.len > @import("../volume.zig").max_muscles)
+            return error.InvalidConstraints;
+    }
     try validateConstraints(context.constraints);
     for (context.exercise_preferences) |preference| {
         if (preference.weight == 0) return error.InvalidExercisePreferenceWeight;
@@ -398,6 +403,7 @@ fn validateConstraints(constraints: model.SessionConstraints) BuildError!void {
 }
 
 fn validateUniqueIds(ids: []const primitives.Id) BuildError!void {
+    if (ids.len > solver.max_constraint_ids) return error.InvalidConstraints;
     for (ids, 0..) |id, index| {
         for (ids[0..index]) |prior| if (id.eql(prior)) return error.InvalidConstraints;
     }

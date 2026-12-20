@@ -35,6 +35,7 @@ pub fn roundLoad(
     load: primitives.Measurement,
     rounding: Rounding,
 ) Error!primitives.Measurement {
+    if (load.value.scale > primitives.Decimal.max_scale or load.unit.dimension() != .mass or rounding.quantum.amount.len > 40) return error.InvalidConfig;
     const quantum = parseMeasurement(rounding.quantum) catch
         return error.InvalidConfig;
     if (load.unit != quantum.unit) return error.IncompatibleUnit;
@@ -107,4 +108,10 @@ test "load rounding rejects incompatible quantum units" {
 
 test {
     _ = inventory;
+}
+
+test "invalid scales and non-mass quantities fail before scaling" {
+    const rounding = Rounding{ .mode = .nearest, .quantum = .{ .unit = "kg", .amount = "1" } };
+    try std.testing.expectError(error.InvalidConfig, roundLoad(.{ .unit = .kg, .value = .{ .mantissa = 1, .scale = 255 } }, rounding));
+    try std.testing.expectError(error.InvalidConfig, roundLoad(.{ .unit = .count, .value = try .parse("1") }, .{ .mode = .nearest, .quantum = .{ .unit = "count", .amount = "1" } }));
 }

@@ -35,6 +35,41 @@ fn compareAdaptive(runtime: *c.Runtime, allocator: std.mem.Allocator, operation:
     return decoded.object.get("result").?;
 }
 
+test "programming limits and warnings agree across direct execution and C ABI" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var runtime: ?*c.Runtime = null;
+    try std.testing.expectEqual(c.Status.ok, c.caudex_runtime_create(&runtime));
+    defer c.caudex_runtime_destroy(runtime);
+
+    for ([_][]const u8{ "9", "10", "11" }, 0..) |amount, index| {
+        const result = try compareAdaptive(runtime.?, arena.allocator(), .{ .check_bounds = .{
+            .policy = .{ .max_repetitions = 10, .warn_repetitions = 9 },
+            .exercises = .{.{
+                .exercise_id = "row",
+                .sets = .{.{
+                    .kind = "working",
+                    .targetMetrics = .{.{
+                        .code = "repetitions",
+                        .value = .{ .amount = amount, .unit = "count" },
+                    }},
+                }},
+            }},
+        } });
+        const report = result.object.get("bounds").?.object;
+        try std.testing.expectEqual(index < 2, report.get("valid").?.bool);
+        const issues = report.get("diagnostics").?.array.items;
+        if (index == 0) {
+            try std.testing.expectEqual(0, issues.len);
+            continue;
+        }
+        const issue = issues[0].object;
+        try std.testing.expectEqualStrings(if (index == 1) "warning" else "hard", issue.get("severity").?.string);
+        try std.testing.expectEqualStrings(amount, issue.get("requested").?.string);
+        try std.testing.expectEqualStrings(if (index == 1) "9" else "10", issue.get("allowed").?.string);
+    }
+}
+
 test "adaptive volume agrees byte for byte across direct execution and C ABI" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

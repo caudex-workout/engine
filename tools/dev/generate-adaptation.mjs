@@ -14,6 +14,7 @@ const title = key => key.split(/[._]/).map(s => s[0].toUpperCase() + s.slice(1))
 function describe(key, path) {
   const [kind, ...args] = nodes.get(key);
   const [child, length] = args;
+  if (kind === "reference") return describe(child, path);
   if (kind === "optional") {
     const [schema, type] = describe(child, path);
     return [{ anyOf: [schema, {type: "null"}] }, type + " | null"];
@@ -48,6 +49,7 @@ function describe(key, path) {
     const defaultedInput = +optional && ![
       "AdaptiveRequest", "AdaptiveResponse", "AdaptiveCapabilityEstimate",
       "AdaptiveCapabilityEvidence", "AdaptiveCapabilityCalibration",
+      "AdaptiveBoundsDiagnostic", "AdaptiveBoundsReport",
       "AdaptiveProgramsCatalogEntry", "AdaptiveProgramsLibraryMissing",
       "AdaptiveProgramsLifecycleProgramStateProposal",
     ].includes(name);
@@ -78,6 +80,10 @@ for (const root of [
 // Narrow structural bounds where the domain contract is stricter than the
 // general wire collection limit. Output-only contribution rows use their own limit.
 for (const [name, fields] of Object.entries({
+  AdaptiveBoundsPolicy: { jumps: 16 },
+  AdaptiveBoundsRequest: { exercises: 18 },
+  AdaptiveBoundsExercise: { sets: 65 },
+  AdaptiveBoundsReport: { diagnostics: 33 },
   AdaptiveProgressionPolicyTechnique: { segments: 8 },
   AdaptiveInputs: { exposures: 32 },
   AdaptivePrepareRequest: { exposures: 32 },
@@ -134,6 +140,15 @@ for (const [name, fields] of Object.entries({
   }
 }
 Object.assign(defs.AdaptivePrimitivesId.properties.bytes, { minLength: 1, maxLength: 200 });
+for (const name of ["AdaptiveBoundsExercise", "AdaptiveBoundsJump"]) {
+  defs[name].properties.exercise_id = defs.AdaptivePrimitivesId.properties.bytes;
+}
+const bounds = defs.AdaptiveBoundsPolicy.properties;
+Object.assign(bounds.max_sets, { minimum: 1, maximum: 65 });
+Object.assign(bounds.max_session_sets, { minimum: 1, maximum: 256 });
+bounds.max_repetitions.minimum = 1;
+defs.AdaptiveBoundsExercise.properties.sets.minItems = 1;
+defs.AdaptiveBoundsRequest.properties.exercises.minItems = 1;
 Object.assign(defs.AdaptivePrimitivesTimestamp.properties.bytes, { format: "date-time", maxLength: 64 });
 defs.AdaptivePlanningProblemSessionConstraints.properties.short_session_minutes.anyOf[0].minimum = 1;
 for (const [prefix, minutes, slot, exercise, minimum, maximum] of [

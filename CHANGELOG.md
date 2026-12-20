@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add [programming bounds](docs/contracts/programming-bounds.md) to Zig and
+  the portable adaptive workflow. Check final prescriptions and grouped work,
+  reject inconsistent planning credit and adaptive overlays, and hold progression
+  on suspect actuals. See the contract for new exhaustive switch cases.
+
 - Add optional Zig [body and readiness observations](docs/contracts/observations.md)
   with as-of bodyweight, correction history and confidence-aware recovery.
 

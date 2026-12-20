@@ -1152,6 +1152,9 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 4294967295
+        },
+        "uncertain": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -2659,6 +2662,90 @@
       ],
       "additionalProperties": false
     },
+    "AdaptiveCanonicalMeasurement": {
+      "type": "object",
+      "properties": {
+        "amount": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "amount",
+        "unit"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveBoundsJump": {
+      "type": "object",
+      "properties": {
+        "exercise_id": {
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        },
+        "baseline": {
+          "$ref": "#/$defs/AdaptiveCanonicalMeasurement"
+        },
+        "maximum_increase": {
+          "$ref": "#/$defs/AdaptiveCanonicalMeasurement"
+        },
+        "assistance": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "exercise_id",
+        "baseline",
+        "maximum_increase"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveBoundsPolicy": {
+      "type": "object",
+      "properties": {
+        "max_repetitions": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "warn_repetitions": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_sets": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65
+        },
+        "max_session_sets": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "jumps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveBoundsJump"
+          },
+          "maxItems": 16
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
     "AdaptiveProgramsMesocyclePosition": {
       "enum": [
         "microcycle",
@@ -2921,24 +3008,6 @@
         "assisted",
         "weighted"
       ]
-    },
-    "AdaptiveCanonicalMeasurement": {
-      "type": "object",
-      "properties": {
-        "amount": {
-          "type": "string",
-          "maxLength": 4096
-        },
-        "unit": {
-          "type": "string",
-          "maxLength": 4096
-        }
-      },
-      "required": [
-        "amount",
-        "unit"
-      ],
-      "additionalProperties": false
     },
     "AdaptiveProgressionPolicyTechniqueKind": {
       "enum": [
@@ -4277,6 +4346,16 @@
     "AdaptiveComposeRequest": {
       "type": "object",
       "properties": {
+        "bounds": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveBoundsPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "prior_history": {
           "$ref": "#/$defs/AdaptiveTrainingHistorySnapshot"
         },
@@ -5725,6 +5804,115 @@
       "maxProperties": 1,
       "additionalProperties": false
     },
+    "AdaptiveCanonicalMetric": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "value": {
+          "$ref": "#/$defs/AdaptiveCanonicalMeasurement"
+        }
+      },
+      "required": [
+        "code",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalSetRecommendation": {
+      "type": "object",
+      "properties": {
+        "technique": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveProgressionPolicyTechnique"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "targetMetrics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveCanonicalMetric"
+          },
+          "maxItems": 4096
+        },
+        "restDuration": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalMeasurement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "explanationRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "maxItems": 4096
+        }
+      },
+      "required": [
+        "kind",
+        "targetMetrics"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveBoundsExercise": {
+      "type": "object",
+      "properties": {
+        "exercise_id": {
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        },
+        "sets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveCanonicalSetRecommendation"
+          },
+          "maxItems": 65,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "exercise_id",
+        "sets"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveBoundsRequest": {
+      "type": "object",
+      "properties": {
+        "policy": {
+          "$ref": "#/$defs/AdaptiveBoundsPolicy"
+        },
+        "exercises": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveBoundsExercise"
+          },
+          "maxItems": 18,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "exercises"
+      ],
+      "additionalProperties": false
+    },
     "AdaptiveRequestOperation": {
       "type": "object",
       "properties": {
@@ -5748,6 +5936,9 @@
         },
         "program_library": {
           "$ref": "#/$defs/AdaptiveProgramsLibraryRequest"
+        },
+        "check_bounds": {
+          "$ref": "#/$defs/AdaptiveBoundsRequest"
         }
       },
       "minProperties": 1,
@@ -5767,6 +5958,86 @@
       "required": [
         "version",
         "operation"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveBoundsCode": {
+      "enum": [
+        "invalid_policy",
+        "invalid_exercise",
+        "invalid_metric",
+        "incompatible_technique",
+        "repetitions_limit",
+        "sets_limit",
+        "session_limit",
+        "effort_scale",
+        "load_jump",
+        "missing_load"
+      ]
+    },
+    "AdaptiveBoundsDiagnosticSeverity": {
+      "enum": [
+        "warning",
+        "hard"
+      ]
+    },
+    "AdaptiveBoundsDiagnostic": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/AdaptiveBoundsCode"
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "requested": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "allowed": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "severity": {
+          "$ref": "#/$defs/AdaptiveBoundsDiagnosticSeverity"
+        },
+        "policy": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "code",
+        "path",
+        "requested",
+        "allowed",
+        "severity",
+        "policy"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveBoundsReport": {
+      "type": "object",
+      "properties": {
+        "truncated": {
+          "type": "boolean"
+        },
+        "valid": {
+          "type": "boolean"
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveBoundsDiagnostic"
+          },
+          "maxItems": 33
+        }
+      },
+      "required": [
+        "truncated",
+        "valid",
+        "diagnostics"
       ],
       "additionalProperties": false
     },
@@ -5880,7 +6151,8 @@
         "missing_effort",
         "missing_exercise_demand",
         "contradictory_observations",
-        "no_usable_evidence"
+        "no_usable_evidence",
+        "external_activity"
       ]
     },
     "AdaptiveRecoveryDirection": {
@@ -5890,6 +6162,182 @@
         "reduced_confidence",
         "conflicting"
       ]
+    },
+    "AdaptiveActivitySource": {
+      "enum": [
+        "manual",
+        "wearable",
+        "imported"
+      ]
+    },
+    "AdaptiveActivityKind": {
+      "enum": [
+        "ride",
+        "run",
+        "swim",
+        "walk",
+        "sport",
+        "practice",
+        "other"
+      ]
+    },
+    "AdaptiveConditioningActual": {
+      "type": "object",
+      "properties": {
+        "seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "meters": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "watts": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bpm": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "seconds"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveActivityIntensity": {
+      "enum": [
+        "easy",
+        "moderate",
+        "hard"
+      ]
+    },
+    "AdaptiveActivityConfidence": {
+      "enum": [
+        "unknown",
+        "low",
+        "moderate",
+        "high"
+      ]
+    },
+    "AdaptiveActivityEvent": {
+      "type": "object",
+      "properties": {
+        "activity_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "workout_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptivePrimitivesId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/AdaptiveActivityKind"
+        },
+        "start": {
+          "$ref": "#/$defs/AdaptivePrimitivesTimestamp"
+        },
+        "end": {
+          "$ref": "#/$defs/AdaptivePrimitivesTimestamp"
+        },
+        "actual": {
+          "$ref": "#/$defs/AdaptiveConditioningActual"
+        },
+        "intensity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveActivityIntensity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "confidence": {
+          "$ref": "#/$defs/AdaptiveActivityConfidence"
+        }
+      },
+      "required": [
+        "activity_id",
+        "kind",
+        "start",
+        "end",
+        "actual"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveActivityReport": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "source": {
+          "$ref": "#/$defs/AdaptiveActivitySource"
+        },
+        "source_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "report_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "event": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveActivityEvent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "source",
+        "source_id",
+        "report_id",
+        "revision",
+        "event"
+      ],
+      "additionalProperties": false
     },
     "AdaptiveRecoveryFactor": {
       "type": "object",
@@ -5947,6 +6395,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/AdaptivePrimitivesId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "activity_report": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveActivityReport"
             },
             {
               "type": "null"
@@ -6814,72 +7272,6 @@
         "metrics",
         "workload",
         "reasons"
-      ],
-      "additionalProperties": false
-    },
-    "AdaptiveCanonicalMetric": {
-      "type": "object",
-      "properties": {
-        "code": {
-          "type": "string",
-          "maxLength": 4096
-        },
-        "value": {
-          "$ref": "#/$defs/AdaptiveCanonicalMeasurement"
-        }
-      },
-      "required": [
-        "code",
-        "value"
-      ],
-      "additionalProperties": false
-    },
-    "AdaptiveCanonicalSetRecommendation": {
-      "type": "object",
-      "properties": {
-        "technique": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AdaptiveProgressionPolicyTechnique"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "kind": {
-          "type": "string",
-          "maxLength": 4096
-        },
-        "targetMetrics": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/AdaptiveCanonicalMetric"
-          },
-          "maxItems": 4096
-        },
-        "restDuration": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AdaptiveCanonicalMeasurement"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "explanationRefs": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "maxLength": 4096
-          },
-          "maxItems": 4096
-        }
-      },
-      "required": [
-        "kind",
-        "targetMetrics"
       ],
       "additionalProperties": false
     },
@@ -8301,6 +8693,16 @@
     "AdaptiveSession": {
       "type": "object",
       "properties": {
+        "bounds": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveBoundsReport"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "goal_intent": {
           "anyOf": [
             {
@@ -9114,6 +9516,9 @@
     "AdaptiveResult": {
       "type": "object",
       "properties": {
+        "bounds": {
+          "$ref": "#/$defs/AdaptiveBoundsReport"
+        },
         "observed": {
           "$ref": "#/$defs/AdaptiveObserved"
         },

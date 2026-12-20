@@ -149,6 +149,18 @@ if (!adaptiveSchema.$defs.AdaptiveRequestOperation.properties.program_library ||
   throw new Error("npm clean-consumer packaging: first-party programs missing from schema or runtime");
 }
 const { evaluate, compose } = JSON.parse(await readFile(new URL("./adaptive.json", import.meta.url)));
+const checked = caudex.adaptVolume({ version: 1, operation: { check_bounds: {
+  policy: { max_repetitions: 8 },
+  exercises: [{ exercise_id: "row", sets: [{
+    kind: "working", targetMetrics: [{ code: "repetitions", value: { amount: "9", unit: "count" } }],
+  }] }],
+} } });
+if (!adaptiveSchema.$defs.AdaptiveRequestOperation.properties.check_bounds ||
+    !adaptiveSchema.$defs.AdaptiveComposeRequest.properties.bounds ||
+    !adaptiveSchema.$defs.AdaptiveResult.properties.bounds ||
+    checked.result.bounds?.valid !== false || checked.result.bounds.diagnostics[0]?.severity !== "hard") {
+  throw new Error("npm clean-consumer packaging: programming bounds missing from schema or runtime");
+}
 const response = caudex.adaptVolume({ version: 1, operation: { evaluate } });
 if (!adaptiveSchema.$defs.AdaptiveRequest || !response.result.proposal) {
   throw new Error("npm clean-consumer packaging: adaptive schema or evaluation failed");

@@ -296,6 +296,14 @@ pub fn effectiveTarget(instance: Id, original: volume.Target, s: State, window: 
     const base = preference(original) orelse 0;
     const adjusted = preference(s.target) orelse 0;
     const difference = @as(i64, @intCast(adjusted)) - @as(i64, @intCast(base));
+    // Even without the prior snapshot, each revision can authorize at most
+    // one frequency step or one bounded volume change.
+    const frequency_steps = (s.target.desired_exposures orelse 0) -| (original.desired_exposures orelse 0);
+    if (frequency_steps > s.revision) return error.InvalidState;
+    const revisions: u128 = s.revision - frequency_steps;
+    const step = if (difference > 0) s.config.increase else s.config.decrease;
+    if (@abs(difference) > revisions * @min(step, s.config.window_limit) or
+        @abs(s.last_delta) > s.config.window_limit) return error.InvalidState;
     var expected = withDelta(original, difference);
     if (s.config.allow_frequency_change and original.desired_exposures != null and
         (s.target.desired_exposures orelse 0) >= original.desired_exposures.? and
@@ -814,6 +822,9 @@ test "asynchronous windows expire overlays and preserve caps and frequency const
     try std.testing.expectEqual(3, redistribution.proposed.desired_exposures.?);
     try std.testing.expectError(error.InvalidChoice, resolve(input, redistribution, .{ .action = .accept }));
     const accepted = try resolve(input, redistribution, .{ .action = .accept, .rotation_confirmed = true });
+    var forged = accepted;
+    forged.target.desired_exposures = 4;
+    try std.testing.expectError(error.InvalidState, effectiveTarget(input.instance_id, input.target, forged, 3));
     try std.testing.expectEqual(3, (try effectiveTarget(input.instance_id, input.target, accepted, 3)).desired_exposures.?);
 }
 

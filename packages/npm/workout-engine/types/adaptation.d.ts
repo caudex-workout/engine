@@ -222,6 +222,7 @@ export interface AdaptiveRecoveryObservation {
   level: AdaptiveRecoveryLevel;
   observed_at: AdaptivePrimitivesTimestamp;
   valid_for_seconds: number;
+  uncertain?: boolean;
 }
 
 export type AdaptiveVolumeTargetSourceKind = "program_template" | "program_strategy" | "block" | "athlete_override" | "temporary_adjustment";
@@ -534,6 +535,26 @@ export interface AdaptiveRequestOperationResolve {
   choice: AdaptiveChoice;
 }
 
+export interface AdaptiveCanonicalMeasurement {
+  amount: string;
+  unit: string;
+}
+
+export interface AdaptiveBoundsJump {
+  exercise_id: string;
+  baseline: AdaptiveCanonicalMeasurement;
+  maximum_increase: AdaptiveCanonicalMeasurement;
+  assistance?: boolean;
+}
+
+export interface AdaptiveBoundsPolicy {
+  max_repetitions?: number;
+  warn_repetitions?: number | null;
+  max_sets?: number;
+  max_session_sets?: number;
+  jumps?: Array<AdaptiveBoundsJump>;
+}
+
 export type AdaptiveProgramsMesocyclePosition = "microcycle" | "occurrence";
 
 export type AdaptiveProgramsMesocyclePhase = "base" | "accumulation" | "intensification" | "realization" | "deload" | "custom" | "specialization" | "maintenance" | "transition" | "recovery";
@@ -600,11 +621,6 @@ export type AdaptivePlanningProblemSelection =
 export type AdaptiveProgressionPolicyFamily = "dynamic_rir" | "rep_target" | "load_increment" | "rep_increment" | "set_increment" | "fixed_double" | "dynamic_double" | "percentage" | "strength_rpe" | "top_backoff" | "amrap" | "timed";
 
 export type AdaptiveProgressionPolicyMode = "external" | "bodyweight" | "assisted" | "weighted";
-
-export interface AdaptiveCanonicalMeasurement {
-  amount: string;
-  unit: string;
-}
 
 export type AdaptiveProgressionPolicyTechniqueKind = "drop_set" | "myoreps" | "rest_pause";
 
@@ -908,6 +924,7 @@ export interface AdaptivePlanningProblemSolveOptions {
 }
 
 export interface AdaptiveComposeRequest {
+  bounds?: AdaptiveBoundsPolicy | null;
   prior_history?: AdaptiveTrainingHistorySnapshot;
   origin: AdaptiveProgramsHypertrophyOrigin;
   window: number;
@@ -1209,6 +1226,29 @@ export type AdaptiveProgramsLibraryRequest =
   | { instantiate: AdaptiveProgramsLibraryInstantiate }
   | { prepare: AdaptiveProgramsLibraryPrepare };
 
+export interface AdaptiveCanonicalMetric {
+  code: string;
+  value: AdaptiveCanonicalMeasurement;
+}
+
+export interface AdaptiveCanonicalSetRecommendation {
+  technique?: AdaptiveProgressionPolicyTechnique | null;
+  kind: string;
+  targetMetrics: Array<AdaptiveCanonicalMetric>;
+  restDuration?: AdaptiveCanonicalMeasurement | null;
+  explanationRefs?: Array<string>;
+}
+
+export interface AdaptiveBoundsExercise {
+  exercise_id: string;
+  sets: Array<AdaptiveCanonicalSetRecommendation>;
+}
+
+export interface AdaptiveBoundsRequest {
+  policy?: AdaptiveBoundsPolicy;
+  exercises: Array<AdaptiveBoundsExercise>;
+}
+
 export type AdaptiveRequestOperation =
   | { observe: AdaptiveObservationRequest }
   | { prepare: AdaptivePrepareRequest }
@@ -1216,11 +1256,31 @@ export type AdaptiveRequestOperation =
   | { resolve: AdaptiveRequestOperationResolve }
   | { compose: AdaptiveComposeRequest }
   | { estimate: AdaptiveCapabilityRequest }
-  | { program_library: AdaptiveProgramsLibraryRequest };
+  | { program_library: AdaptiveProgramsLibraryRequest }
+  | { check_bounds: AdaptiveBoundsRequest };
 
 export interface AdaptiveRequest {
   version: 1;
   operation: AdaptiveRequestOperation;
+}
+
+export type AdaptiveBoundsCode = "invalid_policy" | "invalid_exercise" | "invalid_metric" | "incompatible_technique" | "repetitions_limit" | "sets_limit" | "session_limit" | "effort_scale" | "load_jump" | "missing_load";
+
+export type AdaptiveBoundsDiagnosticSeverity = "warning" | "hard";
+
+export interface AdaptiveBoundsDiagnostic {
+  code: AdaptiveBoundsCode;
+  path: string;
+  requested: string;
+  allowed: string;
+  severity: AdaptiveBoundsDiagnosticSeverity;
+  policy: string;
+}
+
+export interface AdaptiveBoundsReport {
+  truncated: boolean;
+  valid: boolean;
+  diagnostics: Array<AdaptiveBoundsDiagnostic>;
 }
 
 export type AdaptiveVolumeContributionPhase = "prescribed" | "completed";
@@ -1245,9 +1305,44 @@ export interface AdaptiveVolumeState {
 
 export type AdaptiveRecoveryStatus = "unknown" | "highly_ready" | "sufficiently_ready" | "partially_recovered" | "substantially_fatigued";
 
-export type AdaptiveRecoveryFactorCode = "recent_completed_training" | "elapsed_recovery" | "soreness_observation" | "readiness_observation" | "fatigue_observation" | "sleep_observation" | "performance_observation" | "missing_effort" | "missing_exercise_demand" | "contradictory_observations" | "no_usable_evidence";
+export type AdaptiveRecoveryFactorCode = "recent_completed_training" | "elapsed_recovery" | "soreness_observation" | "readiness_observation" | "fatigue_observation" | "sleep_observation" | "performance_observation" | "missing_effort" | "missing_exercise_demand" | "contradictory_observations" | "no_usable_evidence" | "external_activity";
 
 export type AdaptiveRecoveryDirection = "increased_readiness" | "decreased_readiness" | "reduced_confidence" | "conflicting";
+
+export type AdaptiveActivitySource = "manual" | "wearable" | "imported";
+
+export type AdaptiveActivityKind = "ride" | "run" | "swim" | "walk" | "sport" | "practice" | "other";
+
+export interface AdaptiveConditioningActual {
+  seconds: number;
+  meters?: number | null;
+  watts?: number | null;
+  bpm?: number | null;
+}
+
+export type AdaptiveActivityIntensity = "easy" | "moderate" | "hard";
+
+export type AdaptiveActivityConfidence = "unknown" | "low" | "moderate" | "high";
+
+export interface AdaptiveActivityEvent {
+  activity_id: AdaptivePrimitivesId;
+  workout_id?: AdaptivePrimitivesId | null;
+  kind: AdaptiveActivityKind;
+  start: AdaptivePrimitivesTimestamp;
+  end: AdaptivePrimitivesTimestamp;
+  actual: AdaptiveConditioningActual;
+  intensity?: AdaptiveActivityIntensity | null;
+  confidence?: AdaptiveActivityConfidence;
+}
+
+export interface AdaptiveActivityReport {
+  version?: number;
+  source: AdaptiveActivitySource;
+  source_id: AdaptivePrimitivesId;
+  report_id: AdaptivePrimitivesId;
+  revision: number;
+  event: AdaptiveActivityEvent | null;
+}
 
 export interface AdaptiveRecoveryFactor {
   code: AdaptiveRecoveryFactorCode;
@@ -1258,6 +1353,7 @@ export interface AdaptiveRecoveryFactor {
   exercise_id?: AdaptivePrimitivesId | null;
   set_id?: AdaptivePrimitivesId | null;
   observation_id?: AdaptivePrimitivesId | null;
+  activity_report?: AdaptiveActivityReport | null;
   magnitude?: number;
 }
 
@@ -1442,19 +1538,6 @@ export interface AdaptivePlanningProblemResolvedSessionPlan {
   metrics: AdaptivePlanningProblemPlanMetrics;
   workload: AdaptivePlanningProblemWorkloadSummary;
   reasons: Array<AdaptivePlanningProblemDecisionReason>;
-}
-
-export interface AdaptiveCanonicalMetric {
-  code: string;
-  value: AdaptiveCanonicalMeasurement;
-}
-
-export interface AdaptiveCanonicalSetRecommendation {
-  technique?: AdaptiveProgressionPolicyTechnique | null;
-  kind: string;
-  targetMetrics: Array<AdaptiveCanonicalMetric>;
-  restDuration?: AdaptiveCanonicalMeasurement | null;
-  explanationRefs?: Array<string>;
 }
 
 export interface AdaptiveCanonicalMethodologyState {
@@ -1737,6 +1820,7 @@ export interface AdaptiveSessionComposerRealization {
 }
 
 export interface AdaptiveSession {
+  bounds?: AdaptiveBoundsReport | null;
   goal_intent?: AdaptiveProgramsGoalsIntent | null;
   constrained: boolean;
   plan: AdaptivePlanningProblemResolvedSessionPlan;
@@ -1896,6 +1980,7 @@ export type AdaptiveProgramsLibraryResponse =
   | { missing: AdaptiveProgramsLibraryMissing };
 
 export type AdaptiveResult =
+  | { bounds: AdaptiveBoundsReport }
   | { observed: AdaptiveObserved }
   | { prepared: AdaptiveInputs }
   | { proposal: AdaptiveProposal }

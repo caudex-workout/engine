@@ -37,7 +37,12 @@ fn emit(comptime T: type) void {
             print("\n", .{});
         },
         inline .array, .pointer, .optional => |info| {
-            print("{s}\t{s}\t{d}\n", .{ if (@typeInfo(T) == .optional) "optional" else "array", @typeName(info.child), if (@typeInfo(T) == .array) info.len else 0 });
+            const kind = switch (@typeInfo(T)) {
+                .optional => "optional",
+                .pointer => |pointer| if (pointer.size == .one) "reference" else "array",
+                else => "array",
+            };
+            print("{s}\t{s}\t{d}\n", .{ kind, @typeName(info.child), if (@typeInfo(T) == .array) info.len else 0 });
             emit(info.child);
         },
         .int => print("integer\t{d}\t{d}\n", .{ @max(std.math.minInt(T), -9007199254740991), @min(std.math.maxInt(T), 9007199254740991) }),

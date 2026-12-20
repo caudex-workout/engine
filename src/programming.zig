@@ -8,6 +8,7 @@
 
 const std = @import("std");
 pub const equipment = @import("equipment.zig");
+const limits = @import("bounds.zig");
 const canonical = @import("canonical.zig");
 const double_progression = @import("double_progression.zig");
 const exercise_knowledge = @import("exercise_knowledge.zig");
@@ -207,6 +208,52 @@ pub fn recommendPlannedSessionWithEquipment(
             } };
         },
     }
+}
+
+pub const ReviewedSession = struct {
+    report: limits.Report,
+    prescription: ?canonical.SessionRecommendation = null,
+    explanations: []const canonical.Explanation = &.{},
+};
+
+/// Preview any subset of proposed lane changes against the next request.
+/// The caller supplies the next history snapshot and owns the whole arena.
+/// A rejected change never returns a prescription or mutates accepted state.
+pub fn reviewChanges(arena: *std.heap.ArenaAllocator, request: RecommendationRequest, changes: []const StateProposal, bounds_policy: limits.Policy) !ReviewedSession {
+    const a = arena.allocator();
+    const config = try limits.checkPolicy(a, bounds_policy);
+    if (!config.valid) return .{ .report = config };
+    if (request.slots.len > max_exercises or changes.len > request.slots.len) return error.ExerciseLimitReached;
+    const slots = try a.dupe(ExerciseSlot, request.slots);
+    for (changes, 0..) |change, i| {
+        for (changes[0..i]) |prior| if (prior.state_id.eql(change.state_id)) return error.DuplicateStateId;
+        for (slots) |*slot| {
+            if (!slot.state_id.eql(change.state_id)) continue;
+            if (!std.mem.eql(u8, slot.progression.id(), change.method_id) or !std.mem.eql(u8, change.method_version, "0.1.0")) return error.ProgressionStateMismatch;
+            switch (change.state) {
+                inline else => |state, tag| {
+                    const lane = @field(std.meta.Tag(Method), @tagName(tag));
+                    if (slot.progression != lane) return error.ProgressionStateMismatch;
+                    if (tag == .policy) {
+                        if (!std.mem.eql(u8, state.data.exerciseId, slot.exercise_id.bytes)) return error.ProgressionStateMismatch;
+                    } else {
+                        if (state.data.exercises.len > 64) return error.ExerciseLimitReached;
+                        for (state.data.exercises) |row| {
+                            if (std.mem.eql(u8, row.exerciseId, slot.exercise_id.bytes)) break;
+                        } else return error.ProgressionStateMismatch;
+                    }
+                    @field(slot.progression, @tagName(tag)).state = state;
+                },
+            }
+            break;
+        } else return error.ProgressionStateMismatch;
+    }
+    var next = request;
+    next.slots = slots;
+    const candidate = try recommendFixedSession(a, next);
+    const report = try limits.realized(a, bounds_policy, candidate.recommendation.exercises);
+    if (!report.valid) return .{ .report = report };
+    return .{ .report = report, .prescription = candidate.recommendation, .explanations = candidate.explanations };
 }
 
 pub fn recommendFixedSession(
@@ -445,6 +492,9 @@ fn recommendRpe(allocator: std.mem.Allocator, request: RecommendationRequest, sl
         metric_index += 2;
     }
     explanation.* = progressionExplanation(index, slot.exercise_id.bytes, top.explanation.code, top.explanation.summary, top.explanation.rule_id);
+    if (top.warning) |warning| if (std.mem.eql(u8, warning.code, progression.evidence.code)) {
+        explanation.* = progressionExplanation(index, slot.exercise_id.bytes, warning.code, warning.message, "rpe-top-set.suspect-actual-hold");
+    };
     return .{
         .exerciseId = slot.exercise_id.bytes,
         .sets = sets,
@@ -513,7 +563,7 @@ fn evaluatePolicy(
         .summary = result.summary,
         .subject = .{ .exerciseId = exercise.exercise_id.bytes },
         .ruleId = @tagName(config.family),
-        .severity = .info,
+        .severity = if (result.outcome == .suspect_actual) .warning else .info,
     };
 }
 
@@ -532,7 +582,7 @@ fn evaluateDouble(allocator: std.mem.Allocator, provenance: canonical.ExercisePr
     const refs = try evaluationRefsFor(allocator, index);
     evaluation.* = .{ .exerciseId = workout.exercises[0].exercise_id.bytes, .outcome = result.exercises[0].outcome, .explanationRefs = refs, .stateId = provenance.stateId, .progression = provenance.progression };
     proposal.* = .{ .state_id = primitives.Id.parse(provenance.stateId) catch return error.RecommendationProvenanceMismatch, .method_id = double_progression.methodology_id, .state = .{ .double_progression = result.next_state } };
-    explanation.* = .{ .id = refs[0], .code = result.exercises[0].explanation.code, .category = "progression", .summary = result.exercises[0].explanation.summary, .subject = .{ .exerciseId = workout.exercises[0].exercise_id.bytes }, .ruleId = result.exercises[0].explanation.rule_id, .severity = .info };
+    explanation.* = .{ .id = refs[0], .code = result.exercises[0].explanation.code, .category = "progression", .summary = result.exercises[0].explanation.summary, .subject = .{ .exerciseId = workout.exercises[0].exercise_id.bytes }, .ruleId = result.exercises[0].explanation.rule_id, .severity = if (std.mem.eql(u8, result.exercises[0].explanation.code, progression.evidence.code)) .warning else .info };
 }
 
 fn evaluateRpe(allocator: std.mem.Allocator, provenance: canonical.ExerciseProgrammingProvenance, workout: training.CompletedWorkout, index: usize, evaluation: *canonical.ExerciseEvaluation, proposal: *StateProposal, explanation: *canonical.Explanation) Error!void {
@@ -546,7 +596,7 @@ fn evaluateRpe(allocator: std.mem.Allocator, provenance: canonical.ExerciseProgr
     const refs = try evaluationRefsFor(allocator, index);
     evaluation.* = .{ .exerciseId = workout.exercises[0].exercise_id.bytes, .outcome = @tagName(result.exercises[0].outcome), .explanationRefs = refs, .stateId = provenance.stateId, .progression = provenance.progression };
     proposal.* = .{ .state_id = primitives.Id.parse(provenance.stateId) catch return error.RecommendationProvenanceMismatch, .method_id = rpe.methodology_id, .state = .{ .rpe_top_set_backoff = result.next_state } };
-    explanation.* = .{ .id = refs[0], .code = result.exercises[0].policy_explanation.code, .category = "progression", .summary = result.exercises[0].policy_explanation.summary, .subject = .{ .exerciseId = workout.exercises[0].exercise_id.bytes }, .ruleId = result.exercises[0].policy_explanation.rule_id, .severity = .info };
+    explanation.* = .{ .id = refs[0], .code = result.exercises[0].policy_explanation.code, .category = "progression", .summary = result.exercises[0].policy_explanation.summary, .subject = .{ .exerciseId = workout.exercises[0].exercise_id.bytes }, .ruleId = result.exercises[0].policy_explanation.rule_id, .severity = if (std.mem.eql(u8, result.exercises[0].policy_explanation.code, progression.evidence.code)) .warning else .info };
 }
 
 fn findExercise(catalog: training.ExerciseCatalog, id: primitives.Id) ?*const training.Exercise {
@@ -589,7 +639,7 @@ fn evaluationRefsFor(allocator: std.mem.Allocator, index: usize) Error![]const [
 
 fn progressionExplanation(index: usize, exercise_id: []const u8, code: []const u8, summary: []const u8, rule_id: []const u8) canonical.Explanation {
     const ids = [_][]const u8{ "progression-1", "progression-2", "progression-3", "progression-4", "progression-5", "progression-6", "progression-7", "progression-8", "progression-9", "progression-10", "progression-11", "progression-12", "progression-13", "progression-14", "progression-15", "progression-16" };
-    return .{ .id = ids[index], .code = code, .category = "progression", .summary = summary, .subject = .{ .exerciseId = exercise_id }, .ruleId = rule_id, .severity = .info };
+    return .{ .id = ids[index], .code = code, .category = "progression", .summary = summary, .subject = .{ .exerciseId = exercise_id }, .ruleId = rule_id, .severity = if (std.mem.eql(u8, code, progression.evidence.code)) .warning else .info };
 }
 
 fn formatDecimal(allocator: std.mem.Allocator, value: primitives.Decimal) Error![]const u8 {
@@ -676,6 +726,17 @@ test "fixed session composes and evaluates two progression methods with isolated
     try std.testing.expectEqualStrings("block-1-primary", evaluation.evaluation.state_proposals[1].state_id.bytes);
     try std.testing.expectEqualStrings(rpe.methodology_id, evaluation.evaluation.state_proposals[1].method_id);
     try std.testing.expect(evaluation.evaluation.next_program_state == null);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const next = RecommendationRequest{ .as_of = try .parse("2026-08-11T12:00:00Z"), .catalog = .{ .exercises = &catalog_exercises }, .slots = &slots };
+    const changes = evaluation.evaluation.state_proposals;
+    for ([_][]const u8{ "5", "4.99" }, 0..) |increase, i| {
+        const preview = try reviewChanges(&arena, next, changes, .{ .jumps = &.{.{ .exercise_id = "leg-extension", .baseline = .{ .amount = "45", .unit = "lb" }, .maximum_increase = .{ .amount = increase, .unit = "lb" } }} });
+        try std.testing.expectEqual(i == 0, preview.report.valid);
+        try std.testing.expectEqual(i == 0, preview.prescription != null);
+    }
+    try std.testing.expectError(error.DuplicateStateId, reviewChanges(&arena, next, &.{ changes[0], changes[0] }, .{}));
+    try std.testing.expect(slots[0].progression.double_progression.state == null);
 }
 
 test "planned recommendation resolves fixed work through shared planner before prescription" {
@@ -740,6 +801,11 @@ test "planned recommendation resolves fixed work through shared planner before p
     defer loaded.deinit();
     try std.testing.expectEqualStrings("42", loaded.recommendation.exercises[0].sets[0].targetMetrics[0].value.amount);
     try std.testing.expectEqual(.rounded, loaded.loads[0][0].reason);
+    const bounds = @import("bounds.zig");
+    const report = try bounds.realized(loaded.arena.allocator(), .{ .jumps = &.{.{ .exercise_id = "bench-press", .baseline = .{ .amount = "40", .unit = "lb" }, .maximum_increase = .{ .amount = "1.999", .unit = "lb" } }} }, loaded.recommendation.exercises);
+    try std.testing.expect(!report.valid);
+    try std.testing.expectEqual(.load_jump, report.diagnostics[0].code);
+    try std.testing.expectEqualStrings("41.999", report.diagnostics[0].allowed);
 }
 
 test "fixed session rejects duplicate progression state identity" {

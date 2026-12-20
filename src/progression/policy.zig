@@ -1,5 +1,6 @@
 //! One exercise lane. A host supplies accepted state and an optional set ceiling.
 //! No technique segment is a separate working set or progression observation.
+const guard = @import("evidence.zig");
 const std = @import("std");
 const canonical = @import("../canonical.zig");
 const training = @import("../training.zig");
@@ -70,7 +71,7 @@ pub const State = struct {
     data: StateData,
 };
 
-pub const Outcome = enum { success, partial, failure, missing_effort };
+pub const Outcome = enum { success, partial, failure, missing_effort, suspect_actual };
 pub const Evaluation = struct {
     state: State,
     outcome: Outcome,
@@ -130,6 +131,25 @@ fn initial(config: Config) ?canonical.Measurement {
     return if (usesReference(config)) config.referenceLoad else config.initialLoad;
 }
 
+pub fn validateTechnique(technique: Technique, mode: Mode, timed: bool) !void {
+    if (technique.segments.len == 0 or technique.segments.len > max_segments or
+        timed) return error.InvalidTechnique;
+    var previous: u8 = 100;
+    for (technique.segments) |segment| {
+        if (segment.repetitions == 0) return error.InvalidTechnique;
+        switch (technique.kind) {
+            .drop_set => {
+                if (mode == .bodyweight or mode == .assisted or
+                    segment.loadPercentage == 0 or segment.loadPercentage >= previous)
+                    return error.InvalidTechnique;
+                previous = segment.loadPercentage;
+            },
+            .myoreps, .rest_pause => if (segment.loadPercentage != 100 or
+                segment.restSeconds == 0) return error.InvalidTechnique,
+        }
+    }
+}
+
 pub fn validateConfig(config: Config) !void {
     return validateConfigFor(config, false);
 }
@@ -143,24 +163,7 @@ fn validateConfigFor(config: Config, equipped: bool) !void {
     if (config.setBudget) |budget| {
         if (budget == 0 or budget > max_sets) return error.InvalidConfig;
     }
-    if (config.technique) |technique| {
-        if (technique.segments.len == 0 or technique.segments.len > max_segments or
-            config.family == .timed) return error.InvalidTechnique;
-        var previous: u8 = 100;
-        for (technique.segments) |segment| {
-            if (segment.repetitions == 0) return error.InvalidTechnique;
-            switch (technique.kind) {
-                .drop_set => {
-                    if (config.mode == .bodyweight or config.mode == .assisted or
-                        segment.loadPercentage == 0 or segment.loadPercentage >= previous)
-                        return error.InvalidTechnique;
-                    previous = segment.loadPercentage;
-                },
-                .myoreps, .rest_pause => if (segment.loadPercentage != 100 or
-                    segment.restSeconds == 0) return error.InvalidTechnique,
-            }
-        }
-    }
+    if (config.technique) |technique| try validateTechnique(technique, config.mode, config.family == .timed);
     if (config.mode == .bodyweight) {
         if (config.initialLoad != null or config.referenceLoad != null or config.loadIncrement != null)
             return error.InvalidLoad;
@@ -415,6 +418,8 @@ fn assess(config: Config, data: StateData, sets: []const training.CompletedSet, 
         if ((!timed and quantity % 1000 != 0) or quantity / 1000 > std.math.maxInt(u16))
             return error.InvalidMetric;
         result.last = @intCast(quantity / 1000);
+        if (!timed and (guard.Limits{}).suspect(result.last, null, null))
+            return .{ .outcome = .suspect_actual };
         result.minimum = @min(result.minimum, result.last);
         if (result.last < data.target) result.outcome = .failure;
         if (data.load) |load| {
@@ -422,6 +427,11 @@ fn assess(config: Config, data: StateData, sets: []const training.CompletedSet, 
                 return .{ .outcome = .partial };
             result.last_load = actual;
             const prescribed = if (targets) |*resolved| try realized(resolved.at(index), config.mode) else try prescribedLoad(config, data, index);
+            if (config.mode != .assisted and (guard.Limits{}).suspect(
+                result.last,
+                .{ .mantissa = @intCast(actual), .scale = 3 },
+                .{ .mantissa = @intCast(prescribed), .scale = 3 },
+            )) return .{ .outcome = .suspect_actual };
             const too_easy = if (config.mode == .assisted) actual > prescribed else actual < prescribed;
             if (too_easy) result.outcome = .failure;
         }
@@ -429,7 +439,7 @@ fn assess(config: Config, data: StateData, sets: []const training.CompletedSet, 
             const rir = config.family == .dynamic_rir;
             const code = if (rir) "rir" else "rpe";
             const effort = try observed(set, code, code) orelse return .{ .outcome = .missing_effort };
-            if (effort > 10_000) return error.InvalidMetric;
+            if (effort > 10_000 or (!rir and effort < 1000)) return error.InvalidMetric;
             const overshoot = if (rir)
                 effort < @as(u64, config.targetRir) * 1000
             else
@@ -507,9 +517,17 @@ fn evaluateFor(arena: std.mem.Allocator, config: Config, state: ?State, exercise
         try resolveTargets(config, count, load, equipment.?)
     else
         null;
-    const evidence = try assess(config, data, exercise.sets, count, targets);
+    var evidence = try assess(config, data, exercise.sets, count, targets);
     const base = if (targets != null and !usesReference(config)) try realized(targets.?.top, config.mode) else load;
     var next = try advance(config, &data, evidence, count, base, targets != null);
+    // An ordinary load and a high rep count can still combine into an
+    // implausible AMRAP estimate. Check the proposed reference as well.
+    if (config.family == .amrap and evidence.outcome == .success and
+        (guard.Limits{}).suspect(evidence.last, .{ .mantissa = @intCast(next), .scale = 3 }, .{ .mantissa = @intCast(load), .scale = 3 }))
+    {
+        evidence.outcome = .suspect_actual;
+        next = load;
+    }
     var hold: ?Hold = null;
     if (targets) |resolved| {
         const reset = isDouble(config) and evidence.outcome == .success and previous.target == config.maximum;
@@ -554,6 +572,7 @@ fn evaluateFor(arena: std.mem.Allocator, config: Config, state: ?State, exercise
             .failure => "progression.policy.failure",
             .partial => "progression.policy.partial",
             .missing_effort => "progression.policy.missing_effort",
+            .suspect_actual => guard.code,
         },
         .summary = if (hold) |reason| switch (reason) {
             .progress_blocked => "Available equipment cannot realize the requested change. The lane was held.",
@@ -562,6 +581,7 @@ fn evaluateFor(arena: std.mem.Allocator, config: Config, state: ?State, exercise
             .success => "All prescribed working sets met their targets.",
             .failure => "A working set failed or missed a prescribed target.",
             .partial => "Incomplete or unmatched working sets held progression.",
+            .suspect_actual => guard.summary,
             .missing_effort => "Required effort was missing, so the prescription was held.",
         },
     };
@@ -755,4 +775,25 @@ test "double progression accepts the ceiling before changing load and resetting 
 
 test {
     _ = @import("policy_equipment_test.zig");
+}
+
+test "an outlying AMRAP remains recorded and cannot increase the reference" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const config = Config{ .family = .amrap, .referenceLoad = kg("100"), .loadIncrement = kg("1") };
+    var metrics = [_]training.Metric{
+        testMetric("load", 80, .kg), testMetric("repetitions", 65535, .count),
+    };
+    const exercise = training.CompletedExercise{
+        .exercise_id = try .parse("bench"),
+        .sets = &.{.{ .kind = try .parse(setKind(config, 0, 1)), .status = .completed, .actual_metrics = &metrics }},
+    };
+    const result = try evaluate(arena.allocator(), config, null, exercise);
+    try std.testing.expectEqualStrings(guard.code, result.code);
+    try std.testing.expectEqualStrings("100", result.state.data.load.?.amount);
+    try std.testing.expectEqual(65535, exercise.sets[0].actual_metrics[1].value.value.mantissa);
+    metrics[1] = testMetric("repetitions", 46, .count);
+    const estimated = try evaluate(arena.allocator(), config, null, exercise);
+    try std.testing.expectEqualStrings(guard.code, estimated.code);
+    try std.testing.expectEqualStrings("100", estimated.state.data.load.?.amount);
 }

@@ -1,6 +1,7 @@
 //! Execution is a borrowed view of a resolved prescription plus owned additions.
 //! Positions identify occurrences, including repeated exercise IDs.
 const std = @import("std");
+const bounds = @import("bounds.zig");
 const c = @import("canonical.zig");
 const p = @import("primitives.zig");
 const volume = @import("volume.zig");
@@ -56,6 +57,7 @@ pub const RestPolicy = union(enum) {
     }
 };
 pub const Options = struct {
+    bounds: ?bounds.Policy = null,
     exercises: []const Exercise,
     groups: []const Group = &.{},
     warmed_movements: []const Id = &.{},
@@ -86,11 +88,13 @@ pub const Rejection = struct {
     pub const Reason = enum { locked, excluded, station, overlap, transition };
 };
 pub const Conflict = union(enum) {
+    programming_bounds,
     unavailable_station: u16,
     time_budget: struct { required_seconds: u64, available_seconds: u64 },
     volume_cap: volume.CapConflict,
 };
 pub const Plan = struct {
+    bounds: ?bounds.Report = null,
     source: c.SessionRecommendation,
     recommendation: c.SessionRecommendation,
     steps: []const Step,
@@ -442,7 +446,12 @@ pub fn build(allocator: std.mem.Allocator, source: c.SessionRecommendation, opti
         };
         if (candidate) |value| {
             if (value.conflict == null or value.conflict.? != .time_budget or (!extras and !ramps)) {
-                return .{ .arena = arena, .plan = value };
+                var plan = value;
+                if (options.bounds) |policy| {
+                    plan.bounds = try bounds.realized(arena.allocator(), policy, plan.recommendation.exercises);
+                    if (!plan.bounds.?.valid and plan.conflict == null) plan.conflict = .programming_bounds;
+                }
+                return .{ .arena = arena, .plan = plan };
             }
         }
         arena.deinit();

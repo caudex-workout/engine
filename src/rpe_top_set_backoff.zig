@@ -1,3 +1,4 @@
+const guard = @import("progression/evidence.zig");
 const std = @import("std");
 const canonical = @import("canonical.zig");
 const diagnostics = @import("diagnostics.zig");
@@ -193,11 +194,6 @@ fn requestedTopSet(
     const configured_initial = parseBoundaryMeasurement(
         config.initialEstimatedOneRepMax,
     ) catch return error.InvalidConfig;
-    const history_estimate = try estimateFromLatestTopSet(
-        history,
-        exercise_id,
-        configured_initial.unit,
-    );
     const state_estimate: ?primitives.Measurement = if (state) |value|
         if (findState(value, exercise_id)) |entry|
             parseBoundaryMeasurement(entry.estimatedOneRepMax) catch
@@ -206,13 +202,20 @@ fn requestedTopSet(
             null
     else
         null;
-    const source: EstimateSource = if (history_estimate != null)
+    const latest = history_helpers.lastCompletedExercise(history, exercise_id);
+    const evidence = if (latest) |row|
+        try analyzeCompletedTopSet(row.exercise, configured_initial.unit)
+    else
+        null;
+    const baseline = state_estimate orelse configured_initial;
+    const suspect = if (evidence) |observed| observed.suspect(baseline) else false;
+    const source: EstimateSource = if (evidence != null and !suspect)
         .history
     else if (state_estimate != null)
         .state
     else
         .initial_config;
-    const estimate = history_estimate orelse state_estimate orelse configured_initial;
+    const estimate = if (source == .history) evidence.?.estimate else baseline;
     const target_rpe = primitives.Decimal.parse(config.targetRpe) catch
         return error.InvalidConfig;
     const unrounded_load = try loadFromEstimate(
@@ -229,7 +232,7 @@ fn requestedTopSet(
         .estimate_source = source,
         .formula = config.estimationFormula,
         .explanation = explanationFor(source),
-        .warning = if (source == .history) null else insufficientHistoryWarning(),
+        .warning = if (suspect) guard.warning() else if (source == .history) null else insufficientHistoryWarning(),
     };
 }
 
@@ -325,23 +328,36 @@ pub fn evaluatePerformance(
     var any_increased = false;
     var any_decreased = false;
 
-    const configured_unit = (parseBoundaryMeasurement(
+    const initial = parseBoundaryMeasurement(
         config.initialEstimatedOneRepMax,
-    ) catch return error.InvalidConfig).unit;
+    ) catch return error.InvalidConfig;
     for (completed_workout.exercises, 0..) |*exercise, exercise_index| {
         for (completed_workout.exercises[0..exercise_index]) |prior| {
             if (prior.exercise_id.eql(exercise.exercise_id)) {
                 return error.DuplicateExercise;
             }
         }
-        const evidence = try analyzeCompletedTopSet(exercise, configured_unit) orelse
+        const evidence = try analyzeCompletedTopSet(exercise, initial.unit) orelse
             continue;
         if (evaluation_len == buffers.exercise_evaluations.len) {
             return error.OutputLimitReached;
         }
-        const adjustment = try applyExertionPolicy(
+        const entry = if (current_state) |state| findState(state, exercise.exercise_id) else null;
+        const baseline = if (entry) |accepted|
+            parseBoundaryMeasurement(accepted.estimatedOneRepMax) catch return error.InvalidConfig
+        else
+            initial;
+        const adjustment: PolicyAdjustment = if (evidence.suspect(baseline)) .{
+            .estimate = baseline,
+            .outcome = .held,
+            .explanation = .{
+                .code = guard.code,
+                .summary = guard.summary,
+                .rule_id = "rpe-top-set.suspect-actual-hold",
+            },
+        } else try applyExertionPolicy(
             evidence.estimate,
-            evidence.rpe,
+            if (evidence.effort.unit == .rir) try rpeFromRir(evidence.effort) else evidence.effort.value,
             config,
         );
         const formatted = adjustment.estimate.value.format(
@@ -403,7 +419,12 @@ pub fn evaluatePerformance(
 
 const TopSetEvidence = struct {
     estimate: primitives.Measurement,
-    rpe: primitives.Decimal,
+    repetitions: u16,
+    effort: primitives.Measurement,
+
+    fn suspect(self: TopSetEvidence, baseline: primitives.Measurement) bool {
+        return (guard.Limits{}).suspect(self.repetitions, self.estimate.value, baseline.value);
+    }
 };
 
 fn analyzeCompletedTopSet(
@@ -421,17 +442,14 @@ fn analyzeCompletedTopSet(
         const load = try requiredMetric(set.actual_metrics, "load");
         if (load.unit != expected_unit) return error.IncompatibleUnit;
         const repetitions = try integerRepetitions(set.actual_metrics);
-        const rpe = if (rpe_metric) |measurement|
-            try validatedRpe(measurement)
+        const effective_repetitions = if (rpe_metric) |measurement|
+            try effectiveRepetitionsFromRpe(repetitions, measurement)
         else
-            try rpeFromRir(rir_metric.?);
-        const effective_repetitions = try effectiveRepetitionsFromRpe(
-            repetitions,
-            .{ .value = rpe, .unit = .rpe },
-        );
+            try effectiveRepetitionsFromRir(repetitions, rir_metric.?);
         return .{
             .estimate = try estimateOneRepMax(load, effective_repetitions),
-            .rpe = rpe,
+            .effort = rpe_metric orelse rir_metric.?,
+            .repetitions = repetitions,
         };
     }
     return null;
@@ -522,42 +540,11 @@ fn heldAdjustment(
     };
 }
 
-fn estimateFromLatestTopSet(
-    history: training.HistorySnapshot,
-    exercise_id: primitives.Id,
-    expected_unit: primitives.Unit,
-) RecommendationError!?primitives.Measurement {
-    const performance = history_helpers.lastCompletedExercise(
-        history,
-        exercise_id,
-    ) orelse return null;
-    for (performance.exercise.sets) |set| {
-        if (!std.mem.eql(u8, set.kind.bytes, "top") or
-            set.status != .completed)
-        {
-            continue;
-        }
-        const rpe = optionalMetric(set.actual_metrics, "rpe");
-        const rir = optionalMetric(set.actual_metrics, "rir");
-        if (rpe != null and rir != null) return error.InvalidHistory;
-        if (rpe == null and rir == null) return null;
-        const load = try requiredMetric(set.actual_metrics, "load");
-        if (load.unit != expected_unit) return error.IncompatibleUnit;
-        const repetitions = try integerRepetitions(set.actual_metrics);
-        const effective_repetitions = if (rpe) |measurement|
-            try effectiveRepetitionsFromRpe(repetitions, measurement)
-        else
-            try effectiveRepetitionsFromRir(repetitions, rir.?);
-        return try estimateOneRepMax(load, effective_repetitions);
-    }
-    return null;
-}
-
 fn effectiveRepetitionsFromRpe(
     repetitions: u16,
     measurement: primitives.Measurement,
 ) RecommendationError!primitives.Decimal {
-    if (measurement.unit != .rpe or
+    if (measurement.value.scale > primitives.Decimal.max_scale or measurement.unit != .rpe or
         !decimalBetween(measurement.value, 1, 10))
     {
         return error.InvalidHistory;
@@ -569,21 +556,10 @@ fn effectiveRepetitionsFromRpe(
     return .{ .mantissa = @intCast(value), .scale = measurement.value.scale };
 }
 
-fn validatedRpe(
-    measurement: primitives.Measurement,
-) RecommendationError!primitives.Decimal {
-    if (measurement.unit != .rpe or
-        !decimalBetween(measurement.value, 1, 10))
-    {
-        return error.InvalidHistory;
-    }
-    return measurement.value;
-}
-
 fn rpeFromRir(
     measurement: primitives.Measurement,
 ) RecommendationError!primitives.Decimal {
-    if (measurement.unit != .rir or
+    if (measurement.value.scale > primitives.Decimal.max_scale or measurement.unit != .rir or
         !decimalBetween(measurement.value, 0, 9))
     {
         return error.InvalidHistory;
@@ -598,7 +574,7 @@ fn effectiveRepetitionsFromRir(
     repetitions: u16,
     measurement: primitives.Measurement,
 ) RecommendationError!primitives.Decimal {
-    if (measurement.unit != .rir or
+    if (measurement.value.scale > primitives.Decimal.max_scale or measurement.unit != .rir or
         !decimalBetween(measurement.value, 0, 9))
     {
         return error.InvalidHistory;
@@ -1548,4 +1524,31 @@ test "equipment rounds once and derives backoffs from the realized top" {
         backoff.prescription.load,
         .{ .value = .{ .mantissa = 160, .scale = 0 }, .unit = .lb },
     ));
+}
+
+test "a suspect estimated maximum stays observable without replacing the accepted estimate" {
+    var history: TestTopSetHistory = undefined;
+    try history.init("rpe", try .parse("8"), .lb, false);
+    history.metrics[0].value.value = try .parse("1000");
+    const config = validConfig();
+    const id = history.exercise[0].exercise_id;
+    const state = State{ .schemaVersion = 1, .data = .{ .exercises = &.{.{
+        .exerciseId = id.bytes,
+        .estimatedOneRepMax = .{ .amount = "250", .unit = "lb" },
+    }} } };
+    const rec = try recommendTopSet(config, state, history.history(), id);
+    try std.testing.expectEqualStrings(guard.code, rec.warning.?.code);
+    try expectDecimal("250", rec.estimated_one_rep_max.value);
+    var states: [1]ExerciseState = undefined;
+    var evaluations: [1]ExerciseEvaluation = undefined;
+    var amounts: [32]u8 = undefined;
+    const result = try evaluatePerformance(config, state, &history.workout[0], .{
+        .state_exercises = &states,
+        .exercise_evaluations = &evaluations,
+        .estimate_amounts = &amounts,
+    });
+    try std.testing.expectEqualStrings("held", result.outcome);
+    try std.testing.expectEqualStrings(guard.code, result.exercises[0].policy_explanation.code);
+    try expectDecimal("1233.333", result.exercises[0].observed_estimated_one_rep_max.value);
+    try std.testing.expectEqualStrings("250", result.next_state.data.exercises[0].estimatedOneRepMax.amount);
 }

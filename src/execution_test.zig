@@ -145,3 +145,14 @@ test "execution source and warmed movement bounds" {
     try t.expectError(error.InvalidExecution, e.build(t.allocator, .{ .exercises = &members }, .{ .exercises = &configs }));
     try t.expectError(error.InvalidExecution, e.build(t.allocator, pair, .{ .exercises = configs[0..2], .warmed_movements = &ids }));
 }
+
+test "grouped execution retains warnings but blocks excessive combined sets" {
+    const set = c.SetRecommendation{ .kind = "working", .targetMetrics = &.{.{ .code = "repetitions", .value = .{ .amount = "9", .unit = "count" } }} };
+    const source = c.SessionRecommendation{ .exercises = &.{ .{ .exerciseId = "press", .sets = &.{set} }, .{ .exerciseId = "row", .sets = &.{set} } } };
+    for ([_]u16{ 2, 1 }) |limit| {
+        var result = try e.build(t.allocator, source, .{ .exercises = &.{ .{}, .{} }, .groups = &.{group}, .bounds = .{ .max_session_sets = limit, .warn_repetitions = 8 } });
+        defer result.deinit();
+        try t.expectEqual(.warning, result.plan.bounds.?.diagnostics[0].severity);
+        if (limit == 2) try t.expect(result.plan.conflict == null) else try t.expect(result.plan.conflict.? == .programming_bounds);
+    }
+}

@@ -3,6 +3,7 @@
 const goals_policy = @import("programs/goals.zig");
 const library = @import("programs/library.zig");
 const std = @import("std");
+const limits = @import("bounds.zig");
 const adaptation = @import("adaptation.zig");
 const capability = @import("capability.zig");
 const volume = @import("volume.zig");
@@ -50,9 +51,11 @@ pub const Request = struct {
         compose: ComposeRequest,
         estimate: capability.Request,
         program_library: library.Request,
+        check_bounds: limits.Request,
     },
 };
 pub const Session = struct {
+    bounds: ?limits.Report = null,
     goal_intent: ?goals_policy.Intent = null,
     constrained: bool,
     plan: planning.ResolvedSessionPlan,
@@ -63,6 +66,7 @@ pub const Session = struct {
     recovery: recovery.State,
 };
 pub const Result = union(enum) {
+    bounds: limits.Report,
     observed: Observed,
     prepared: adaptation.Inputs,
     proposal: adaptation.Proposal,
@@ -181,6 +185,10 @@ fn checkGoals(intent: *goals_policy.Intent, session: *const composer.OwnedSessio
 }
 
 fn compose(arena: std.mem.Allocator, request: ComposeRequest) !Result {
+    if (request.bounds) |policy| {
+        const report = try limits.checkPolicy(arena, policy);
+        if (!report.valid) return .{ .bounds = report };
+    }
     var input = request;
     var intent: ?goals_policy.Intent = null;
     if (input.goals) |goals| {
@@ -265,7 +273,10 @@ fn compose(arena: std.mem.Allocator, request: ComposeRequest) !Result {
                 if (intent) |*resolved| {
                     if (checkGoals(resolved, &s)) |failure| return .{ .goal_conflict = failure };
                 }
+                const report = if (input.bounds) |policy_bounds| try limits.realized(arena, policy_bounds, s.prescription.recommendation.exercises) else null;
+                if (report) |r| if (!r.valid) return .{ .bounds = r };
                 break :blk .{ .session = .{
+                    .bounds = report,
                     .goal_intent = intent,
                     .plan = s.plan,
                     .constrained = result == .constrained,
@@ -289,6 +300,7 @@ pub fn execute(arena: *std.heap.ArenaAllocator, request: Request) !Result {
     if (request.version != 1) return error.UnsupportedVersion;
     if (request.operation != .program_library) try session_inputs.validate(request.operation);
     return switch (request.operation) {
+        .check_bounds => |input| .{ .bounds = try limits.check(arena.allocator(), input) },
         .evaluate => |input| .{ .proposal = try adaptation.evaluate(input) },
         .resolve => |input| .{ .accepted = try adaptation.resolve(input.inputs, input.proposal, input.choice) },
         .prepare => |input| .{ .prepared = try prepare(arena.allocator(), input) },

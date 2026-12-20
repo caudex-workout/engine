@@ -42,7 +42,10 @@ pub const programs = @import("programs/root.zig");
 pub const adaptation = @import("adaptation.zig");
 pub const adaptive_workflow = @import("adaptive_workflow.zig");
 
+pub const bounds = @import("bounds.zig");
+
 test "library test target is wired" {
+    _ = bounds;
     _ = history.analytics;
     _ = history.activity;
     _ = history.observations;

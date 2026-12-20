@@ -147,6 +147,37 @@ if (volumeImpact.muscles.find((muscle) => muscle.muscleId === "chest")?.credit !
   throw new Error("typed prospective volume did not use retrospective policy semantics");
 }
 const adaptive = JSON.parse(await readFile(new URL("../examples/browser/adaptive.json", import.meta.url), "utf8"));
+for (const count of [99, 100, 101]) {
+  const request = { version: 1, operation: { check_bounds: {
+    policy: { warn_repetitions: 99, max_repetitions: 100 },
+    exercises: [{ exercise_id: "row", sets: [{
+      kind: "working", targetMetrics: [{ code: "repetitions", value: { amount: String(count), unit: "count" } }],
+    }] }],
+  } } } satisfies AdaptiveRequest;
+  const { result } = caudex.adaptVolume(request);
+  if (!("bounds" in result) || result.bounds.valid !== (count <= 100) ||
+      JSON.stringify(result) !== JSON.stringify(caudex.runtime.adaptVolume(request).result)) {
+    throw new Error("typed programming bounds did not preserve the inclusive limit");
+  }
+  const issue = result.bounds.diagnostics[0];
+  if (count === 99 ? issue !== undefined :
+      issue?.severity !== (count === 100 ? "warning" : "hard") ||
+      issue.requested !== String(count) || issue.allowed !== String(count - 1) ||
+      !issue.path || !issue.policy) {
+    throw new Error("programming bounds lost diagnostic evidence or warning severity");
+  }
+}
+const manyWarnings = caudex.adaptVolume({ version: 1, operation: { check_bounds: {
+  policy: { max_sets: 34, warn_repetitions: 8, max_repetitions: 10 },
+  exercises: [{ exercise_id: "row", sets: Array.from({ length: 34 }, (_, i) => ({
+    kind: "working", targetMetrics: [{ code: "repetitions", value: { amount: i === 33 ? "11" : "9", unit: "count" } }],
+  })) }],
+} } }).result;
+if (!("bounds" in manyWarnings) || manyWarnings.bounds.valid || !manyWarnings.bounds.truncated ||
+    manyWarnings.bounds.diagnostics.length !== 33 ||
+    manyWarnings.bounds.diagnostics.at(-1)?.severity !== "hard") {
+  throw new Error("warning truncation hid the final hard violation");
+}
 const benchEstimate = {
   exercise_id: { bytes: "bench" },
   target_reps: 5,
@@ -246,6 +277,58 @@ if (!("session" in moreWork) || !("session" in originalWork) ||
     moreWork.session.prescription.exercises.find(e => e.exerciseId === "bench")?.sets
       .map(set => set.kind).join(",") !== "top,backoff,backoff") {
   throw new Error("adaptive WASM acceptance did not change the prescription");
+}
+// The accessory asks for 48 lb. Its 5 lb quantum rounds it up to 50 lb.
+const rounded = structuredClone(adaptive.compose);
+const accessory = rounded.slots[1].progression.method.double_progression.config;
+accessory.initialLoad.amount = "48";
+accessory.rounding.quantum.amount = "5";
+for (const increase of ["5", "4.99"]) {
+  const result = caudex.adaptVolume({ version: 1, operation: { compose: {
+    ...rounded,
+    bounds: { jumps: [{
+      exercise_id: "fly", baseline: { amount: "45", unit: "lb" },
+      maximum_increase: { amount: increase, unit: "lb" },
+    }] },
+  } } }).result;
+  if (increase === "5") {
+    if (!("session" in result) || !result.session.bounds?.valid ||
+        result.session.prescription.exercises.find(e => e.exerciseId === "fly")
+          ?.sets[0]?.targetMetrics.find(m => m.code === "load")?.value.amount !== "50") {
+      throw new Error("exact jump ceiling did not retain the rounded accessory");
+    }
+  } else if (!("bounds" in result) || result.bounds.valid ||
+      !result.bounds.diagnostics.some(issue => issue.severity === "hard")) {
+    throw new Error("a rounded load over the jump ceiling escaped composition");
+  }
+}
+// Both exercises fit separately. The substitution adds indirect triceps credit
+// that only exceeds the cap when combined with the required bench work.
+const substituted = structuredClone(adaptive.compose);
+substituted.budget = null;
+substituted.slots[1].presence = "required";
+substituted.snapshot.catalog.exercises[2].muscle_contributions.push({
+  muscle_id: { bytes: "triceps" }, role: "secondary",
+});
+substituted.constraints.available_equipment_ids.push({ bytes: "dumbbell" });
+substituted.constraints.slot_exercises = [
+  { slot_id: { bytes: "accessory" }, exercise_id: { bytes: "db-fly" } },
+];
+for (const cap of [3_000_000, 2_999_999]) {
+  substituted.snapshot.targets.find((target: { muscle_id: { bytes: string } }) =>
+    target.muscle_id.bytes === "triceps").hard_cap = cap;
+  const result = caudex.adaptVolume({ version: 1, operation: { compose: substituted } }).result;
+  if (cap === 3_000_000) {
+    if (!("session" in result) ||
+        !result.session.prescription.exercises.some(e => e.exerciseId === "db-fly")) {
+      throw new Error("a substitution at the aggregate indirect cap should be feasible");
+    }
+  } else if (!("volume_conflict" in result) ||
+      result.volume_conflict.conflict.muscle_id.bytes !== "triceps" ||
+      result.volume_conflict.conflict.proposed !== 3_000_000 ||
+      result.volume_conflict.conflict.hard_cap !== cap) {
+    throw new Error("substituted work escaped the aggregate indirect cap");
+  }
 }
 function programLibrary(request: AdaptiveProgramsLibraryRequest) {
   const { result } = caudex.adaptVolume({ version: 1, operation: { program_library: request } });
