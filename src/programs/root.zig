@@ -1,5 +1,6 @@
 //! Program lifecycle and composition intent.
 
+pub const plateaus = @import("plateaus.zig");
 pub const schedule = @import("schedule.zig");
 pub const mesocycle = @import("mesocycle.zig");
 pub const definition = @import("definition.zig");
@@ -8,6 +9,7 @@ pub const intent = @import("intent.zig");
 pub const hypertrophy = @import("hypertrophy.zig");
 
 test {
+    _ = @import("plateaus_test.zig");
     _ = @import("schedule_test.zig");
     _ = @import("mesocycle_test.zig");
     _ = definition;

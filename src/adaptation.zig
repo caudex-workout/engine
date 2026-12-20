@@ -968,3 +968,27 @@ test "a reversal requires a longer run, then clears the pending guard" {
     try std.testing.expect(!decrease.proposed_state.reversal_pending);
     try std.testing.expectEqual(2 * unit, decrease.proposed_state.window_spent);
 }
+
+test "plateau volume review accepts only a fresh decrease" {
+    var f: Fixture = .{};
+    var input = f.inputs();
+    var report = @import("programs/plateaus.zig").Report{
+        .instance_id = input.instance_id,
+        .revision = 2,
+        .findings = &.{},
+        .count = 1,
+    };
+    report.options[0] = .reduce_volume;
+    try std.testing.expectError(error.InvalidChoice, report.acceptVolume(input, try evaluate(input)));
+    for (&f.exposures) |*e| {
+        e.feedback = &.{};
+        e.performance = .missed;
+    }
+    const proposal = try evaluate(input);
+    report.volume_muscle_id = .{ .bytes = "calves" };
+    try std.testing.expectError(error.InvalidChoice, report.acceptVolume(input, proposal));
+    report.volume_muscle_id = Fixture.chest;
+    input.state = try report.acceptVolume(input, proposal);
+    try std.testing.expectEqual(2 * unit, input.state.?.target.preferred_minimum.?);
+    try std.testing.expectError(error.StaleProposal, report.acceptVolume(input, proposal));
+}

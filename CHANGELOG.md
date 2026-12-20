@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add Zig [programs.plateaus](docs/contracts/plateaus.md) v1 for local and
+  systemic findings, ranked alternatives and follow-up after host acceptance.
+  Existing programming policies and wire formats are unchanged.
+
 - Add Zig `history.analytics` queries for exercise records, block comparisons,
   program adherence and versioned strength, volume and readiness history.
   Existing history helpers and wire formats are unchanged.

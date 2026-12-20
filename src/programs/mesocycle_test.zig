@@ -307,3 +307,23 @@ test "phase bounds, ordering, invalid policy targets and duplicate assignments" 
     assignments[0].rir = 11;
     try testing.expect(!phase.valid(rolling, .{ .steps = sequence[0..1] }));
 }
+
+test "plateau deload remains subject to program policy and revision acceptance" {
+    const program = programFor(&.{block});
+    const state = lifecycle.initialState(instanceFor(program));
+    var storage = Storage{};
+    const planned = try storage.preview(program, state);
+    var report = @import("plateaus.zig").Report{
+        .instance_id = state.instance_id,
+        .revision = state.revision,
+        .findings = &.{},
+        .systemic = true,
+        .count = 1,
+    };
+    report.options[0] = .consider_deload;
+    const proposal = try report.proposeDeload(program, state, planned);
+    const next = lifecycle.acceptAdvancement(state, proposal).?;
+    try testing.expectEqual(phase.Intervention.early, next.deload_decision.?.intervention);
+    try testing.expectEqual(state.session_cursor, next.session_cursor);
+    try testing.expectError(error.StaleProposal, report.proposeDeload(program, next, planned));
+}
