@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "mode": "simulate",
+  "seed": 35,
+  "snapshot": {
+    "athlete": "athlete-7",
+    "targetSets": 3,
+    "catalog": {"fly": "cable", "db-fly": "dumbbell"},
+    "history": [
+      {"id":"prior","at":"2026-01-01T12:00:00Z","exercise":"fly","kg":20,"reps":[9,9,9]}
+    ]
+  },
+  "policies": [
+    {"id":"rolling","version":1,"strategy":"rolling","sets":3,"reduceBelow":400000,"preferred":"fly","incrementKg":2,"failure":"hold"},
+    {"id":"structured","version":1,"strategy":"structured","sets":3,"reduceBelow":950000,"preferred":"fly","incrementKg":2,"failure":"regress"}
+  ],
+  "occurrences": [
+    {"id":"a","at":"2026-01-04T12:00:00Z","equipment":["cable"],"feedback":"high","accept":true,"response":"seeded"},
+    {"id":"b","at":"2026-01-07T12:00:00Z","equipment":[],"feedback":"moderate","missed":true},
+    {"id":"c","at":"2026-01-11T12:00:00Z","equipment":["dumbbell"],"feedback":"high","accept":true,"response":"stall"},
+    {"id":"d","at":"2026-01-14T12:00:00Z","equipment":["dumbbell"],"feedback":"high","accept":true,"response":"stall"},
+    {"id":"e","at":"2026-01-17T12:00:00Z","equipment":["cable"],"feedback":"low","accept":true,"response":"seeded"},
+    {"id":"f","at":"2026-01-21T12:00:00Z","equipment":["cable"],"feedback":"high","accept":false,"response":"seeded"}
+  ]
+}

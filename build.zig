@@ -1384,6 +1384,13 @@ pub fn build(b: *std.Build) void {
     );
     testing_utilities_step.dependOn(&testing_utilities_test.step);
 
+    const backtest = namedSystemCommand(b, "policy backtest", &.{
+        "node",
+        "tests/backtest_test.mjs",
+    });
+    backtest.step.dependOn(&npm_package_build.step);
+    b.step("test-backtest", "Replay and compare programming policies").dependOn(&backtest.step);
+
     const npm_examples_test = namedSystemCommand(b, "npm examples consumer", &.{
         "node",
         "tests/npm_examples_test.mjs",
@@ -1517,6 +1524,7 @@ pub fn build(b: *std.Build) void {
     canonical_step.dependOn(&custom_repository_test.step);
     canonical_step.dependOn(&testing_utilities_test.step);
     canonical_step.dependOn(&npm_examples_test.step);
+    canonical_step.dependOn(&backtest.step);
     canonical_step.dependOn(&zig_package_consumer_test.step);
     canonical_step.dependOn(&c_release_test.step);
 

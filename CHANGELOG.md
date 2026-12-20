@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add a [policy backtest runner](docs/development/backtesting.md) for recorded
+  and seeded histories, with resumable comparisons outside the shipped engine.
+
 - Add [session scenarios](docs/contracts/session-scenarios.md) and optional
   load inventories to adaptive composition. Exhaustive operation and result
   switches must handle `compare` and `comparison`.
