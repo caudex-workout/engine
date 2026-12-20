@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add optional Zig [body and readiness observations](docs/contracts/observations.md)
+  with as-of bodyweight, correction history and confidence-aware recovery.
+
 - Add optional Zig [external activity](docs/contracts/external-activity.md) for
   conditioning history, scheduling and systemic readiness. Exhaustive matches
   must handle the new external activity factor and invalid activity error.

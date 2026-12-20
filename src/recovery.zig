@@ -45,6 +45,7 @@ pub const Observation = struct {
     level: Level,
     observed_at: primitives.Timestamp,
     valid_for_seconds: u32,
+    uncertain: bool = false,
 };
 
 /// Per-workout mechanical work from measured mean watts × actual elapsed seconds.
@@ -251,6 +252,7 @@ fn evaluateLocal(allocator: std.mem.Allocator, inputs: Inputs, muscle_id: primit
         });
     }
 
+    var uncertain = false;
     var observation_count: u32 = 0;
     var positive = false;
     var negative = false;
@@ -260,6 +262,7 @@ fn evaluateLocal(allocator: std.mem.Allocator, inputs: Inputs, muscle_id: primit
             .systemic => continue,
         };
         if (!observed_muscle.eql(muscle_id) or !try observationActive(inputs, observation)) continue;
+        uncertain = uncertain or observation.uncertain;
         observation_count += 1;
         try applyObservation(&deficit, &factors, allocator, observation);
         const effect = observationEffect(observation);
@@ -293,7 +296,7 @@ fn evaluateLocal(allocator: std.mem.Allocator, inputs: Inputs, muscle_id: primit
         .readiness = score,
         .fatigue = if (score) |value| readiness_units - value else null,
         .status = status(score),
-        .confidence = confidence(completed_count, observation_count, effort_count, demand_count, positive and negative),
+        .confidence = if (uncertain) .low else confidence(completed_count, observation_count, effort_count, demand_count, positive and negative),
         .last_meaningful_exposure = last_exposure,
         .recent_training_stress = stress,
         .factors = try factors.toOwnedSlice(allocator),
@@ -393,6 +396,7 @@ fn evaluateSystemic(allocator: std.mem.Allocator, inputs: Inputs) EvaluateError!
             .muscle => continue,
         }
         if (!try observationActive(inputs, observation)) continue;
+        uncertain = uncertain or observation.uncertain;
         observation_count += 1;
         try applyObservation(&deficit, &factors, allocator, observation);
         const effect = observationEffect(observation);
