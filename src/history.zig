@@ -1,3 +1,4 @@
+pub const activity = @import("activity.zig");
 pub const analytics = @import("analytics.zig");
 const std = @import("std");
 const primitives = @import("primitives.zig");

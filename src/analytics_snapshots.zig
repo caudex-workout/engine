@@ -52,6 +52,7 @@ pub const Request = struct {
     recovery_policy: recovery.Policy = .firstParty(),
     observations: []const recovery.Observation = &.{},
     conditioning: []const recovery.ConditioningEvidence = &.{},
+    external: @import("activity.zig").Input = .{},
     targets: []const volume.Target = &.{},
 };
 
@@ -96,6 +97,7 @@ pub fn recompute(allocator: std.mem.Allocator, request: Request) !OwnedPoint {
         .volume_state = credit.state,
         .observations = request.observations,
         .conditioning = request.conditioning,
+        .external = request.external,
         .policy = request.recovery_policy,
     });
     return .{ .arena = arena, .point = .{

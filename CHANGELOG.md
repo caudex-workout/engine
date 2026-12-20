@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add optional Zig [external activity](docs/contracts/external-activity.md) for
+  conditioning history, scheduling and systemic readiness. Exhaustive matches
+  must handle the new external activity factor and invalid activity error.
+
 - Compile [declarative program documents](docs/contracts/declarative-programs.md)
   into shared planning inputs. Add `prepareProgram` to C/WASM and npm.
   Existing fixed-session documents and saved instances need no migration.

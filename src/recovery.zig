@@ -9,6 +9,7 @@ const std = @import("std");
 const primitives = @import("primitives.zig");
 const training = @import("training.zig");
 const volume = @import("volume.zig");
+const activity = @import("activity.zig");
 const cardio = @import("conditioning.zig");
 
 pub const readiness_units: u32 = 1_000_000;
@@ -83,6 +84,7 @@ pub const FactorCode = enum {
     missing_exercise_demand,
     contradictory_observations,
     no_usable_evidence,
+    external_activity,
 };
 
 /// Structured provenance points back to real canonical source evidence.
@@ -95,6 +97,7 @@ pub const Factor = struct {
     exercise_id: ?primitives.Id = null,
     set_id: ?primitives.Id = null,
     observation_id: ?primitives.Id = null,
+    activity_report: ?*const activity.Report = null,
     /// Policy-relative contribution in readiness millionths. This is an
     /// explanatory contribution, not a probability or biological percentage.
     magnitude: u32 = 0,
@@ -153,12 +156,14 @@ pub const Inputs = struct {
     observations: []const Observation = &.{},
     /// At most max_observations distinct workouts. Omit to disable conditioning stress.
     conditioning: []const ConditioningEvidence = &.{},
+    external: activity.Input = .{},
     policy: Policy = Policy.firstParty(),
 };
 
 pub const EvaluateError = error{
     OutOfMemory,
     InvalidPolicy,
+    InvalidActivity,
     TooManyObservations,
     MissingExercise,
     MissingCompletedContribution,
@@ -350,6 +355,35 @@ fn evaluateSystemic(allocator: std.mem.Allocator, inputs: Inputs) EvaluateError!
             .magnitude = @intCast(remaining),
         });
     }
+    var external_count: u32 = 0;
+    var uncertain = false;
+    if (inputs.external.systemic != null and inputs.external.reports.len != 0) {
+        if (inputs.external.reports.len > activity.max_reports) return error.InvalidActivity;
+        const rows = try allocator.alloc(activity.Decision, inputs.external.reports.len);
+        const now = inputs.as_of.unixSeconds();
+        const projected = activity.project(inputs.external, .{
+            .start = now - inputs.policy.evidence_window_seconds,
+            .end = now + 1,
+        }, rows) catch return error.InvalidActivity;
+        for (projected.decisions) |row| {
+            const cost = row.demand orelse continue;
+            const event = row.report.event.?;
+            const age = try evidenceAge(inputs.as_of, event.end);
+            const remaining = linearRemaining(cost, age, inputs.policy.systemic_recovery_seconds);
+            stress = std.math.add(u64, stress, cost) catch return error.Overflow;
+            deficit = @min(@as(u64, readiness_units), deficit + remaining);
+            external_count += 1;
+            uncertain = uncertain or event.confidence == .unknown or event.confidence == .low;
+            try appendFactor(&factors, allocator, .{
+                .code = .external_activity,
+                .direction = .decreased_readiness,
+                .subject = .systemic,
+                .observed_at = event.end,
+                .activity_report = row.report,
+                .magnitude = @intCast(remaining),
+            });
+        }
+    }
     var observation_count: u32 = 0;
     var positive = false;
     var negative = false;
@@ -370,7 +404,8 @@ fn evaluateSystemic(allocator: std.mem.Allocator, inputs: Inputs) EvaluateError!
         .direction = .conflicting,
         .subject = .systemic,
     });
-    const evidence_count = completed_count + observation_count + conditioning_count;
+    const supplemental = conditioning_count + external_count;
+    const evidence_count = completed_count + observation_count + supplemental;
     if (evidence_count == 0) try appendFactor(&factors, allocator, .{
         .code = .no_usable_evidence,
         .direction = .reduced_confidence,
@@ -391,7 +426,9 @@ fn evaluateSystemic(allocator: std.mem.Allocator, inputs: Inputs) EvaluateError!
         .readiness = score,
         .fatigue = if (score) |value| readiness_units - value else null,
         .status = status(score),
-        .confidence = if (completed_count + observation_count == 0 and conditioning_count > 0)
+        .confidence = if (uncertain)
+            .low
+        else if (completed_count + observation_count == 0 and supplemental > 0)
             .moderate
         else
             confidence(completed_count, observation_count, effort_count, demand_count, positive and negative),
