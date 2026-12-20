@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add [multiple training goals](docs/contracts/goals.md) to athlete context
+  and adaptive composition in Zig, C/WASM and npm. Goal-managed prescriptions
+  are opt-in. Existing snapshots need no migration.
+
 - Add optional [exercise preference review](docs/contracts/preferences.md) to Zig,
   C/WASM dispatch and npm. Accepted preferences can influence soft ranking.
   Existing requests and persisted state require no migration.

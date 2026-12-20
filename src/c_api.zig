@@ -1703,6 +1703,23 @@ fn statusForError(err: ExecuteError) Status {
     };
 }
 
+// These endpoints prescribe external loads and have no adaptive slot solver.
+// Never accept a constraint that they cannot enforce.
+fn validateLegacyGoals(
+    profile: ?canonical.AthleteProfile,
+    program: canonical.GoalSet,
+    session: canonical.GoalSet,
+) ExecuteError!void {
+    const persistent = if (profile) |value| value.goals else canonical.GoalSet{};
+    const equipment = session.equipmentMode orelse program.equipmentMode orelse persistent.equipmentMode;
+    if (equipment != null and equipment.? != .unrestricted) return error.InvalidRequest;
+    for ([_]canonical.GoalSet{ persistent, program, session }) |goals| {
+        const items = goals.requirements orelse continue;
+        if (items.len > athlete_profile.max_items) return error.InvalidRequest;
+        for (items) |item| if (item.kind != .priority) return error.InvalidRequest;
+    }
+}
+
 fn executeRecommendation(
     runtime: *Runtime,
     input: []const u8,
@@ -1715,6 +1732,7 @@ fn executeRecommendation(
     );
     defer document.deinit();
 
+    try validateLegacyGoals(document.value.athleteProfile, .{}, document.value.trainingContext.goals);
     var arena = std.heap.ArenaAllocator.init(runtime.allocator());
     defer arena.deinit();
     if (std.mem.eql(
@@ -1945,6 +1963,7 @@ fn executeProgramRecommendation(runtime: *Runtime, input: []const u8, out: *Owne
     const document = try canonical_json.decodeProgramRecommendationRequest(runtime.allocator(), input, .{});
     defer document.deinit();
     const source = document.value;
+    try validateLegacyGoals(source.athleteProfile, source.program.trainingContext.goals, source.trainingContext.goals);
     if (!std.mem.eql(u8, source.program.strategy.id, programming.fixed_session_id)) return error.UnsupportedMethodology;
     if (source.program.strategy.configVersion != programming.fixed_session_config_version) return error.UnsupportedVersion;
     if (source.program.strategy.config != .object or source.program.strategy.config.object.count() != 0) return error.InvalidRequest;
@@ -2482,8 +2501,6 @@ fn translateAthleteProfile(allocator: std.mem.Allocator, value: canonical.Athlet
         .provenance = @enumFromInt(@intFromEnum(source.provenance)),
         .custom_kind_id = source.customKindId,
     };
-    const secondary = allocator.alloc(athlete_profile.Goal, value.goals.secondary.len) catch return error.OutOfMemory;
-    for (value.goals.secondary, secondary) |goal, *target| target.* = try translateGoal(goal);
     const familiarity = allocator.alloc(athlete_profile.ExerciseFamiliarity, value.experience.exercises.len) catch return error.OutOfMemory;
     for (value.experience.exercises, familiarity) |source, *target| target.* = .{ .exercise_id = source.exerciseId, .familiarity = @enumFromInt(@intFromEnum(source.familiarity)) };
     const days = allocator.alloc(athlete_profile.Weekday, value.schedule.preferredDays.len) catch return error.OutOfMemory;
@@ -2493,7 +2510,7 @@ fn translateAthleteProfile(allocator: std.mem.Allocator, value: canonical.Athlet
         .id = value.id,
         .revision = value.revision,
         .display_name = value.displayName,
-        .goals = .{ .primary = if (value.goals.primary) |goal| try translateGoal(goal) else null, .secondary = secondary, .body_composition_objective = value.goals.bodyCompositionObjective },
+        .goals = try translateGoalSet(allocator, value.goals),
         .experience = .{
             .resistance_training = if (value.experience.resistanceTraining) |category| @enumFromInt(@intFromEnum(category)) else null,
             .consistent_months = value.experience.consistentMonths,
@@ -2546,9 +2563,28 @@ fn translatePreferences(allocator: std.mem.Allocator, values: []const canonical.
 }
 
 fn translateGoalSet(allocator: std.mem.Allocator, value: canonical.GoalSet) ExecuteError!athlete_profile.GoalSet {
-    const secondary = allocator.alloc(athlete_profile.Goal, value.secondary.len) catch return error.OutOfMemory;
+    const items = value.requirements orelse &.{};
+    if (value.secondary.len > athlete_profile.max_items or items.len > athlete_profile.max_items)
+        return error.InvalidRequest;
+    const secondary = try allocator.alloc(athlete_profile.Goal, value.secondary.len);
     for (value.secondary, secondary) |goal, *target| target.* = try translateGoal(goal);
-    return .{ .primary = if (value.primary) |goal| try translateGoal(goal) else null, .secondary = secondary, .body_composition_objective = value.bodyCompositionObjective };
+    const requirements = try allocator.alloc(athlete_profile.GoalRequirement, items.len);
+    for (items, requirements) |item, *target| target.* = .{
+        .slot_id = item.slotId,
+        .kind = @enumFromInt(@intFromEnum(item.kind)),
+        .minimum_sets = item.minimumSets,
+        .maximum_sets = item.maximumSets,
+        .exercise_id = item.exerciseId,
+        .weight = item.weight,
+    };
+    return .{
+        .primary = if (value.primary) |goal| try translateGoal(goal) else null,
+        .secondary = secondary,
+        .body_composition_objective = value.bodyCompositionObjective,
+        .equipment_mode = if (value.equipmentMode) |mode| @enumFromInt(@intFromEnum(mode)) else null,
+        .target_minutes = value.targetMinutes,
+        .requirements = requirements,
+    };
 }
 
 fn translateProgramContext(allocator: std.mem.Allocator, value: canonical.ProgramTrainingContext) ExecuteError!athlete_profile.ProgramContext {
@@ -2601,6 +2637,17 @@ fn resolvedToCanonical(allocator: std.mem.Allocator, value: athlete_profile.Reso
     for (value.required_exercises, required) |source, *target| target.* = .{ .exerciseId = source.exercise_id, .source = @enumFromInt(@intFromEnum(source.source)) };
     const excluded = allocator.alloc(canonical.ResolvedExerciseConstraint, value.excluded_exercises.len) catch return error.OutOfMemory;
     for (value.excluded_exercises, excluded) |source, *target| target.* = .{ .exerciseId = source.exercise_id, .source = @enumFromInt(@intFromEnum(source.source)) };
+    const requirements = try allocator.alloc(canonical.GoalRequirement, value.goals.requirements.len);
+    for (value.goals.requirements, requirements) |item, *target| target.* = .{
+        .slotId = item.slot_id,
+        .kind = @enumFromInt(@intFromEnum(item.kind)),
+        .minimumSets = item.minimum_sets,
+        .maximumSets = item.maximum_sets,
+        .exerciseId = item.exercise_id,
+        .weight = item.weight,
+    };
+    const sources = try allocator.alloc(canonical.ResolvedSource, value.goal_sources.requirements.len);
+    for (value.goal_sources.requirements, sources) |source, *target| target.* = @enumFromInt(@intFromEnum(source));
     const secondary = allocator.alloc(canonical.Goal, value.goals.secondary.len) catch return error.OutOfMemory;
     for (value.goals.secondary, secondary) |goal, *target| target.* = goalToCanonical(goal);
     const familiarity = allocator.alloc(@typeInfo(@TypeOf((canonical.Experience{}).exercises)).pointer.child, value.experience.exercise.len) catch return error.OutOfMemory;
@@ -2615,7 +2662,23 @@ fn resolvedToCanonical(allocator: std.mem.Allocator, value: athlete_profile.Reso
         .athleteProfileId = value.athlete_profile_id,
         .athleteProfileRevision = value.athlete_profile_revision,
         .athleteProfileFingerprint = value.athlete_profile_fingerprint,
-        .goals = .{ .primary = if (value.goals.primary) |goal| goalToCanonical(goal) else null, .secondary = secondary, .bodyCompositionObjective = value.goals.body_composition_objective },
+        .goals = .{
+            .primary = if (value.goals.primary) |goal| goalToCanonical(goal) else null,
+            .secondary = secondary,
+            .bodyCompositionObjective = value.goals.body_composition_objective,
+            .equipmentMode = if (value.goals.equipment_mode) |mode| @enumFromInt(@intFromEnum(mode)) else null,
+            .targetMinutes = value.goals.target_minutes,
+            .requirements = if (requirements.len > 0) requirements else null,
+        },
+        // Preserve v1 serialized recommendations and their fingerprints for legacy goal sets.
+        .goalSources = if (requirements.len > 0 or value.goals.equipment_mode != null or value.goals.target_minutes != null) .{
+            .primary = @enumFromInt(@intFromEnum(value.goal_sources.primary)),
+            .secondary = @enumFromInt(@intFromEnum(value.goal_sources.secondary)),
+            .bodyCompositionObjective = @enumFromInt(@intFromEnum(value.goal_sources.body_composition_objective)),
+            .equipmentMode = @enumFromInt(@intFromEnum(value.goal_sources.equipment_mode)),
+            .targetMinutes = @enumFromInt(@intFromEnum(value.goal_sources.target_minutes)),
+            .requirements = sources,
+        } else null,
         .experience = .{ .resistanceTraining = if (value.experience.resistance_training) |item| @enumFromInt(@intFromEnum(item)) else null, .consistentMonths = value.experience.consistent_months, .technicalLiftFamiliarity = if (value.experience.technical_lift_familiarity) |item| @enumFromInt(@intFromEnum(item)) else null, .exercises = familiarity },
         .schedule = .{ .preferredSessionsPerWeek = value.schedule.preferred_sessions_per_week, .minimumSessionsPerWeek = value.schedule.minimum_sessions_per_week, .maximumSessionsPerWeek = value.schedule.maximum_sessions_per_week, .preferredDays = days, .cadence = @enumFromInt(@intFromEnum(value.schedule.cadence)), .preferRestBetweenSessions = value.schedule.prefer_rest_between_sessions },
         .preferredDuration = .{ .preferredMinutes = value.preferred_duration.preferred_minutes, .acceptableMinimumMinutes = value.preferred_duration.acceptable_minimum_minutes, .acceptableMaximumMinutes = value.preferred_duration.acceptable_maximum_minutes, .hardMaximumMinutes = value.preferred_duration.hard_maximum_minutes },

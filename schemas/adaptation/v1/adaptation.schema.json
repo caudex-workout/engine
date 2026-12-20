@@ -3744,6 +3744,22 @@
       ],
       "additionalProperties": false
     },
+    "AdaptivePlanningProblemSlotExercise": {
+      "type": "object",
+      "properties": {
+        "slot_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "exercise_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        }
+      },
+      "required": [
+        "slot_id",
+        "exercise_id"
+      ],
+      "additionalProperties": false
+    },
     "AdaptivePlanningProblemUnknownDurationPolicy": {
       "enum": [
         "allow",
@@ -3753,6 +3769,31 @@
     "AdaptivePlanningProblemSessionConstraints": {
       "type": "object",
       "properties": {
+        "bodyweight_only": {
+          "type": "boolean"
+        },
+        "limited_equipment": {
+          "type": "boolean"
+        },
+        "slot_exercises": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptivePlanningProblemSlotExercise"
+          },
+          "maxItems": 16
+        },
+        "short_session_minutes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "available_equipment_ids": {
           "type": "array",
           "items": {
@@ -3963,6 +4004,240 @@
       ],
       "additionalProperties": false
     },
+    "AdaptiveAthleteProfileEquipmentMode": {
+      "enum": [
+        "unrestricted",
+        "bodyweight_only",
+        "limited_equipment"
+      ]
+    },
+    "AdaptiveAthleteProfileGoalRequirementKind": {
+      "enum": [
+        "priority",
+        "maintenance",
+        "practice"
+      ]
+    },
+    "AdaptiveAthleteProfileGoalRequirement": {
+      "type": "object",
+      "properties": {
+        "slot_id": {
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        },
+        "kind": {
+          "$ref": "#/$defs/AdaptiveAthleteProfileGoalRequirementKind"
+        },
+        "minimum_sets": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "maximum_sets": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exercise_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "weight": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "slot_id",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveAthleteProfileGoalFamily": {
+      "type": "object",
+      "properties": {
+        "hypertrophy": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "strength": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "general_fitness": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "muscular_endurance": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "powerlifting_practice": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "limited_equipment": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "maintenance": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "custom": {
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        }
+      },
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false
+    },
+    "AdaptiveAthleteProfileGoal": {
+      "type": "object",
+      "properties": {
+        "family": {
+          "$ref": "#/$defs/AdaptiveAthleteProfileGoalFamily"
+        },
+        "weight": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "family"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveAthleteProfileGoalSet": {
+      "type": "object",
+      "properties": {
+        "equipment_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveAthleteProfileEquipmentMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_minutes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requirements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveAthleteProfileGoalRequirement"
+          },
+          "maxItems": 128
+        },
+        "primary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveAthleteProfileGoal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "secondary": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveAthleteProfileGoal"
+          },
+          "maxItems": 128
+        },
+        "body_composition_objective": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "AdaptiveAthleteProfileSource": {
+      "enum": [
+        "engine_default",
+        "athlete_profile",
+        "program",
+        "location_profile",
+        "session",
+        "explicit_request"
+      ]
+    },
+    "AdaptiveAthleteProfileGoalSources": {
+      "type": "object",
+      "properties": {
+        "primary": {
+          "$ref": "#/$defs/AdaptiveAthleteProfileSource"
+        },
+        "secondary": {
+          "$ref": "#/$defs/AdaptiveAthleteProfileSource"
+        },
+        "body_composition_objective": {
+          "$ref": "#/$defs/AdaptiveAthleteProfileSource"
+        },
+        "equipment_mode": {
+          "$ref": "#/$defs/AdaptiveAthleteProfileSource"
+        },
+        "target_minutes": {
+          "$ref": "#/$defs/AdaptiveAthleteProfileSource"
+        },
+        "requirements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveAthleteProfileSource"
+          },
+          "maxItems": 128
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
     "AdaptivePlanningProblemTieBreakPolicy": {
       "type": "object",
       "properties": {
@@ -4051,7 +4326,41 @@
           "$ref": "#/$defs/AdaptiveSessionComposerRecoveryCompositionPolicy"
         },
         "budget": {
-          "$ref": "#/$defs/AdaptiveSessionComposerSetBudget"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveSessionComposerSetBudget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "goals": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveAthleteProfileGoalSet"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "goal_sources": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveAthleteProfileGoalSources"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "goal_managed_slots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptivePrimitivesId"
+          },
+          "maxItems": 16
         },
         "options": {
           "$ref": "#/$defs/AdaptivePlanningProblemSolveOptions"
@@ -4061,8 +4370,7 @@
         "origin",
         "window",
         "slots",
-        "snapshot",
-        "budget"
+        "snapshot"
       ],
       "additionalProperties": false
     },
@@ -4652,6 +4960,175 @@
       "required": [
         "volume",
         "recovery"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgramsGoalsDecisionPurpose": {
+      "enum": [
+        "program",
+        "priority",
+        "maintenance",
+        "practice"
+      ]
+    },
+    "AdaptiveProgramsGoalsDecisionPrescriptionSource": {
+      "enum": [
+        "program",
+        "accepted_state",
+        "goal_policy"
+      ]
+    },
+    "AdaptiveProgramsGoalsDecision": {
+      "type": "object",
+      "properties": {
+        "slot_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "purpose": {
+          "$ref": "#/$defs/AdaptiveProgramsGoalsDecisionPurpose"
+        },
+        "prescription_source": {
+          "$ref": "#/$defs/AdaptiveProgramsGoalsDecisionPrescriptionSource"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "minimum_sets": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "maximum_sets": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "slot_id",
+        "purpose",
+        "prescription_source",
+        "required",
+        "minimum_sets",
+        "maximum_sets"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgramsGoalsPrescription": {
+      "type": "object",
+      "properties": {
+        "sets": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "reps": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "rir": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "progression": {
+          "$ref": "#/$defs/AdaptiveProgressionPolicyFamily"
+        }
+      },
+      "required": [
+        "sets",
+        "reps",
+        "rir",
+        "progression"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgramsGoalsIntentTimeOutcome": {
+      "enum": [
+        "unspecified",
+        "met",
+        "exceeded",
+        "unknown"
+      ]
+    },
+    "AdaptiveProgramsGoalsIntent": {
+      "type": "object",
+      "properties": {
+        "decisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveProgramsGoalsDecision"
+          },
+          "maxItems": 16
+        },
+        "secondary_blend": {
+          "type": "boolean"
+        },
+        "effective_target_minutes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "goals": {
+          "$ref": "#/$defs/AdaptiveAthleteProfileGoalSet"
+        },
+        "sources": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveAthleteProfileGoalSources"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "defaults": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveProgramsGoalsPrescription"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "configured_slots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptivePrimitivesId"
+          },
+          "maxItems": 16
+        },
+        "preserved_slots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptivePrimitivesId"
+          },
+          "maxItems": 16
+        },
+        "optional_work_trimmed": {
+          "type": "boolean"
+        },
+        "time_outcome": {
+          "$ref": "#/$defs/AdaptiveProgramsGoalsIntentTimeOutcome"
+        }
+      },
+      "required": [
+        "decisions",
+        "secondary_blend",
+        "goals",
+        "sources",
+        "defaults",
+        "configured_slots",
+        "preserved_slots"
       ],
       "additionalProperties": false
     },
@@ -5338,6 +5815,72 @@
       ],
       "additionalProperties": false
     },
+    "AdaptiveCanonicalEquipmentMode": {
+      "enum": [
+        "unrestricted",
+        "bodyweight_only",
+        "limited_equipment"
+      ]
+    },
+    "AdaptiveCanonicalGoalRequirementKind": {
+      "enum": [
+        "priority",
+        "maintenance",
+        "practice"
+      ]
+    },
+    "AdaptiveCanonicalGoalRequirement": {
+      "type": "object",
+      "properties": {
+        "slotId": {
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        },
+        "kind": {
+          "$ref": "#/$defs/AdaptiveCanonicalGoalRequirementKind"
+        },
+        "minimumSets": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "maximumSets": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exerciseId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "weight": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "slotId",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
     "AdaptiveCanonicalGoal": {
       "type": "object",
       "properties": {
@@ -5350,7 +5893,7 @@
             {
               "type": "integer",
               "minimum": 0,
-              "maximum": 65535
+              "maximum": 1000
             },
             {
               "type": "null"
@@ -5366,6 +5909,42 @@
     "AdaptiveCanonicalGoalSet": {
       "type": "object",
       "properties": {
+        "equipmentMode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalEquipmentMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "targetMinutes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requirements": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AdaptiveCanonicalGoalRequirement"
+              },
+              "maxItems": 128
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "primary": {
           "anyOf": [
             {
@@ -5381,7 +5960,7 @@
           "items": {
             "$ref": "#/$defs/AdaptiveCanonicalGoal"
           },
-          "maxItems": 4096
+          "maxItems": 128
         },
         "bodyCompositionObjective": {
           "anyOf": [
@@ -5393,6 +5972,45 @@
               "type": "null"
             }
           ]
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalResolvedSource": {
+      "enum": [
+        "engine_default",
+        "athlete_profile",
+        "program",
+        "location_profile",
+        "session",
+        "explicit_request"
+      ]
+    },
+    "AdaptiveCanonicalGoalSources": {
+      "type": "object",
+      "properties": {
+        "primary": {
+          "$ref": "#/$defs/AdaptiveCanonicalResolvedSource"
+        },
+        "secondary": {
+          "$ref": "#/$defs/AdaptiveCanonicalResolvedSource"
+        },
+        "bodyCompositionObjective": {
+          "$ref": "#/$defs/AdaptiveCanonicalResolvedSource"
+        },
+        "equipmentMode": {
+          "$ref": "#/$defs/AdaptiveCanonicalResolvedSource"
+        },
+        "targetMinutes": {
+          "$ref": "#/$defs/AdaptiveCanonicalResolvedSource"
+        },
+        "requirements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveCanonicalResolvedSource"
+          },
+          "maxItems": 128
         }
       },
       "required": [],
@@ -5714,16 +6332,6 @@
       ],
       "additionalProperties": false
     },
-    "AdaptiveCanonicalResolvedSource": {
-      "enum": [
-        "engine_default",
-        "athlete_profile",
-        "program",
-        "location_profile",
-        "session",
-        "explicit_request"
-      ]
-    },
     "AdaptiveCanonicalResolvedPreference": {
       "type": "object",
       "properties": {
@@ -6022,6 +6630,16 @@
         },
         "goals": {
           "$ref": "#/$defs/AdaptiveCanonicalGoalSet"
+        },
+        "goalSources": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalGoalSources"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "experience": {
           "$ref": "#/$defs/AdaptiveCanonicalExperience"
@@ -6499,6 +7117,16 @@
     "AdaptiveSession": {
       "type": "object",
       "properties": {
+        "goal_intent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveProgramsGoalsIntent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "constrained": {
           "type": "boolean"
         },
@@ -6540,6 +7168,37 @@
         "realization",
         "volume",
         "recovery"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgramsGoalsConflictCode": {
+      "enum": [
+        "incompatible_exercises",
+        "incompatible_sets",
+        "unknown_slot",
+        "mandatory_capacity",
+        "prescription_bounds"
+      ]
+    },
+    "AdaptiveProgramsGoalsConflict": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/AdaptiveProgramsGoalsConflictCode"
+        },
+        "slot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptivePrimitivesId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code"
       ],
       "additionalProperties": false
     },
@@ -6982,6 +7641,9 @@
         },
         "session": {
           "$ref": "#/$defs/AdaptiveSession"
+        },
+        "goal_conflict": {
+          "$ref": "#/$defs/AdaptiveProgramsGoalsConflict"
         },
         "volume_conflict": {
           "$ref": "#/$defs/AdaptiveSessionComposerVolumeConflict"

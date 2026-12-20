@@ -14,6 +14,9 @@ The [preference review](preferences.md) operation is available as
 `caudex.reviewPreferences` and `caudex.runtime.reviewPreferences`.
 Pass accepted records to selection in `context.preferenceReview`.
 
+Adaptive `compose` supports [multiple goals](goals.md) with optional
+`goal_intent` on success and a structured `goal_conflict` result.
+
 The npm methods `caudex.adaptVolume` and `caudex.runtime.adaptVolume` take an
 `AdaptiveRequest` and return an `AdaptiveResponse` synchronously. Both use the
 same [versioned payload](../../schemas/adaptation/v1/adaptation.schema.json)

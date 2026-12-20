@@ -1,5 +1,5 @@
 import type { PreferenceRanking, PreferenceReviewResult, PreferenceReviewRequest } from "./preferences.js";
-import type { AdaptiveRequest, AdaptiveResponse } from "./adaptation.js";
+import type { AdaptiveRequest, AdaptiveResponse, AdaptiveAthleteProfileGoalSet, AdaptiveAthleteProfileGoalSources } from "./adaptation.js";
 export type * from "./adaptation.js";
 export type * from "./preferences.js";
 
@@ -152,7 +152,30 @@ export type CompositionResult =
 
 export type GoalId = "hypertrophy" | "strength" | "general-fitness" | "muscular-endurance" | "powerlifting-practice" | "limited-equipment" | "maintenance" | (string & {});
 export interface Goal { id: GoalId; weight?: number }
-export interface GoalSet { primary?: Goal; secondary?: Goal[]; bodyCompositionObjective?: string }
+export interface GoalRequirement {
+  slotId: string;
+  kind: "priority" | "maintenance" | "practice";
+  minimumSets?: number;
+  maximumSets?: number;
+  exerciseId?: string;
+  weight?: number;
+}
+export interface GoalSet {
+  primary?: Goal;
+  secondary?: Goal[];
+  bodyCompositionObjective?: string;
+  equipmentMode?: "unrestricted" | "bodyweight_only" | "limited_equipment";
+  targetMinutes?: number;
+  requirements?: GoalRequirement[];
+}
+export interface GoalSources {
+  primary: ContextSource;
+  secondary: ContextSource;
+  bodyCompositionObjective: ContextSource;
+  equipmentMode: ContextSource;
+  targetMinutes: ContextSource;
+  requirements: ContextSource[];
+}
 export type Familiarity = "unfamiliar" | "learning" | "familiar" | "proficient";
 export interface Experience { resistanceTraining?: "novice" | "intermediate" | "advanced"; consistentMonths?: number; technicalLiftFamiliarity?: Familiarity; exercises?: Array<{ exerciseId: string; familiarity: Familiarity }> }
 export interface SchedulePreference { preferredSessionsPerWeek?: number; minimumSessionsPerWeek?: number; maximumSessionsPerWeek?: number; preferredDays?: Array<"monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday">; cadence?: "unspecified" | "fixed_weekdays" | "rolling"; preferRestBetweenSessions?: boolean }
@@ -172,10 +195,14 @@ export interface EquipmentDelta { override?: string[]; additions?: string[]; rem
 export interface TrainingContext { locationId?: string; equipment?: EquipmentDelta; availableMinutes?: number; hardMaximumMinutes?: number; goals?: GoalSet; preferences?: ExercisePreference[]; restrictions?: TrainingRestriction[]; minExercises?: number; maxExercises?: number; maxSets?: number; excludedExerciseIds?: string[]; requiredExerciseIds?: string[]; readiness?: ReadinessObservation[] }
 export interface ProgramTrainingContext { goals?: GoalSet; exercisePreferences?: ExercisePreference[]; musclePriorities?: MusclePriority[]; restrictions?: TrainingRestriction[]; requiredExerciseIds?: string[]; excludedExerciseIds?: string[] }
 export type ContextSource = "engine_default" | "athlete_profile" | "program" | "location_profile" | "session" | "explicit_request";
-export interface ResolvedTrainingContext { schemaVersion: 1; athleteProfileId: string; athleteProfileRevision: number; athleteProfileFingerprint: string; goals: GoalSet; experience: Experience; schedule: SchedulePreference; preferredDuration: DurationPreference; availableMinutes?: number; hardMaximumMinutes?: number; units: UnitPreferences; locationId?: string; availableEquipmentIds: string[]; preferences: Array<{ value: ExercisePreference; source: ContextSource }>; restrictions: Array<{ value: TrainingRestriction; source: ContextSource }>; musclePriorities: Array<{ value: MusclePriority; source: ContextSource }>; requiredExercises: Array<{ exerciseId: string; source: ContextSource }>; excludedExercises: Array<{ exerciseId: string; source: ContextSource }>; readiness: ReadinessObservation[]; capabilityObservations: CapabilityObservation[] }
+export interface ResolvedTrainingContext { schemaVersion: 1; athleteProfileId: string; athleteProfileRevision: number; athleteProfileFingerprint: string; goals: GoalSet; goalSources?: GoalSources; experience: Experience; schedule: SchedulePreference; preferredDuration: DurationPreference; availableMinutes?: number; hardMaximumMinutes?: number; units: UnitPreferences; locationId?: string; availableEquipmentIds: string[]; preferences: Array<{ value: ExercisePreference; source: ContextSource }>; restrictions: Array<{ value: TrainingRestriction; source: ContextSource }>; musclePriorities: Array<{ value: MusclePriority; source: ContextSource }>; requiredExercises: Array<{ exerciseId: string; source: ContextSource }>; excludedExercises: Array<{ exerciseId: string; source: ContextSource }>; readiness: ReadinessObservation[]; capabilityObservations: CapabilityObservation[] }
 export declare function defineAthleteProfile(profile: AthleteProfile): AthleteProfile;
 export interface AthleteProfileDiff { fromRevision: number; toRevision: number; changedFields: string[] }
 export declare function diffAthleteProfiles(before: AthleteProfile, after: AthleteProfile): AthleteProfileDiff;
+export declare function toAdaptiveGoals(context: ResolvedTrainingContext): {
+  goals: AdaptiveAthleteProfileGoalSet;
+  goal_sources?: AdaptiveAthleteProfileGoalSources;
+};
 export declare function resolveTrainingContext(profile: AthleteProfile, session?: TrainingContext, program?: ProgramTrainingContext, request?: TrainingContext): ResolvedTrainingContext;
 
 export interface RecommendationRequest {

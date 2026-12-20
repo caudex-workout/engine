@@ -218,7 +218,30 @@ pub const Goal = struct {
     weight: ?u16 = null,
 };
 
+pub const GoalSources = struct {
+    primary: ResolvedSource = .engine_default,
+    secondary: ResolvedSource = .engine_default,
+    bodyCompositionObjective: ResolvedSource = .engine_default,
+    equipmentMode: ResolvedSource = .engine_default,
+    targetMinutes: ResolvedSource = .engine_default,
+    requirements: []const ResolvedSource = &.{},
+};
+
+pub const EquipmentMode = enum { unrestricted, bodyweight_only, limited_equipment };
+pub const GoalRequirementKind = enum { priority, maintenance, practice };
+pub const GoalRequirement = struct {
+    slotId: []const u8,
+    kind: GoalRequirementKind,
+    minimumSets: u16 = 1,
+    maximumSets: ?u16 = null,
+    exerciseId: ?[]const u8 = null,
+    weight: u16 = 1,
+};
+
 pub const GoalSet = struct {
+    equipmentMode: ?EquipmentMode = null,
+    targetMinutes: ?u16 = null,
+    requirements: ?[]const GoalRequirement = null,
     primary: ?Goal = null,
     secondary: []const Goal = &.{},
     bodyCompositionObjective: ?[]const u8 = null,
@@ -1099,6 +1122,7 @@ pub const ResolvedTrainingContext = struct {
     athleteProfileRevision: u64,
     athleteProfileFingerprint: []const u8,
     goals: GoalSet,
+    goalSources: ?GoalSources = null,
     experience: Experience,
     schedule: SchedulePreference,
     preferredDuration: DurationPreference,

@@ -75,15 +75,39 @@ for (const [name, fields] of Object.entries({
   AdaptiveCapabilityRequest: { observations: 128 },
   AdaptiveTrainingHistorySnapshot: { workouts: 256 },
   AdaptiveTrainingExerciseCatalog: { exercises: 512 },
-  AdaptiveComposeRequest: { accepted: 128, slots: 16, durations: 64, priorities: 16 },
+  AdaptiveComposeRequest: { accepted: 128, slots: 16, durations: 64, priorities: 16, goal_managed_slots: 16 },
+  AdaptivePlanningProblemSessionConstraints: { slot_exercises: 16 },
+  AdaptiveAthleteProfileGoalSet: { requirements: 128, secondary: 128 },
+  AdaptiveCanonicalGoalSet: { requirements: 128, secondary: 128 },
+  AdaptiveAthleteProfileGoalSources: { requirements: 128 },
+  AdaptiveCanonicalGoalSources: { requirements: 128 },
+  AdaptiveProgramsGoalsIntent: { decisions: 16, configured_slots: 16, preserved_slots: 16 },
   AdaptiveVolumeState: { contributions: 32768, muscles: 128 },
   AdaptiveRecoveryLocalState: { factors: 66051 },
   AdaptiveRecoverySystemicState: { factors: 66051 },
 })) {
-  for (const [field, limit] of Object.entries(fields)) defs[name].properties[field].maxItems = limit;
+  for (const [field, limit] of Object.entries(fields)) {
+    const property = defs[name].properties[field];
+    (property.anyOf?.[0] ?? property).maxItems = limit;
+  }
 }
 Object.assign(defs.AdaptivePrimitivesId.properties.bytes, { minLength: 1, maxLength: 200 });
 Object.assign(defs.AdaptivePrimitivesTimestamp.properties.bytes, { format: "date-time", maxLength: 64 });
+defs.AdaptivePlanningProblemSessionConstraints.properties.short_session_minutes.anyOf[0].minimum = 1;
+for (const [prefix, minutes, slot, exercise, minimum, maximum] of [
+  ["AdaptiveAthleteProfile", "target_minutes", "slot_id", "exercise_id", "minimum_sets", "maximum_sets"],
+  ["AdaptiveCanonical", "targetMinutes", "slotId", "exerciseId", "minimumSets", "maximumSets"],
+]) {
+  defs[prefix + "GoalSet"].properties[minutes].anyOf[0].minimum = 1;
+  defs[prefix + "Goal"].properties.weight.anyOf[0].maximum = 1000;
+  const fields = defs[prefix + "GoalRequirement"].properties;
+  fields[slot] = defs.AdaptivePrimitivesId.properties.bytes;
+  fields[exercise].anyOf[0] = defs.AdaptivePrimitivesId.properties.bytes;
+  fields[minimum].minimum = 1;
+  fields[maximum].anyOf[0].minimum = 1;
+  fields.weight.minimum = 1;
+}
+defs.AdaptiveAthleteProfileGoalFamily.properties.custom = defs.AdaptivePrimitivesId.properties.bytes;
 const observation = defs.AdaptiveAthleteProfileCapabilityObservation.properties;
 observation.observed_at = defs.AdaptivePrimitivesTimestamp.properties.bytes;
 observation.id = defs.AdaptivePrimitivesId.properties.bytes;

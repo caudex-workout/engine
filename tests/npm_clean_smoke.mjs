@@ -142,10 +142,26 @@ const ergonomic = program.recommend({ asOf: request.asOf, trainingContext: reque
 const result = caudex.recommendSession(request);
 const invalid = caudex.recommendSession({ ...request, schemaVersion: 2 });
 const discovered = caudex.listMethodologies();
-const { evaluate } = JSON.parse(await readFile(new URL("./adaptive.json", import.meta.url)));
+const { evaluate, compose } = JSON.parse(await readFile(new URL("./adaptive.json", import.meta.url)));
 const response = caudex.adaptVolume({ version: 1, operation: { evaluate } });
 if (!adaptiveSchema.$defs.AdaptiveRequest || !response.result.proposal) {
   throw new Error("npm clean-consumer packaging: adaptive schema or evaluation failed");
+}
+const practice = caudex.adaptVolume({ version: 1, operation: { compose: {
+  ...compose,
+  goals: {
+    primary: { family: { powerlifting_practice: {} } },
+    target_minutes: 20,
+    requirements: [{ slot_id: "main", kind: "practice", exercise_id: "bench" }],
+  },
+} } });
+if (!adaptiveSchema.$defs.AdaptiveComposeRequest.properties.goals ||
+    !adaptiveSchema.$defs.AdaptiveResult.properties.goal_conflict ||
+    !practice.result.session?.goal_intent?.optional_work_trimmed ||
+    practice.result.session.goal_intent.time_outcome !== "met" ||
+    practice.result.session.prescription.exercises.length !== 1 ||
+    practice.result.session.prescription.exercises[0].exerciseId !== "bench") {
+  throw new Error("npm clean-consumer packaging: short session failed to preserve practice");
 }
 const review = caudex.reviewPreferences({
   version: 1, asOfDay: 10, locationId: "gym", roleId: "press", exerciseId: "bench", opportunities: [],

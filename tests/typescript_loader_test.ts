@@ -5,6 +5,8 @@ import {
   CaudexRuntimeError,
   CaudexMeasurementError,
   createCaudex,
+  resolveTrainingContext,
+  toAdaptiveGoals,
   lb,
   reps,
   type RecommendationRequest,
@@ -21,6 +23,7 @@ import {
   type ExerciseSelectionRequest,
   type ExerciseSubstitutionRequest,
   type AdaptiveRequest,
+  type AdaptiveAthleteProfileGoalSet,
   type PreferenceReviewRequest,
   type VolumeCalculateRequest,
   type VolumeEstimateRequest,
@@ -242,6 +245,77 @@ if (!("session" in moreWork) || !("session" in originalWork) ||
       .map(set => set.kind).join(",") !== "top,backoff,backoff") {
   throw new Error("adaptive WASM acceptance did not change the prescription");
 }
+const mixedGoals = {
+  primary: { family: { powerlifting_practice: {} } },
+  secondary: [{ family: { strength: {} } }, { family: { general_fitness: {} } }],
+  requirements: [
+    { slot_id: "main", kind: "practice", exercise_id: "bench" },
+    { slot_id: "accessory", kind: "maintenance", minimum_sets: 2 },
+  ],
+} satisfies AdaptiveAthleteProfileGoalSet;
+const withGoals = (goals: AdaptiveAthleteProfileGoalSet) => caudex.adaptVolume({
+  version: 1, operation: { compose: {
+    ...adaptive.compose, goals, goal_sources: {
+      primary: "athlete_profile",
+      requirements: goals.requirements?.map(r => r.kind === "practice" ? "program" : "session"),
+    },
+  } },
+}).result;
+const practice = withGoals(mixedGoals);
+const reordered = withGoals({
+  ...mixedGoals,
+  secondary: [...mixedGoals.secondary].reverse(),
+  requirements: [...mixedGoals.requirements].reverse(),
+});
+if (!("session" in practice) ||
+    practice.session.goal_intent?.sources?.primary !== "athlete_profile" ||
+    !practice.session.goal_intent.sources.requirements?.includes("program") ||
+    !practice.session.goal_intent.sources.requirements.includes("session") ||
+    !practice.session.goal_intent.secondary_blend ||
+    !practice.session.goal_intent.decisions.some(d => d.required && d.purpose === "maintenance" &&
+      d.minimum_sets === 2 && d.prescription_source === "program") ||
+    JSON.stringify(practice) !== JSON.stringify(reordered) ||
+    !practice.session.prescription.exercises.some(e => e.exerciseId === "bench") ||
+    !practice.session.prescription.exercises.some(e => e.exerciseId === "fly" && e.sets.length >= 2)) {
+  throw new Error("adaptive WASM lost mandatory practice, maintenance or stable goal ordering");
+}
+const conflict = withGoals({
+  ...mixedGoals,
+  requirements: [...mixedGoals.requirements, { slot_id: "main", kind: "practice", exercise_id: "fly" }],
+});
+if (!("goal_conflict" in conflict) || conflict.goal_conflict.code !== "incompatible_exercises" ||
+    conflict.goal_conflict.slot_id?.bytes !== "main") {
+  throw new Error("adaptive WASM failed to explain incompatible practice requirements");
+}
+const endurance = caudex.adaptVolume({ version: 1, operation: { compose: {
+  origin: adaptive.compose.origin,
+  window: adaptive.compose.window,
+  goals: { primary: { family: { muscular_endurance: {} } }, equipment_mode: "bodyweight_only" },
+  goal_managed_slots: [{ bytes: "main" }],
+  slots: [{
+    id: { bytes: "main" }, selection: { adaptive: {} },
+    progression: {
+      state_id: { bytes: "fresh" },
+      method: { policy: { config: { family: "rep_target", mode: "bodyweight" } } },
+    },
+  }],
+  snapshot: {
+    as_of: adaptive.compose.snapshot.as_of,
+    catalog: { exercises: [
+      { id: { bytes: "bench" } },
+      { id: { bytes: "pushup" }, knowledge: { loadingMode: "bodyweight" } },
+    ] },
+  },
+} } }).result;
+if (!("session" in endurance) || endurance.session.goal_intent?.configured_slots[0]?.bytes !== "main" ||
+    endurance.session.goal_intent.decisions[0]?.prescription_source !== "goal_policy" ||
+    endurance.session.prescription.exercises[0].exerciseId !== "pushup" ||
+    endurance.session.prescription.exercises[0].sets.length !== 3 ||
+    !endurance.session.prescription.exercises[0].sets.every(set =>
+      set.targetMetrics.some(m => m.code === "repetitions" && m.value.amount === "18") &&
+      set.targetMetrics.every(m => m.code !== "load"))) {
+  throw new Error("adaptive WASM failed to prescribe unloaded endurance work");
+}
 // The previous window still affects recovery. It contributes no credit to the
 // new window, and a transient restriction cannot rewrite the accepted target.
 const tired = structuredClone(adaptive.compose);
@@ -380,6 +454,51 @@ for (const catalogSize of [50, 250, 1000]) {
 if (result.recommendation.resolvedTrainingContext?.availableMinutes !== 35 ||
     result.recommendation.resolvedTrainingContext.preferences[0]?.source !== "athlete_profile") {
   throw new Error("recommendation did not snapshot the resolved athlete/session context");
+}
+const layeredRequest = structuredClone(request);
+if (!layeredRequest.athleteProfile) throw new Error("fixture requires an athlete profile");
+layeredRequest.athleteProfile.goals = {
+  primary: { id: "hypertrophy" }, targetMinutes: 60,
+  requirements: [{ slotId: "arms", kind: "priority", minimumSets: 2 }],
+};
+layeredRequest.trainingContext = { ...layeredRequest.trainingContext, goals: {
+  targetMinutes: 25, equipmentMode: "unrestricted",
+  requirements: [{ slotId: "squat", exerciseId: "back-squat", kind: "priority", maximumSets: 4 }],
+} };
+const layeredContext = caudex.recommendSession(layeredRequest).recommendation?.resolvedTrainingContext;
+const localContext = resolveTrainingContext(layeredRequest.athleteProfile, layeredRequest.trainingContext);
+for (const context of [layeredContext, localContext]) {
+  if (context?.goals.targetMinutes !== 25 || context.goals.equipmentMode !== "unrestricted" ||
+      context.goals.requirements?.[0]?.minimumSets !== 2 ||
+      context.goals.requirements[1]?.exerciseId !== "back-squat" ||
+      context.goals.requirements[1]?.weight !== 1 || context.goals.requirements[1]?.maximumSets !== 4 ||
+      context.goalSources?.primary !== "athlete_profile" || context.goalSources.targetMinutes !== "session" ||
+      context.goalSources.requirements.join(",") !== "athlete_profile,session") {
+    throw new Error("goal resolution lost requirements or their layer provenance");
+  }
+}
+const projected = toAdaptiveGoals(localContext);
+if (!projected.goals.primary || !("hypertrophy" in projected.goals.primary.family) ||
+    projected.goals.target_minutes !== 25 || projected.goals.equipment_mode !== "unrestricted" ||
+    projected.goals.requirements?.[1]?.exercise_id !== "back-squat" ||
+    projected.goal_sources?.requirements?.join(",") !== "athlete_profile,session") {
+  throw new Error("adaptive composition lost canonical goal fields or provenance");
+}
+for (const equipmentMode of ["bodyweight_only", "limited_equipment"] as const) {
+  const constrained = structuredClone(request);
+  constrained.trainingContext = { ...constrained.trainingContext, goals: { equipmentMode } };
+  const rejected = caudex.recommendSession(constrained);
+  if (rejected.ok || rejected.issues?.[0]?.code !== "protocol.invalid_request") {
+    throw new Error("loaded methodology silently ignored equipment constraints");
+  }
+}
+const hardGoalRequest = structuredClone(request);
+hardGoalRequest.trainingContext = { ...hardGoalRequest.trainingContext, goals: {
+  requirements: [{ slotId: "squat", kind: "practice" }],
+} };
+const rejectedPractice = caudex.recommendSession(hardGoalRequest);
+if (rejectedPractice.ok || rejectedPractice.issues?.[0]?.code !== "protocol.invalid_request") {
+  throw new Error("loaded methodology silently ignored mandatory practice");
 }
 const historicalRequest = structuredClone(request);
 const changedProfileRequest = structuredClone(request);

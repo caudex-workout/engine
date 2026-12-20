@@ -64,7 +64,11 @@ one property, with an empty object for a tag without a payload.
 | `resolve` | `accepted` | Supply current inputs, the exact proposal and a choice. Save the returned state, including a rejection watermark. |
 | `compose` | `session` | Apply accepted overlays to the original targets and prescribe against the new window's accounting and today's readiness. |
 
-A failed composition can return `volume_conflict`, `unsatisfiable` or
+The optional [multi-goal policy](goals.md) resolves practice, maintenance,
+equipment and time constraints before composition. Omit the set budget for
+a session without volume adjustment. Inspect `session.goal_intent` for decisions.
+
+A failed composition can return `goal_conflict`, `volume_conflict`, `unsatisfiable` or
 `search_exhausted`. Domain failures are `invalid` with a code. Malformed
 wire input, allocation and output failures use the runtime error channel.
 The payload and result are limited to 1 MiB each. Use safe integers, up to

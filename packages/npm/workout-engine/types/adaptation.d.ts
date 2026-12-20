@@ -797,9 +797,18 @@ export interface AdaptivePlanningProblemSlot {
   ordering?: AdaptivePlanningProblemOrdering;
 }
 
+export interface AdaptivePlanningProblemSlotExercise {
+  slot_id: AdaptivePrimitivesId;
+  exercise_id: AdaptivePrimitivesId;
+}
+
 export type AdaptivePlanningProblemUnknownDurationPolicy = "allow" | "reject";
 
 export interface AdaptivePlanningProblemSessionConstraints {
+  bodyweight_only?: boolean;
+  limited_equipment?: boolean;
+  slot_exercises?: Array<AdaptivePlanningProblemSlotExercise>;
+  short_session_minutes?: number | null;
   available_equipment_ids?: Array<AdaptivePrimitivesId>;
   required_exercise_ids?: Array<AdaptivePrimitivesId>;
   excluded_exercise_ids?: Array<AdaptivePrimitivesId>;
@@ -840,6 +849,54 @@ export interface AdaptiveSessionComposerSetBudget {
   minutes_per_set: number;
 }
 
+export type AdaptiveAthleteProfileEquipmentMode = "unrestricted" | "bodyweight_only" | "limited_equipment";
+
+export type AdaptiveAthleteProfileGoalRequirementKind = "priority" | "maintenance" | "practice";
+
+export interface AdaptiveAthleteProfileGoalRequirement {
+  slot_id: string;
+  kind: AdaptiveAthleteProfileGoalRequirementKind;
+  minimum_sets?: number;
+  maximum_sets?: number | null;
+  exercise_id?: string | null;
+  weight?: number;
+}
+
+export type AdaptiveAthleteProfileGoalFamily =
+  | { hypertrophy: Record<string, never> }
+  | { strength: Record<string, never> }
+  | { general_fitness: Record<string, never> }
+  | { muscular_endurance: Record<string, never> }
+  | { powerlifting_practice: Record<string, never> }
+  | { limited_equipment: Record<string, never> }
+  | { maintenance: Record<string, never> }
+  | { custom: string };
+
+export interface AdaptiveAthleteProfileGoal {
+  family: AdaptiveAthleteProfileGoalFamily;
+  weight?: number | null;
+}
+
+export interface AdaptiveAthleteProfileGoalSet {
+  equipment_mode?: AdaptiveAthleteProfileEquipmentMode | null;
+  target_minutes?: number | null;
+  requirements?: Array<AdaptiveAthleteProfileGoalRequirement>;
+  primary?: AdaptiveAthleteProfileGoal | null;
+  secondary?: Array<AdaptiveAthleteProfileGoal>;
+  body_composition_objective?: string | null;
+}
+
+export type AdaptiveAthleteProfileSource = "engine_default" | "athlete_profile" | "program" | "location_profile" | "session" | "explicit_request";
+
+export interface AdaptiveAthleteProfileGoalSources {
+  primary?: AdaptiveAthleteProfileSource;
+  secondary?: AdaptiveAthleteProfileSource;
+  body_composition_objective?: AdaptiveAthleteProfileSource;
+  equipment_mode?: AdaptiveAthleteProfileSource;
+  target_minutes?: AdaptiveAthleteProfileSource;
+  requirements?: Array<AdaptiveAthleteProfileSource>;
+}
+
 export type AdaptivePlanningProblemTieBreakPolicy =
   | { stable_id: Record<string, never> }
   | { seeded: string };
@@ -861,7 +918,10 @@ export interface AdaptiveComposeRequest {
   durations?: Array<AdaptiveProgramsHypertrophyCandidateDurationEstimate>;
   priorities?: Array<AdaptiveProgramsHypertrophyMusclePriority>;
   readiness_policy?: AdaptiveSessionComposerRecoveryCompositionPolicy;
-  budget: AdaptiveSessionComposerSetBudget;
+  budget?: AdaptiveSessionComposerSetBudget | null;
+  goals?: AdaptiveAthleteProfileGoalSet | null;
+  goal_sources?: AdaptiveAthleteProfileGoalSources | null;
+  goal_managed_slots?: Array<AdaptivePrimitivesId>;
   options?: AdaptivePlanningProblemSolveOptions;
 }
 
@@ -984,6 +1044,41 @@ export interface AdaptiveRecoveryState {
 export interface AdaptiveObserved {
   volume: AdaptiveVolumeState;
   recovery: AdaptiveRecoveryState;
+}
+
+export type AdaptiveProgramsGoalsDecisionPurpose = "program" | "priority" | "maintenance" | "practice";
+
+export type AdaptiveProgramsGoalsDecisionPrescriptionSource = "program" | "accepted_state" | "goal_policy";
+
+export interface AdaptiveProgramsGoalsDecision {
+  slot_id: AdaptivePrimitivesId;
+  purpose: AdaptiveProgramsGoalsDecisionPurpose;
+  prescription_source: AdaptiveProgramsGoalsDecisionPrescriptionSource;
+  required: boolean;
+  minimum_sets: number;
+  maximum_sets: number;
+}
+
+export interface AdaptiveProgramsGoalsPrescription {
+  sets: number;
+  reps: number;
+  rir: number;
+  progression: AdaptiveProgressionPolicyFamily;
+}
+
+export type AdaptiveProgramsGoalsIntentTimeOutcome = "unspecified" | "met" | "exceeded" | "unknown";
+
+export interface AdaptiveProgramsGoalsIntent {
+  decisions: Array<AdaptiveProgramsGoalsDecision>;
+  secondary_blend: boolean;
+  effective_target_minutes?: number | null;
+  goals: AdaptiveAthleteProfileGoalSet;
+  sources: AdaptiveAthleteProfileGoalSources | null;
+  defaults: AdaptiveProgramsGoalsPrescription | null;
+  configured_slots: Array<AdaptivePrimitivesId>;
+  preserved_slots: Array<AdaptivePrimitivesId>;
+  optional_work_trimmed?: boolean;
+  time_outcome?: AdaptiveProgramsGoalsIntentTimeOutcome;
 }
 
 export type AdaptivePlanningProblemStrategy = "fixed" | "adaptive_hypertrophy";
@@ -1140,15 +1235,42 @@ export interface AdaptiveCanonicalProgramState {
   data: unknown;
 }
 
+export type AdaptiveCanonicalEquipmentMode = "unrestricted" | "bodyweight_only" | "limited_equipment";
+
+export type AdaptiveCanonicalGoalRequirementKind = "priority" | "maintenance" | "practice";
+
+export interface AdaptiveCanonicalGoalRequirement {
+  slotId: string;
+  kind: AdaptiveCanonicalGoalRequirementKind;
+  minimumSets?: number;
+  maximumSets?: number | null;
+  exerciseId?: string | null;
+  weight?: number;
+}
+
 export interface AdaptiveCanonicalGoal {
   id: string;
   weight?: number | null;
 }
 
 export interface AdaptiveCanonicalGoalSet {
+  equipmentMode?: AdaptiveCanonicalEquipmentMode | null;
+  targetMinutes?: number | null;
+  requirements?: Array<AdaptiveCanonicalGoalRequirement> | null;
   primary?: AdaptiveCanonicalGoal | null;
   secondary?: Array<AdaptiveCanonicalGoal>;
   bodyCompositionObjective?: string | null;
+}
+
+export type AdaptiveCanonicalResolvedSource = "engine_default" | "athlete_profile" | "program" | "location_profile" | "session" | "explicit_request";
+
+export interface AdaptiveCanonicalGoalSources {
+  primary?: AdaptiveCanonicalResolvedSource;
+  secondary?: AdaptiveCanonicalResolvedSource;
+  bodyCompositionObjective?: AdaptiveCanonicalResolvedSource;
+  equipmentMode?: AdaptiveCanonicalResolvedSource;
+  targetMinutes?: AdaptiveCanonicalResolvedSource;
+  requirements?: Array<AdaptiveCanonicalResolvedSource>;
 }
 
 export type AdaptiveCanonicalExperienceResistanceTraining = "novice" | "intermediate" | "advanced";
@@ -1210,8 +1332,6 @@ export interface AdaptiveCanonicalPreference {
   targetId: string;
   level: AdaptiveCanonicalPreferenceLevel;
 }
-
-export type AdaptiveCanonicalResolvedSource = "engine_default" | "athlete_profile" | "program" | "location_profile" | "session" | "explicit_request";
 
 export interface AdaptiveCanonicalResolvedPreference {
   value: AdaptiveCanonicalPreference;
@@ -1283,6 +1403,7 @@ export interface AdaptiveCanonicalResolvedTrainingContext {
   athleteProfileRevision: number;
   athleteProfileFingerprint: string;
   goals: AdaptiveCanonicalGoalSet;
+  goalSources?: AdaptiveCanonicalGoalSources | null;
   experience: AdaptiveCanonicalExperience;
   schedule: AdaptiveCanonicalSchedulePreference;
   preferredDuration: AdaptiveCanonicalDurationPreference;
@@ -1368,6 +1489,7 @@ export interface AdaptiveSessionComposerRealization {
 }
 
 export interface AdaptiveSession {
+  goal_intent?: AdaptiveProgramsGoalsIntent | null;
   constrained: boolean;
   plan: AdaptivePlanningProblemResolvedSessionPlan;
   prescription: AdaptiveCanonicalSessionRecommendation;
@@ -1375,6 +1497,13 @@ export interface AdaptiveSession {
   realization: AdaptiveSessionComposerRealization | null;
   volume: AdaptiveVolumeState;
   recovery: AdaptiveRecoveryState;
+}
+
+export type AdaptiveProgramsGoalsConflictCode = "incompatible_exercises" | "incompatible_sets" | "unknown_slot" | "mandatory_capacity" | "prescription_bounds";
+
+export interface AdaptiveProgramsGoalsConflict {
+  code: AdaptiveProgramsGoalsConflictCode;
+  slot_id?: AdaptivePrimitivesId | null;
 }
 
 export interface AdaptiveSessionComposerVolumeConflict {
@@ -1463,6 +1592,7 @@ export type AdaptiveResult =
   | { proposal: AdaptiveProposal }
   | { accepted: AdaptiveState }
   | { session: AdaptiveSession }
+  | { goal_conflict: AdaptiveProgramsGoalsConflict }
   | { volume_conflict: AdaptiveSessionComposerVolumeConflict }
   | { unsatisfiable: AdaptivePlanningProblemInfeasiblePlan }
   | { search_exhausted: AdaptivePlanningProblemSearchExhausted }

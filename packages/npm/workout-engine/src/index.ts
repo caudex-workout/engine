@@ -1,5 +1,5 @@
 import type { PreferenceRanking, PreferenceReviewResult, PreferenceReviewRequest } from "../types/preferences.js";
-import type { AdaptiveRequest, AdaptiveResponse } from "../types/adaptation.js";
+import type { AdaptiveRequest, AdaptiveResponse, AdaptiveAthleteProfileGoal, AdaptiveAthleteProfileGoalSet, AdaptiveAthleteProfileGoalSources } from "../types/adaptation.js";
 export type * from "../types/adaptation.js";
 export type * from "../types/preferences.js";
 
@@ -436,7 +436,30 @@ export type CompositionResult =
 
 export type GoalId = "hypertrophy" | "strength" | "general-fitness" | "muscular-endurance" | "powerlifting-practice" | "limited-equipment" | "maintenance" | (string & {});
 export interface Goal { id: GoalId; weight?: number }
-export interface GoalSet { primary?: Goal; secondary?: Goal[]; bodyCompositionObjective?: string }
+export interface GoalRequirement {
+  slotId: string;
+  kind: "priority" | "maintenance" | "practice";
+  minimumSets?: number;
+  maximumSets?: number;
+  exerciseId?: string;
+  weight?: number;
+}
+export interface GoalSet {
+  primary?: Goal;
+  secondary?: Goal[];
+  bodyCompositionObjective?: string;
+  equipmentMode?: "unrestricted" | "bodyweight_only" | "limited_equipment";
+  targetMinutes?: number;
+  requirements?: GoalRequirement[];
+}
+export interface GoalSources {
+  primary: ContextSource;
+  secondary: ContextSource;
+  bodyCompositionObjective: ContextSource;
+  equipmentMode: ContextSource;
+  targetMinutes: ContextSource;
+  requirements: ContextSource[];
+}
 export type Familiarity = "unfamiliar" | "learning" | "familiar" | "proficient";
 export interface Experience {
   resistanceTraining?: "novice" | "intermediate" | "advanced";
@@ -490,7 +513,7 @@ export interface ProgramTrainingContext {
 }
 export interface ResolvedTrainingContext {
   schemaVersion: 1; athleteProfileId: string; athleteProfileRevision: number; athleteProfileFingerprint: string;
-  goals: GoalSet; experience: Experience; schedule: SchedulePreference; preferredDuration: DurationPreference;
+  goals: GoalSet; goalSources?: GoalSources; experience: Experience; schedule: SchedulePreference; preferredDuration: DurationPreference;
   availableMinutes?: number; hardMaximumMinutes?: number; units: UnitPreferences; locationId?: string;
   availableEquipmentIds: string[];
   preferences: Array<{ value: ExercisePreference; source: ContextSource }>;
@@ -549,16 +572,48 @@ export function resolveTrainingContext(
     ...(request.excludedExerciseIds ?? []).map((exerciseId) => ({ exerciseId, source: "explicit_request" as const })),
   ];
   for (const required of requiredExercises) if (excludedExercises.some((item) => item.exerciseId === required.exerciseId)) throw new TypeError(`Exercise is both required and excluded: ${required.exerciseId}`);
-  const goals: GoalSet = {
-    primary: request.goals?.primary ?? session.goals?.primary ?? program.goals?.primary ?? profile.goals?.primary,
-    secondary: structuredClone(request.goals?.secondary?.length ? request.goals.secondary : session.goals?.secondary?.length ? session.goals.secondary : program.goals?.secondary?.length ? program.goals.secondary : profile.goals?.secondary ?? []),
-    bodyCompositionObjective: request.goals?.bodyCompositionObjective ?? session.goals?.bodyCompositionObjective ?? program.goals?.bodyCompositionObjective ?? profile.goals?.bodyCompositionObjective,
+  const goalLayers: Array<[ContextSource, GoalSet | undefined]> = [
+    ["athlete_profile", profile.goals], ["program", program.goals],
+    ["session", session.goals], ["explicit_request", request.goals],
+  ];
+  const goalSources: GoalSources = {
+    primary: "engine_default", secondary: "engine_default", bodyCompositionObjective: "engine_default",
+    equipmentMode: "engine_default", targetMinutes: "engine_default", requirements: [],
   };
+  const requirements: GoalRequirement[] = [];
+  const goals: GoalSet = { secondary: [], requirements };
+  for (const [source, layer] of goalLayers) {
+    if (!layer) continue;
+    if (layer.primary) { goals.primary = layer.primary; goalSources.primary = source; }
+    if (layer.secondary?.length) { goals.secondary = layer.secondary; goalSources.secondary = source; }
+    if (layer.bodyCompositionObjective !== undefined) {
+      goals.bodyCompositionObjective = layer.bodyCompositionObjective;
+      goalSources.bodyCompositionObjective = source;
+    }
+    if (layer.equipmentMode !== undefined) {
+      goals.equipmentMode = layer.equipmentMode;
+      goalSources.equipmentMode = source;
+    }
+    if (layer.targetMinutes !== undefined) {
+      goals.targetMinutes = layer.targetMinutes;
+      goalSources.targetMinutes = source;
+    }
+    if ((layer.secondary?.length ?? 0) > 128 || requirements.length + (layer.requirements?.length ?? 0) > 128)
+      throw new TypeError("Too many secondary goals or combined slot requirements.");
+    for (const item of layer.requirements ?? []) {
+      requirements.push({ ...item, minimumSets: item.minimumSets ?? 1, weight: item.weight ?? 1 });
+      goalSources.requirements.push(source);
+    }
+  }
+  const rank = (source: ContextSource) => goalLayers.findIndex(([name]) => source === name);
+  if (rank(goalSources.primary) > rank(goalSources.secondary)) {
+    goals.secondary = goals.secondary?.filter(item => item.id !== goals.primary?.id);
+  }
   const revision = profile.revision ?? 0;
   return {
     schemaVersion: 1, athleteProfileId: profile.id, athleteProfileRevision: revision,
     athleteProfileFingerprint: `profile:${profile.id}:${revision}`,
-    goals: structuredClone(goals), experience: structuredClone(profile.experience ?? {}), schedule: structuredClone(profile.schedule ?? {}),
+    goals: structuredClone(goals), goalSources, experience: structuredClone(profile.experience ?? {}), schedule: structuredClone(profile.schedule ?? {}),
     preferredDuration: structuredClone(profile.duration ?? {}), availableMinutes: request.availableMinutes ?? session.availableMinutes,
     hardMaximumMinutes: request.hardMaximumMinutes ?? request.availableMinutes ?? session.hardMaximumMinutes ?? session.availableMinutes ?? profile.duration?.hardMaximumMinutes,
     units: structuredClone(profile.units ?? {}), locationId, availableEquipmentIds: equipment,
@@ -567,6 +622,49 @@ export function resolveTrainingContext(
     musclePriorities: [...sourced("athlete_profile", profile.musclePriorities), ...sourced("program", program.musclePriorities)],
     requiredExercises, excludedExercises, readiness: structuredClone(request.readiness ?? session.readiness ?? []),
     capabilityObservations: structuredClone(profile.capabilityObservations ?? []),
+  };
+}
+
+function adaptiveGoal(goal: Goal): AdaptiveAthleteProfileGoal {
+  const weight = goal.weight;
+  switch (goal.id) {
+    case "hypertrophy": return { family: { hypertrophy: {} }, weight };
+    case "strength": return { family: { strength: {} }, weight };
+    case "general-fitness": return { family: { general_fitness: {} }, weight };
+    case "muscular-endurance": return { family: { muscular_endurance: {} }, weight };
+    case "powerlifting-practice": return { family: { powerlifting_practice: {} }, weight };
+    case "limited-equipment": return { family: { limited_equipment: {} }, weight };
+    case "maintenance": return { family: { maintenance: {} }, weight };
+    default: return { family: { custom: goal.id }, weight };
+  }
+}
+
+/** Project resolved canonical intent into an adaptive composition request. */
+export function toAdaptiveGoals(context: ResolvedTrainingContext): {
+  goals: AdaptiveAthleteProfileGoalSet;
+  goal_sources?: AdaptiveAthleteProfileGoalSources;
+} {
+  const { goals, goalSources } = context;
+  return {
+    goals: {
+      primary: goals.primary && adaptiveGoal(goals.primary),
+      secondary: goals.secondary?.map(adaptiveGoal),
+      body_composition_objective: goals.bodyCompositionObjective,
+      equipment_mode: goals.equipmentMode,
+      target_minutes: goals.targetMinutes,
+      requirements: goals.requirements?.map(item => ({
+        slot_id: item.slotId, kind: item.kind, exercise_id: item.exerciseId,
+        minimum_sets: item.minimumSets, maximum_sets: item.maximumSets, weight: item.weight,
+      })),
+    },
+    goal_sources: goalSources && {
+      primary: goalSources.primary,
+      secondary: goalSources.secondary,
+      body_composition_objective: goalSources.bodyCompositionObjective,
+      equipment_mode: goalSources.equipmentMode,
+      target_minutes: goalSources.targetMinutes,
+      requirements: [...goalSources.requirements],
+    },
   };
 }
 

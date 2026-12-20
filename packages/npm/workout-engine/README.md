@@ -64,6 +64,12 @@ In builds with adaptive-volume support, `caudex.adaptVolume(request)` and
 at `@caudex-workout/engine/schema/adaptation`. Use version 1 and a single
 operation per request. Numeric values must be safe integers.
 
+For multi-goal sessions, spread `toAdaptiveGoals(resolvedContext)` into
+`compose` and list fresh policy lanes in `goal_managed_slots` to delegate
+sets, reps and progression. Supply the program's constraints and catalog.
+Inspect `result.session.goal_intent` for trade-offs or `result.goal_conflict`
+for incompatible practice or maintenance requirements.
+
 Use `estimate` for a target exercise, reps and RIR. Inspect
 `result.capability.evidence` and the target range in grams. After review,
 repeat the same snapshot with `accept_reference: true` to obtain a reliable

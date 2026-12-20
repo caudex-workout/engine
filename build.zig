@@ -61,7 +61,7 @@ fn repositoryTestAssets(b: *std.Build) *std.Build.Module {
         "schemas/methodologies/rpe-top-set-backoff-state-v1.schema.json", "src/progression/policy.zig",
         "fixtures/tracking/edit-session-v1.json",                         "fixtures/templates/conditioning-ride-v1.json",
         "src/programs/plateaus.zig",                                      "src/programs/preference_ranking.zig",
-        "src/programs/preferences.zig",
+        "src/programs/preferences.zig",                                   "src/programs/goals.zig",
     };
     for (paths) |path| _ = files.addCopyFile(b.path(path), path);
     const source = files.add("root.zig",
@@ -79,6 +79,7 @@ fn repositoryTestAssets(b: *std.Build) *std.Build.Module {
         \\pub const src_filtering = @embedFile("src/filtering.zig");
         \\pub const src_plateaus = @embedFile("src/programs/plateaus.zig");
         \\pub const src_preference_ranking = @embedFile("src/programs/preference_ranking.zig");
+        \\pub const src_goals = @embedFile("src/programs/goals.zig");
         \\pub const src_preferences = @embedFile("src/programs/preferences.zig");
         \\pub const src_analytics = @embedFile("src/analytics.zig");
         \\pub const src_analytics_window = @embedFile("src/analytics_window.zig");

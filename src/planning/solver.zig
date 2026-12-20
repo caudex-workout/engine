@@ -364,6 +364,7 @@ fn validateProblem(problem: model.PlanningProblem) SolveError!void {
             return error.InvalidProblem;
     }
     if (required_slot_count == 0) return error.InvalidProblem;
+    try validateGoalConstraints(problem.slots, problem.constraints);
     try validateIdSet(problem.constraints.available_equipment_ids);
     try validateIdSet(problem.constraints.required_exercise_ids);
     try validateIdSet(problem.constraints.excluded_exercise_ids);
@@ -376,6 +377,17 @@ fn validateProblem(problem: model.PlanningProblem) SolveError!void {
         for (problem.duration_estimates[0..index]) |prior| {
             if (prior.slot_id.eql(estimate.slot_id) and prior.exercise_id.eql(estimate.exercise_id))
                 return error.InvalidProblem;
+        }
+    }
+}
+
+pub fn validateGoalConstraints(slots: []const model.Slot, constraints: model.SessionConstraints) SolveError!void {
+    if (constraints.short_session_minutes == 0) return error.InvalidProblem;
+    if (slots.len > max_slots or constraints.slot_exercises.len > max_slots) return error.ProblemLimitExceeded;
+    for (constraints.slot_exercises, 0..) |binding, i| {
+        if (findSlotIndex(slots, binding.slot_id) == null) return error.InvalidProblem;
+        for (constraints.slot_exercises[0..i]) |prior| {
+            if (prior.slot_id.eql(binding.slot_id)) return error.InvalidProblem;
         }
     }
 }
@@ -535,6 +547,18 @@ fn candidateEligibleWithoutVolume(
         },
     }
     const constraints = problem.constraints;
+    for (constraints.slot_exercises) |binding| {
+        if (slot.id.eql(binding.slot_id) and !exercise.id.eql(binding.exercise_id)) return false;
+    }
+    const unloaded = slot.progression.method == .policy and
+        slot.progression.method.policy.config.mode == .bodyweight;
+    if (constraints.bodyweight_only and
+        (!unloaded or exercise.knowledge == null or exercise.knowledge.?.loadingMode != .bodyweight))
+        return false;
+    // Shared eligibility below checks every declared requirement. With limited
+    // equipment a loaded lane also needs affirmative evidence of its equipment.
+    if (constraints.limited_equipment and !unloaded and
+        exercise_knowledge.requiredEquipmentSatisfied(exercise, &.{})) return false;
     if (containsId(constraints.excluded_exercise_ids, exercise.id) or
         hasAnyFamily(exercise, constraints.excluded_family_ids) or
         hasAnyMovement(exercise, constraints.excluded_movement_pattern_ids) or
@@ -872,7 +896,7 @@ fn assignmentScore(
 ) SolveError!?model.ScoreVector {
     var count: usize = 0;
     var duration: u32 = 0;
-    var any_unknown_duration = false;
+    var unknown_duration_count: u32 = 0;
     var score: model.ScoreVector = .{};
     for (problem.slots, 0..) |slot, slot_index| {
         const candidate_index = assignment[slot_index] orelse {
@@ -892,13 +916,13 @@ fn assignmentScore(
         if (durationFor(problem, slot.id, exercise.id)) |minutes|
             duration = std.math.add(u32, duration, minutes) catch return error.ScoreOverflow
         else
-            any_unknown_duration = true;
+            unknown_duration_count += 1;
     }
     if (problem.constraints.minimum_exercises) |minimum| if (count < minimum) return null;
     if (problem.constraints.maximum_exercises) |maximum| if (count > maximum) return null;
     if (problem.constraints.hard_maximum_minutes) |maximum| {
         if (duration > maximum or
-            (any_unknown_duration and problem.constraints.unknown_duration_policy == .reject)) return null;
+            (unknown_duration_count != 0 and problem.constraints.unknown_duration_policy == .reject)) return null;
     }
     for (problem.constraints.required_exercise_ids) |required| {
         for (assignment) |candidate_index| {
@@ -908,6 +932,13 @@ fn assignmentScore(
         } else return null;
     }
     if (!orderingFeasible(problem, assignment, order_storage, degree_storage)) return null;
+    if (problem.constraints.short_session_minutes) |target| {
+        // Fewer unknown estimates win first, then less overrun, then retained
+        // work. Each step dominates all possible lower-tier contributions.
+        const maximum_minutes = max_slots * std.math.maxInt(u16);
+        const cost = @as(u64, unknown_duration_count) * (maximum_minutes + 1) + (duration -| target);
+        try addSignedScore(&score.program, cost * (max_slots * 256 + 1), false);
+    }
 
     for (problem.objectives) |objective| switch (objective) {
         .avoid_exercise_reuse => |value| {
@@ -933,7 +964,7 @@ fn assignmentScore(
             const transitions = equipmentTransitions(problem, candidates, assignment, order_storage[0..count]);
             try addSignedScore(&score.preference, @as(u64, transitions) * value.weight, false);
         },
-        .target_duration => |value| if (!any_unknown_duration) {
+        .target_duration => |value| if (unknown_duration_count == 0) {
             const difference = if (duration > value.minutes) duration - value.minutes else value.minutes - duration;
             try addSignedScore(&score.training, @as(u64, difference) * value.weight, false);
         },
@@ -1513,6 +1544,21 @@ fn fingerprintConstraints(hash: *std.crypto.hash.sha2.Sha256, constraints: model
     updateOptionalU64(hash, constraints.maximum_exercises);
     updateOptionalU64(hash, constraints.hard_maximum_minutes);
     updateBytes(hash, @tagName(constraints.unknown_duration_policy));
+    // Keep v1 fingerprints unchanged for requests without goal constraints.
+    if (constraints.bodyweight_only or constraints.limited_equipment or
+        constraints.short_session_minutes != null or constraints.slot_exercises.len != 0)
+    {
+        updateBytes(hash, "goal-constraints-v1");
+        updateU64(hash, @intFromBool(constraints.bodyweight_only));
+        updateU64(hash, @intFromBool(constraints.limited_equipment));
+        updateOptionalU64(hash, constraints.short_session_minutes);
+        aggregateEntities(hash, constraints.slot_exercises, fingerprintSlotExercise);
+    }
+}
+
+fn fingerprintSlotExercise(hash: *std.crypto.hash.sha2.Sha256, binding: model.SlotExercise) void {
+    updateBytes(hash, binding.slot_id.bytes);
+    updateBytes(hash, binding.exercise_id.bytes);
 }
 
 fn fingerprintObjective(hash: *std.crypto.hash.sha2.Sha256, objective: model.Objective) void {
@@ -1778,8 +1824,8 @@ test "catalog and slot permutations preserve result and fingerprint" {
     const slot_b = model.Slot{ .id = testId("b-slot"), .selection = .{ .adaptive = .{} }, .progression = testLane("b-lane") };
     const slots_a = [_]model.Slot{ slot_b, slot_a };
     const slots_b = [_]model.Slot{ slot_a, slot_b };
-    const first_problem = testProblem(&exercises_a, &slots_a);
-    const second_problem = testProblem(&exercises_b, &slots_b);
+    var first_problem = testProblem(&exercises_a, &slots_a);
+    var second_problem = testProblem(&exercises_b, &slots_b);
     var first_workspace = try Workspace.init(std.testing.allocator, first_problem, .{});
     defer first_workspace.deinit();
     var second_workspace = try Workspace.init(std.testing.allocator, second_problem, .{});
@@ -1790,6 +1836,18 @@ test "catalog and slot permutations preserve result and fingerprint" {
     try std.testing.expectEqualStrings(first.problem_fingerprint, second.problem_fingerprint);
     try std.testing.expectEqualStrings(first.slots[0].slot_id.bytes, second.slots[0].slot_id.bytes);
     try std.testing.expectEqualStrings(first.slots[0].exercise_id.bytes, second.slots[0].exercise_id.bytes);
+
+    var baseline: [64]u8 = undefined;
+    @memcpy(&baseline, first.problem_fingerprint);
+    const pin_a = model.SlotExercise{ .slot_id = slot_a.id, .exercise_id = testId("b") };
+    const pin_b = model.SlotExercise{ .slot_id = slot_b.id, .exercise_id = testId("a") };
+    first_problem.constraints.slot_exercises = &.{ pin_a, pin_b };
+    second_problem.constraints.slot_exercises = &.{ pin_b, pin_a };
+    const pinned = (try solve(first_problem, .{}, &first_workspace)).resolved;
+    const reordered = (try solve(second_problem, .{}, &second_workspace)).resolved;
+    try std.testing.expect(!std.mem.eql(u8, &baseline, pinned.problem_fingerprint));
+    try std.testing.expectEqualStrings(pinned.problem_fingerprint, reordered.problem_fingerprint);
+    try std.testing.expectEqualStrings("b", findResolved(pinned.slots, slot_a.id).?.exercise_id.bytes);
 }
 
 test "adaptive policy selection requires a reset to swap and respects loading semantics" {
@@ -1829,4 +1887,62 @@ test "adaptive policy selection requires a reset to swap and respects loading se
     slot.progression.method.policy.config.setBudget = 1;
     const reduced = (try solve(problem, .{}, &workspace)).resolved;
     try std.testing.expect(!std.mem.eql(u8, &original, reduced.problem_fingerprint));
+}
+
+test "short session minimizes overrun without losing required work or assuming unknown work fits" {
+    const exercises = [_]training.Exercise{ .{ .id = testId("main") }, .{ .id = testId("extra") } };
+    const slots = [_]model.Slot{
+        .{ .id = testId("practice"), .selection = .{ .fixed = testId("main") }, .progression = testLane("a") },
+        .{ .id = testId("optional"), .presence = .optional, .selection = .{ .fixed = testId("extra") }, .progression = testLane("b") },
+    };
+    var problem = testProblem(&exercises, &slots);
+    problem.duration_estimates = &.{
+        .{ .slot_id = slots[0].id, .exercise_id = exercises[0].id, .minutes = 20 },
+        .{ .slot_id = slots[1].id, .exercise_id = exercises[1].id, .minutes = 10 },
+    };
+    var storage: FixedWorkspace = .{};
+    var workspace = try storage.workspace(problem, .{});
+    problem.constraints.short_session_minutes = 15;
+    const plan = (try solve(problem, .{}, &workspace)).resolved;
+    try std.testing.expectEqual(@as(usize, 1), plan.slots.len);
+    try std.testing.expectEqualStrings("practice", plan.slots[0].slot_id.bytes);
+    try validateResolvedPlan(problem, plan);
+    problem.constraints.short_session_minutes = 30;
+    try std.testing.expectEqual(@as(usize, 2), (try solve(problem, .{}, &workspace)).resolved.slots.len);
+    problem.duration_estimates = problem.duration_estimates[0..1];
+    try std.testing.expectEqual(@as(usize, 1), (try solve(problem, .{}, &workspace)).resolved.slots.len);
+    problem.constraints.short_session_minutes = 0;
+    try std.testing.expectError(error.InvalidProblem, solve(problem, .{}, &workspace));
+}
+
+test "goal constraints intersect exercise pins, equipment availability and lane compatibility" {
+    const exercises = [_]training.Exercise{
+        .{ .id = testId("a-unknown") },
+        .{ .id = testId("b-squat"), .knowledge = .{ .loadingMode = .bodyweight } },
+        .{ .id = testId("c-loaded"), .equipment_ids = &.{testId("barbell")} },
+    };
+    var slots = [_]model.Slot{.{
+        .id = testId("squat"),
+        .selection = .{ .adaptive = .{} },
+        .progression = testLane("lane"),
+    }};
+    var problem = testProblem(&exercises, &slots);
+    var storage: FixedWorkspace = .{};
+    var workspace = try storage.workspace(problem, .{});
+    problem.constraints.limited_equipment = true;
+    try std.testing.expect((try solve(problem, .{}, &workspace)) == .infeasible);
+    problem.constraints.available_equipment_ids = &.{testId("barbell")};
+    const loaded = (try solve(problem, .{}, &workspace)).resolved;
+    try std.testing.expectEqualStrings("c-loaded", loaded.slots[0].exercise_id.bytes);
+    problem.constraints.bodyweight_only = true;
+    try std.testing.expect((try solve(problem, .{}, &workspace)) == .infeasible);
+    slots[0].progression.method = .{ .policy = .{ .config = .{ .family = .rep_increment, .mode = .bodyweight } } };
+    const unloaded = (try solve(problem, .{}, &workspace)).resolved;
+    try std.testing.expectEqualStrings("b-squat", unloaded.slots[0].exercise_id.bytes);
+    try std.testing.expectEqual(@as(usize, 0), unloaded.slots[0].alternatives.len);
+    const pin = model.SlotExercise{ .slot_id = slots[0].id, .exercise_id = exercises[2].id };
+    problem.constraints.slot_exercises = &.{pin};
+    try std.testing.expect((try solve(problem, .{}, &workspace)) == .infeasible);
+    problem.constraints.slot_exercises = &.{ pin, pin };
+    try std.testing.expectError(error.InvalidProblem, solve(problem, .{}, &workspace));
 }

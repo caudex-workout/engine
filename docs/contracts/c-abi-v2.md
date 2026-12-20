@@ -58,6 +58,9 @@ point.
 evidence and optional proposal and rejection records. Selection and substitution
 accept host-approved records in `context.preferenceReview`.
 
+Adaptive `compose` supports [multiple goals](goals.md) with optional
+`goal_intent` on success and a structured `goal_conflict` result.
+
 `adaptVolume` takes an [adaptive-volume payload](../../schemas/adaptation/v1/adaptation.schema.json).
 Use payload version 1 and select one operation per call. The `observe` operation
 derives accounting and recovery, `prepare` joins exposure references to raw work,

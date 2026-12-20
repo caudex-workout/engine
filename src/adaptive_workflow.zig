@@ -1,5 +1,7 @@
 //! Portable, stateless facade for the same operations available to Zig hosts.
 //! A request owns no history cursor. The host supplies the window membership.
+const goals_policy = @import("programs/goals.zig");
+const profile = @import("athlete_profile.zig");
 const std = @import("std");
 const adaptation = @import("adaptation.zig");
 const capability = @import("capability.zig");
@@ -57,7 +59,10 @@ pub const ComposeRequest = struct {
     durations: []const hypertrophy.CandidateDurationEstimate = &.{},
     priorities: []const hypertrophy.MusclePriority = &.{},
     readiness_policy: composer.RecoveryCompositionPolicy = .{},
-    budget: composer.SetBudget,
+    budget: ?composer.SetBudget = null,
+    goals: ?profile.GoalSet = null,
+    goal_sources: ?profile.GoalSources = null,
+    goal_managed_slots: []const planning.Id = &.{},
     options: planning.SolveOptions = .{},
 };
 pub const Request = struct {
@@ -72,6 +77,7 @@ pub const Request = struct {
     },
 };
 pub const Session = struct {
+    goal_intent: ?goals_policy.Intent = null,
     constrained: bool,
     plan: planning.ResolvedSessionPlan,
     prescription: canonical.SessionRecommendation,
@@ -86,6 +92,7 @@ pub const Result = union(enum) {
     proposal: adaptation.Proposal,
     accepted: adaptation.State,
     session: Session,
+    goal_conflict: goals_policy.Conflict,
     volume_conflict: composer.VolumeConflict,
     unsatisfiable: planning.InfeasiblePlan,
     search_exhausted: planning.SearchExhausted,
@@ -231,7 +238,61 @@ fn prepare(arena: std.mem.Allocator, input: PrepareRequest) !adaptation.Inputs {
     return inputs;
 }
 
-fn compose(arena: std.mem.Allocator, input: ComposeRequest) !Result {
+// Validate actual sets after readiness, progression and volume adjustment.
+fn checkGoals(intent: *goals_policy.Intent, session: *const composer.OwnedSession) ?goals_policy.Conflict {
+    intent.optional_work_trimmed = session.plan.omitted_slots.len != 0;
+    if (intent.effective_target_minutes) |target| {
+        intent.time_outcome = if (session.plan.metrics.estimated_duration_minutes) |duration|
+            if (duration <= target) .met else .exceeded
+        else
+            .unknown;
+    }
+    for (intent.decisions) |decision| {
+        for (session.plan.slots, session.prescription.recommendation.exercises) |slot, exercise| {
+            if (!slot.slot_id.eql(decision.slot_id)) continue;
+            if (exercise.sets.len < decision.minimum_sets or exercise.sets.len > decision.maximum_sets)
+                return .{ .code = .prescription_bounds, .slot_id = slot.slot_id };
+            break;
+        } else if (decision.required) return .{ .code = .prescription_bounds, .slot_id = decision.slot_id };
+    }
+    return null;
+}
+
+fn compose(arena: std.mem.Allocator, request: ComposeRequest) !Result {
+    var input = request;
+    var intent: ?goals_policy.Intent = null;
+    if (input.goals) |goals| {
+        switch (try goals_policy.resolve(arena, goals, input.goal_sources, input.slots, input.constraints, input.goal_managed_slots)) {
+            .conflict => |v| return .{ .goal_conflict = v },
+            .resolved => |v| {
+                input.slots = v.slots;
+                input.constraints = v.constraints;
+                if (input.budget) |*budget| {
+                    if (!budget.valid()) return .{ .invalid = "InvalidSetBudget" };
+                    for (v.intent.decisions, v.slots) |r, slot| {
+                        if (!r.slot_id.eql(budget.slot_id)) continue;
+                        const low = @max(budget.minimum_sets, r.minimum_sets);
+                        const high = @min(budget.maximum_sets, r.maximum_sets);
+                        if (slot.progression.method == .policy) {
+                            const lane = slot.progression.method.policy;
+                            const count = @import("progression/policy.zig").setCount(lane.config, lane.state);
+                            if (count < low) return .{ .goal_conflict = .{
+                                .code = .incompatible_sets,
+                                .slot_id = budget.slot_id,
+                            } };
+                        }
+                        if (low > high) return .{ .goal_conflict = .{
+                            .code = .incompatible_sets,
+                            .slot_id = budget.slot_id,
+                        } };
+                        budget.minimum_sets = @intCast(low);
+                        budget.maximum_sets = @intCast(high);
+                    }
+                }
+                intent = v.intent;
+            },
+        }
+    } else if (input.goal_sources != null or input.goal_managed_slots.len != 0) return error.MissingGoals;
     var snapshot = input.snapshot;
     if (snapshot.targets.len > volume.max_muscles) return error.TooManyVolumeTargets;
     const policy = try hypertrophy.resolveVolumeTargets(.{
@@ -278,15 +339,21 @@ fn compose(arena: std.mem.Allocator, input: ComposeRequest) !Result {
         .volume_conflict => |v| .{ .volume_conflict = v },
         .volume_policy_mismatch => error.VolumePolicyMismatch,
         .composition => |result| switch (result) {
-            .successful, .constrained => |s| .{ .session = .{
-                .plan = s.plan,
-                .constrained = result == .constrained,
-                .prescription = s.prescription.recommendation,
-                .explanations = s.prescription.explanations,
-                .realization = s.realization,
-                .volume = facts.volume,
-                .recovery = facts.recovery,
-            } },
+            .successful, .constrained => |s| blk: {
+                if (intent) |*resolved| {
+                    if (checkGoals(resolved, &s)) |failure| return .{ .goal_conflict = failure };
+                }
+                break :blk .{ .session = .{
+                    .goal_intent = intent,
+                    .plan = s.plan,
+                    .constrained = result == .constrained,
+                    .prescription = s.prescription.recommendation,
+                    .explanations = s.prescription.explanations,
+                    .realization = s.realization,
+                    .volume = facts.volume,
+                    .recovery = facts.recovery,
+                } };
+            },
             .invalid => |v| .{ .invalid = v.code },
             .unsatisfiable => |v| .{ .unsatisfiable = v.failure },
             .search_exhausted => |v| .{ .search_exhausted = v.failure },
@@ -393,4 +460,61 @@ test "unprescribed extra workout contributes once to the accepted window on repl
         .version = 1,
         .operation = .{ .observe = snapshot },
     }));
+}
+
+test "same athlete receives different goal prescriptions and retains practice and maintenance" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const id = training.Id.parse;
+    const squat = try id("squat");
+    const arms = try id("arms");
+    const method = @import("progression/root.zig").Method{ .policy = .{ .config = .{
+        .family = .rep_target,
+        .initialLoad = .{ .amount = "40", .unit = "kg" },
+        .loadIncrement = .{ .amount = "2", .unit = "kg" },
+    } } };
+    var request = ComposeRequest{
+        .origin = .{
+            .definition_id = try id("program"),
+            .definition_version = 1,
+            .definition_fingerprint = "fixture",
+            .instance_id = try id("same-athlete"),
+            .occurrence_id = try id("today"),
+            .block_id = try id("block"),
+            .role_id = try id("full"),
+            .planning_state_revision = 1,
+        },
+        .window = 1,
+        .slots = &.{
+            .{ .id = squat, .selection = .{ .fixed = squat }, .progression = .{ .state_id = squat, .method = method } },
+            .{ .id = arms, .presence = .optional, .selection = .{ .fixed = arms }, .progression = .{ .state_id = arms, .method = method } },
+        },
+        .snapshot = .{ .as_of = try training.Timestamp.parse("2026-01-01T12:00:00Z"), .catalog = .{ .exercises = &.{ .{ .id = squat }, .{ .id = arms } } } },
+        .goal_managed_slots = &.{ squat, arms },
+        .goals = .{ .primary = .{ .family = .hypertrophy }, .requirements = &.{
+            .{ .slot_id = "squat", .kind = .priority },
+        } },
+    };
+    const growth = (try compose(arena.allocator(), request)).session;
+    try t.expectEqual(5, growth.prescription.exercises[0].sets.len);
+    try t.expectEqual(4, growth.prescription.exercises[1].sets.len);
+    try t.expectEqual(10, growth.plan.slots[0].progression.method.policy.config.target);
+    request.goals = .{ .primary = .{ .family = .powerlifting_practice }, .requirements = &.{
+        .{ .slot_id = "squat", .kind = .practice, .exercise_id = "squat" },
+        .{ .slot_id = "arms", .kind = .maintenance, .minimum_sets = 2 },
+    } };
+    const practice = (try compose(arena.allocator(), request)).session;
+    for (practice.plan.slots, practice.prescription.exercises) |slot, exercise| {
+        if (slot.slot_id.eql(squat)) {
+            try t.expectEqual(3, slot.progression.method.policy.config.target);
+            try t.expectEqual(5, exercise.sets.len);
+        } else try t.expectEqual(2, exercise.sets.len);
+    }
+    try t.expectEqual(2, practice.plan.workload.required_slot_count);
+    request.constraints.maximum_exercises = 1;
+    try t.expectEqual(.mandatory_capacity, (try compose(arena.allocator(), request)).goal_conflict.code);
+    request.constraints = .{};
+    request.goal_managed_slots = &.{squat};
+    try t.expectEqual(.prescription_bounds, (try compose(arena.allocator(), request)).goal_conflict.code);
 }

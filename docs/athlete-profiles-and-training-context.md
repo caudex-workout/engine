@@ -100,6 +100,58 @@ profile and context in `athleteProfile` and `trainingContext` on a canonical
 recommendation/program request. Recommendation provenance captures the
 resolved training context needed for explanation and replay.
 
+## Combining goals in adaptive planning
+
+Use a primary outcome and optional weighted secondary outcomes. The built-in
+training goals are `hypertrophy`, `strength`, `powerlifting-practice`,
+`general-fitness`, and `muscular-endurance`. The sum of supplied outcome
+weights cannot exceed 1000. Body composition is descriptive context. A
+workout prescription cannot determine whether someone loses body fat.
+
+Use `equipmentMode` to constrain exercise eligibility independently of the
+outcome. Choose `bodyweight_only`, `limited_equipment`, or `unrestricted` and
+supply the actual inventory and restrictions to the planner. The legacy
+`limited-equipment` goal ID remains readable. Use `targetMinutes` for a time
+objective and the session's hard maximum for a strict limit.
+
+Each goal field uses the most specific supplied value, from profile through
+program and session to explicit request. A nonempty secondary list replaces
+the earlier list. Promoting an inherited secondary to primary removes it from
+the secondary list. Slot requirements accumulate across all four layers.
+Up to 128 secondary goals and 128 combined requirements are supported.
+Each requirement names an authored slot and can specify an exercise,
+positive set bounds, and a positive weight. Minimum sets and weight each
+default to one. The resolver preserves conflicting requirements so the planner
+can report which slot is infeasible.
+
+```ts
+import { resolveTrainingContext, toAdaptiveGoals } from "@caudex-workout/engine";
+
+const context = resolveTrainingContext(
+  {
+    id: "athlete-1",
+    goals: {
+      primary: { id: "powerlifting-practice" },
+      secondary: [{ id: "strength", weight: 2 }],
+      requirements: [{ slotId: "arms", kind: "maintenance", minimumSets: 2 }],
+    },
+  },
+  { goals: { targetMinutes: 30 } },
+  { goals: { requirements: [
+    { slotId: "squat", kind: "practice", exerciseId: "back-squat" },
+  ] } },
+);
+const intent = toAdaptiveGoals(context);
+```
+
+Spread `...intent` into the adaptive `compose` request alongside the authored
+slots and `goal_managed_slots`. The helper translates field names and goal
+IDs, including custom IDs. Supply equipment, restrictions and hard limits
+through the usual planning inputs. The projection carries goal intent only.
+`goalSources.requirements` identifies the source of each requirement at the
+same array index. Legacy canonical recommendations without the new goal
+fields omit `goalSources` to preserve their serialized fingerprints.
+
 ## Locations and equipment
 
 A `TrainingLocation` is a reusable equipment inventory, not a physical address.
@@ -164,8 +216,9 @@ implicit profile edits.
 
 ## Current scope
 
-This substrate intentionally does not optimize the workout around time,
-readiness, priorities, or goals yet. It does not implement adaptive composition,
-weekly volume, recovery, mesocycles, schedule adaptation, behavioral learning,
-capability aggregation, medical assessment, accounts, or wearables. Those
-features can consume the resolved context in later work.
+Context resolution supplies an explicit snapshot. The adaptive composer
+applies goal policies when given that intent. Passing a profile to a legacy
+recommendation alone does not opt an authored slot into goal management.
+The legacy externally loaded session and fixed-session endpoints reject
+`bodyweight_only`, `limited_equipment`, and mandatory practice or maintenance
+requirements as invalid requests. Use adaptive composition for these inputs.

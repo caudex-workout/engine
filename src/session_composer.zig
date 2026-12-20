@@ -327,6 +327,12 @@ pub const SetBudget = struct {
     minimum_sets: u8,
     maximum_sets: u8,
     minutes_per_set: u16,
+
+    pub fn valid(self: SetBudget) bool {
+        return self.minimum_sets > 0 and self.maximum_sets <= 64 and
+            self.minimum_sets <= self.maximum_sets and self.minutes_per_set > 0 and
+            self.maximum_sets - self.minimum_sets < max_budget_trials;
+    }
 };
 
 pub const CompositionEvidence = struct {
@@ -720,9 +726,7 @@ const Trials = struct {
     fn init(source: program_intent.PlannedSessionIntent, session_policy: hypertrophy.SessionPolicy, budget: SetBudget) !Trials {
         if (source.slots.len > planning.solver.max_slots or
             session_policy.duration_estimates.len > hypertrophy.max_duration_estimates or
-            budget.minimum_sets == 0 or budget.maximum_sets > 64 or
-            budget.minimum_sets > budget.maximum_sets or budget.minutes_per_set == 0 or
-            budget.maximum_sets - budget.minimum_sets >= max_budget_trials)
+            !budget.valid())
             return error.InvalidSetBudget;
         for (source.slots, 0..) |slot, i| {
             if (!slot.id.eql(budget.slot_id)) continue;

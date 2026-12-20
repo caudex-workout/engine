@@ -74,6 +74,7 @@ pub fn build(
 ) BuildError!model.PlanningProblem {
     try validateIntent(intent);
     try validateContext(context);
+    solver.validateGoalConstraints(intent.slots, context.constraints) catch return error.InvalidConstraints;
     try validatePhaseVolume(intent, context);
     if (policy != null and intent.strategy != .adaptive_hypertrophy)
         return error.PolicyForNonAdaptiveIntent;

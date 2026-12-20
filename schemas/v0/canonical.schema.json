@@ -251,7 +251,31 @@
       },
       "additionalProperties": false
     },
-    "goalSet": { "type": "object", "properties": { "primary": { "$ref": "#/$defs/goal" }, "secondary": { "type": "array", "items": { "$ref": "#/$defs/goal" } }, "bodyCompositionObjective": { "type": "string" } }, "additionalProperties": false },
+    "goalSet": {
+      "type": "object",
+      "properties": {
+        "primary": { "$ref": "#/$defs/goal" },
+        "secondary": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/goal" } },
+        "bodyCompositionObjective": { "type": "string" },
+        "equipmentMode": { "enum": ["unrestricted", "bodyweight_only", "limited_equipment"] },
+        "targetMinutes": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "requirements": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/goalRequirement" } }
+      },
+      "additionalProperties": false
+    },
+    "goalRequirement": {
+      "type": "object",
+      "required": ["slotId", "kind"],
+      "properties": {
+        "slotId": { "$ref": "#/$defs/identifier" },
+        "kind": { "enum": ["priority", "maintenance", "practice"] },
+        "minimumSets": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 1 },
+        "maximumSets": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "exerciseId": { "$ref": "#/$defs/identifier" },
+        "weight": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 1 }
+      },
+      "additionalProperties": false
+    },
     "goal": { "type": "object", "required": ["id"], "properties": { "id": { "$ref": "#/$defs/identifier" }, "weight": { "type": "integer", "minimum": 0, "maximum": 1000 } }, "additionalProperties": false },
     "experience": { "type": "object", "properties": { "resistanceTraining": { "enum": ["novice", "intermediate", "advanced"] }, "consistentMonths": { "type": "integer", "minimum": 0, "maximum": 65535 }, "technicalLiftFamiliarity": { "enum": ["unfamiliar", "learning", "familiar", "proficient"] }, "exercises": { "type": "array", "items": { "type": "object", "required": ["exerciseId", "familiarity"], "properties": { "exerciseId": { "$ref": "#/$defs/identifier" }, "familiarity": { "enum": ["unfamiliar", "learning", "familiar", "proficient"] } }, "additionalProperties": false } } }, "additionalProperties": false },
     "schedulePreference": { "type": "object", "properties": { "preferredSessionsPerWeek": { "type": "integer", "minimum": 0, "maximum": 7 }, "minimumSessionsPerWeek": { "type": "integer", "minimum": 0, "maximum": 7 }, "maximumSessionsPerWeek": { "type": "integer", "minimum": 0, "maximum": 7 }, "preferredDays": { "type": "array", "items": { "enum": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] }, "uniqueItems": true }, "cadence": { "enum": ["unspecified", "fixed_weekdays", "rolling"] }, "preferRestBetweenSessions": { "type": "boolean" } }, "additionalProperties": false },

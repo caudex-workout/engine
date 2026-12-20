@@ -26,7 +26,30 @@ pub const Goal = struct {
     weight: ?u16 = null,
 };
 
+pub const GoalSources = struct {
+    primary: Source = .engine_default,
+    secondary: Source = .engine_default,
+    body_composition_objective: Source = .engine_default,
+    equipment_mode: Source = .engine_default,
+    target_minutes: Source = .engine_default,
+    requirements: []const Source = &.{},
+};
+
+pub const EquipmentMode = enum { unrestricted, bodyweight_only, limited_equipment };
+pub const GoalRequirementKind = enum { priority, maintenance, practice };
+pub const GoalRequirement = struct {
+    slot_id: []const u8,
+    kind: GoalRequirementKind,
+    minimum_sets: u16 = 1,
+    maximum_sets: ?u16 = null,
+    exercise_id: ?[]const u8 = null,
+    weight: u16 = 1,
+};
+
 pub const GoalSet = struct {
+    equipment_mode: ?EquipmentMode = null,
+    target_minutes: ?u16 = null,
+    requirements: []const GoalRequirement = &.{},
     primary: ?Goal = null,
     secondary: []const Goal = &.{},
     body_composition_objective: ?[]const u8 = null,
@@ -194,6 +217,7 @@ pub const Resolved = struct {
     athlete_profile_revision: u64,
     athlete_profile_fingerprint: []const u8,
     goals: GoalSet,
+    goal_sources: GoalSources = .{},
     experience: Experience,
     schedule: SchedulePreference,
     preferred_duration: DurationPreference,
@@ -252,17 +276,14 @@ pub fn resolve(
     const required = try sourceExercises(allocator, profile.exercise_preferences, program.required_exercise_ids, session.required_exercise_ids, request.required_exercise_ids);
     const excluded = try sourceExcluded(allocator, profile.exercise_preferences, program.excluded_exercise_ids, session.excluded_exercise_ids, request.excluded_exercise_ids);
     const fingerprint = try profileFingerprint(allocator, profile);
-    const resolved_goals = GoalSet{
-        .primary = request.goals.primary orelse session.goals.primary orelse program.goals.primary orelse profile.goals.primary,
-        .secondary = if (request.goals.secondary.len != 0) request.goals.secondary else if (session.goals.secondary.len != 0) session.goals.secondary else if (program.goals.secondary.len != 0) program.goals.secondary else profile.goals.secondary,
-        .body_composition_objective = request.goals.body_composition_objective orelse session.goals.body_composition_objective orelse program.goals.body_composition_objective orelse profile.goals.body_composition_objective,
-    };
+    const resolved_goals = try resolveGoals(allocator, profile.goals, program.goals, session.goals, request.goals);
     const session_limit = request.hard_maximum_minutes orelse request.available_minutes orelse session.hard_maximum_minutes orelse session.available_minutes;
     return .{ .arena = arena, .value = .{
         .athlete_profile_id = profile.id,
         .athlete_profile_revision = profile.revision,
         .athlete_profile_fingerprint = fingerprint,
-        .goals = resolved_goals,
+        .goals = resolved_goals.goals,
+        .goal_sources = resolved_goals.sources,
         .experience = profile.experience,
         .schedule = profile.schedule,
         .preferred_duration = profile.duration,
@@ -288,6 +309,7 @@ pub fn validate(profile: AthleteProfile, program: ProgramContext, session: Conte
     validateSchedule(profile.schedule, storage, &count) catch return error.IssueBufferFull;
     validateDuration(profile.duration, "/profile/duration", storage, &count) catch return error.IssueBufferFull;
     validateGoals(profile.goals, "/profile/goals", storage, &count) catch return error.IssueBufferFull;
+    try validateGoals(program.goals, "/program/goals", storage, &count);
     try validateUniqueLocations(profile.locations, storage, &count);
     try validatePreferences(profile.exercise_preferences, "/profile/exercisePreferences", storage, &count);
     try validatePriorities(profile.muscle_priorities, "/profile/musclePriorities", storage, &count);
@@ -295,6 +317,14 @@ pub fn validate(profile: AthleteProfile, program: ProgramContext, session: Conte
     try validateObservations(profile.capability_observations, storage, &count);
     try validateContext(profile, program, session, "/session", storage, &count);
     try validateContext(profile, program, request, "/request", storage, &count);
+    if (count == 0) {
+        const layers = [4]GoalSet{ profile.goals, program.goals, session.goals, request.goals };
+        var secondary: [max_items]Goal = undefined;
+        const merged = goalOverrides(layers, &secondary);
+        try validateGoals(merged.goals, "/goals", storage, &count);
+        if (requirementCount(layers) > max_items)
+            try addIssue(storage, &count, "profile.goal_limit", "/goals/requirements", "Too many combined goal requirements.");
+    }
     try validateCrossLayerConflicts(profile, program, session, request, storage, &count);
     return storage[0..count];
 }
@@ -320,10 +350,92 @@ fn validateDuration(value: DurationPreference, path: []const u8, storage: []Issu
         try addIssue(storage, count, "profile.duration_invalid", path, "Duration minimum, preference, maximum, and hard maximum are contradictory.");
 }
 
+const goal_layers = [4]Source{ .athlete_profile, .program, .session, .explicit_request };
+const ResolvedGoals = struct { goals: GoalSet = .{}, sources: GoalSources = .{} };
+
+fn goalOverrides(layers: [4]GoalSet, secondary: []Goal) ResolvedGoals {
+    var result: ResolvedGoals = .{};
+    for (layers, goal_layers) |layer, source| {
+        inline for (.{ "primary", "body_composition_objective", "equipment_mode", "target_minutes" }) |field| {
+            if (@field(layer, field)) |value| {
+                @field(result.goals, field) = value;
+                @field(result.sources, field) = source;
+            }
+        }
+        if (layer.secondary.len != 0) {
+            result.goals.secondary = layer.secondary;
+            result.sources.secondary = source;
+        }
+    }
+    // A more specific primary can promote an inherited secondary.
+    if (@intFromEnum(result.sources.primary) > @intFromEnum(result.sources.secondary)) {
+        var count: usize = 0;
+        for (result.goals.secondary) |item| {
+            if (goalEqual(result.goals.primary.?, item)) continue;
+            secondary[count] = item;
+            count += 1;
+        }
+        result.goals.secondary = secondary[0..count];
+    }
+    return result;
+}
+
+fn requirementCount(layers: [4]GoalSet) usize {
+    var count: usize = 0;
+    for (layers) |layer| count +|= layer.requirements.len;
+    return count;
+}
+
+// Requirements accumulate across layers so a session priority cannot erase practice.
+fn resolveGoals(allocator: std.mem.Allocator, profile: GoalSet, program: GoalSet, session: GoalSet, request: GoalSet) !ResolvedGoals {
+    const layers = [4]GoalSet{ profile, program, session, request };
+    var secondary: [max_items]Goal = undefined;
+    var result = goalOverrides(layers, &secondary);
+    result.goals.secondary = try allocator.dupe(Goal, result.goals.secondary);
+    const count = requirementCount(layers);
+    const items = try allocator.alloc(GoalRequirement, count);
+    const sources = try allocator.alloc(Source, count);
+    var cursor: usize = 0;
+    for (layers, goal_layers) |layer, source| {
+        const end = cursor + layer.requirements.len;
+        @memcpy(items[cursor..end], layer.requirements);
+        @memset(sources[cursor..end], source);
+        cursor = end;
+    }
+    result.goals.requirements = items;
+    result.sources.requirements = sources;
+    return result;
+}
+
+pub fn validGoals(value: GoalSet) bool {
+    var issues: [1]Issue = undefined;
+    var count: usize = 0;
+    validateGoals(value, "/goals", &issues, &count) catch return false;
+    return count == 0;
+}
+
+fn validGoalId(id: []const u8) bool {
+    _ = primitives.Id.parse(id) catch return false;
+    return true;
+}
+
 fn validateGoals(value: GoalSet, path: []const u8, storage: []Issue, count: *usize) error{IssueBufferFull}!void {
+    if (value.secondary.len > max_items or value.requirements.len > max_items)
+        return addIssue(storage, count, "profile.goal_limit", path, "Too many secondary goals or slot requirements.");
+    if (value.target_minutes == 0)
+        try addIssue(storage, count, "profile.goal_time_invalid", path, "A time objective must be positive.");
+    for (value.requirements) |item| {
+        if (!validGoalId(item.slot_id) or (item.exercise_id != null and !validGoalId(item.exercise_id.?)) or
+            item.minimum_sets == 0 or item.minimum_sets > (item.maximum_sets orelse std.math.maxInt(u16)) or item.weight == 0)
+            try addIssue(storage, count, "profile.goal_requirement_invalid", path, "Requirements need valid IDs, positive weights and ordered positive set bounds.");
+    }
+    if (value.primary) |goal| if (goal.family == .custom and !validGoalId(goal.family.custom))
+        try addIssue(storage, count, "profile.goal_id_invalid", path, "A valid goal ID is required.");
     var total: u32 = if (value.primary) |goal| goal.weight orelse 0 else 0;
     for (value.secondary, 0..) |goal, index| {
-        total = std.math.add(u32, total, goal.weight orelse 0) catch std.math.maxInt(u32);
+        if (goal.family == .custom and !validGoalId(goal.family.custom))
+            return addIssue(storage, count, "profile.goal_id_invalid", path, "A valid goal ID is required.");
+        total += goal.weight orelse 0;
         for (value.secondary[0..index]) |prior| if (goalEqual(goal, prior))
             try addIssue(storage, count, "profile.goal_duplicate", path, "Goal families must be unique within a goal set.");
         if (value.primary) |primary| if (goalEqual(goal, primary))
@@ -566,4 +678,79 @@ test "missing optional profile observations remain unknown" {
     try std.testing.expectEqual(@as(?ExperienceCategory, null), resolved.value.experience.resistance_training);
     try std.testing.expectEqual(@as(?u8, null), resolved.value.schedule.preferred_sessions_per_week);
     try std.testing.expectEqual(@as(usize, 0), resolved.value.readiness.len);
+}
+
+test "goal overrides preserve every layer's requirements and provenance" {
+    var resolved = try resolve(std.testing.allocator, .{
+        .id = "athlete",
+        .goals = .{
+            .primary = .{ .family = .hypertrophy },
+            .target_minutes = 60,
+            .requirements = &.{.{ .slot_id = "arms", .kind = .maintenance, .minimum_sets = 2 }},
+        },
+    }, .{ .goals = .{
+        .primary = .{ .family = .powerlifting_practice },
+        .requirements = &.{.{ .slot_id = "squat", .kind = .practice, .exercise_id = "back-squat" }},
+    } }, .{ .goals = .{
+        .equipment_mode = .bodyweight_only,
+        .target_minutes = 30,
+    } }, .{ .goals = .{
+        .target_minutes = 20,
+        .requirements = &.{.{ .slot_id = "row", .kind = .priority }},
+    } });
+    defer resolved.deinit();
+    const goals = resolved.value.goals;
+    const sources = resolved.value.goal_sources;
+    try std.testing.expect(goals.primary.?.family == .powerlifting_practice);
+    try std.testing.expectEqual(Source.program, sources.primary);
+    try std.testing.expectEqual(EquipmentMode.bodyweight_only, goals.equipment_mode.?);
+    try std.testing.expectEqual(Source.session, sources.equipment_mode);
+    try std.testing.expectEqual(20, goals.target_minutes.?);
+    try std.testing.expectEqual(Source.explicit_request, sources.target_minutes);
+    try std.testing.expectEqualSlices(Source, &.{ .athlete_profile, .program, .explicit_request }, sources.requirements);
+    try std.testing.expectEqual(2, goals.requirements[0].minimum_sets);
+    try std.testing.expectEqualStrings("back-squat", goals.requirements[1].exercise_id.?);
+    try std.testing.expectEqual(GoalRequirementKind.priority, goals.requirements[2].kind);
+}
+
+test "goal limits apply to each input and the combined snapshot" {
+    const item = GoalRequirement{ .slot_id = "squat", .kind = .practice };
+    const items = [_]GoalRequirement{item} ** (max_items + 1);
+    try std.testing.expect(validGoals(.{ .requirements = items[0 .. max_items - 1] }));
+    try std.testing.expect(validGoals(.{ .requirements = items[0..max_items] }));
+    try std.testing.expect(!validGoals(.{ .requirements = &items }));
+    var issues: [2]Issue = undefined;
+    const found = try validate(.{ .id = "athlete", .goals = .{ .requirements = items[0..max_items] } }, .{
+        .goals = .{ .requirements = &.{item} },
+    }, .{}, .{}, &issues);
+    try std.testing.expectEqualStrings("profile.goal_limit", found[0].code);
+
+    var ids: [max_items + 1][4]u8 = undefined;
+    var goals: [max_items + 1]Goal = undefined;
+    for (&goals, &ids, 0..) |*goal, *id, i| {
+        goal.* = .{ .family = .{ .custom = try std.fmt.bufPrint(id, "g{d}", .{i}) } };
+    }
+    try std.testing.expect(validGoals(.{ .secondary = goals[0 .. max_items - 1] }));
+    try std.testing.expect(validGoals(.{ .secondary = goals[0..max_items] }));
+    try std.testing.expect(!validGoals(.{ .secondary = &goals }));
+    try std.testing.expect(!validGoals(.{ .target_minutes = 0 }));
+    try std.testing.expect(!validGoals(.{ .requirements = &.{.{ .slot_id = "", .kind = .practice }} }));
+    try std.testing.expect(!validGoals(.{ .requirements = &.{.{ .slot_id = "squat", .kind = .priority, .weight = 0 }} }));
+    try std.testing.expect(!validGoals(.{ .requirements = &.{.{
+        .slot_id = "arms",
+        .kind = .maintenance,
+        .minimum_sets = 2,
+        .maximum_sets = 1,
+    }} }));
+}
+
+test "a session can promote an inherited secondary to primary" {
+    var resolved = try resolve(std.testing.allocator, .{ .id = "athlete", .goals = .{
+        .primary = .{ .family = .hypertrophy },
+        .secondary = &.{ .{ .family = .strength }, .{ .family = .general_fitness } },
+    } }, .{}, .{ .goals = .{ .primary = .{ .family = .strength } } }, .{});
+    defer resolved.deinit();
+    try std.testing.expectEqual(1, resolved.value.goals.secondary.len);
+    try std.testing.expect(resolved.value.goals.secondary[0].family == .general_fitness);
+    try std.testing.expect(!validGoals(.{ .primary = .{ .family = .strength }, .secondary = &.{.{ .family = .strength }} }));
 }

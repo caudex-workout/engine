@@ -62,7 +62,15 @@ pub const UnknownDurationPolicy = enum {
     reject,
 };
 
+/// Intersects a slot's existing universe, requirements and progression lane.
+pub const SlotExercise = struct { slot_id: Id, exercise_id: Id };
+
 pub const SessionConstraints = struct {
+    bodyweight_only: bool = false,
+    limited_equipment: bool = false,
+    slot_exercises: []const SlotExercise = &.{},
+    /// Soft ceiling. Required work may exceed it.
+    short_session_minutes: ?u16 = null,
     available_equipment_ids: []const Id = &.{},
     required_exercise_ids: []const Id = &.{},
     excluded_exercise_ids: []const Id = &.{},

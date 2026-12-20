@@ -1,5 +1,6 @@
 //! Program lifecycle and composition intent.
 
+pub const goals = @import("goals.zig");
 pub const preferences = @import("preferences.zig");
 pub const plateaus = @import("plateaus.zig");
 pub const schedule = @import("schedule.zig");
