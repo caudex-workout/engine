@@ -960,13 +960,263 @@ export interface AdaptiveCapabilityRequest {
   accept_reference?: boolean;
 }
 
+export type AdaptiveProgramsCatalogPreset = "full_body_2" | "full_body_3" | "full_body_4" | "upper_lower" | "push_pull_legs" | "hypertrophy_specialization" | "adaptive_hypertrophy" | "rolling_recovered" | "novice_linear" | "intermediate_strength_hypertrophy" | "powerlifting";
+
+export type AdaptiveProgramsCatalogEquipment = "barbell" | "dumbbell" | "home_gym" | "machine" | "travel";
+
+export interface AdaptiveProgramsLibrarySelection {
+  id: AdaptiveProgramsCatalogPreset;
+  version?: number;
+  equipment?: AdaptiveProgramsCatalogEquipment | null;
+}
+
+export interface AdaptiveProgramsLibraryAccessory {
+  role_id: AdaptivePrimitivesId;
+  exercise_id: AdaptivePrimitivesId;
+}
+
+export interface AdaptiveProgramsLibraryInstantiate {
+  selection: AdaptiveProgramsLibrarySelection;
+  instance_id: AdaptivePrimitivesId;
+  athlete_id: AdaptivePrimitivesId;
+  available_equipment_ids: Array<AdaptivePrimitivesId>;
+  history?: AdaptiveTrainingHistorySnapshot;
+  accessory?: AdaptiveProgramsLibraryAccessory | null;
+  minutes?: number | null;
+}
+
+export type AdaptivePlanningProblemStrategy = "fixed" | "adaptive_hypertrophy";
+
+export interface AdaptiveProgramsMesocycleAssignment {
+  lane_id: AdaptivePrimitivesId;
+  replacement?: AdaptiveProgressionRootLane | null;
+  set_ceiling?: number | null;
+  rir?: number | null;
+  rpe?: number | null;
+  load_percentage?: number | null;
+}
+
+export interface AdaptiveProgramsMesocycleTargets {
+  volume_targets?: Array<AdaptiveVolumeTarget>;
+  assignments?: Array<AdaptiveProgramsMesocycleAssignment>;
+}
+
+export interface AdaptiveProgramsMesocycleStep {
+  start: number;
+  phase: AdaptiveProgramsMesocyclePhase;
+  targets: AdaptiveProgramsMesocycleTargets;
+}
+
+export interface AdaptiveProgramsMesocyclePolicy {
+  version?: number;
+  position?: AdaptiveProgramsMesocyclePosition;
+  steps: Array<AdaptiveProgramsMesocycleStep>;
+  scheduled_at?: number | null;
+  deload?: AdaptiveProgramsMesocycleTargets | null;
+  allow_early?: boolean;
+  modified?: AdaptiveProgramsMesocycleTargets | null;
+}
+
+export type AdaptiveProgramsDefinitionLength =
+  | { completed_occurrences: number }
+  | { completed_microcycles: number }
+  | { calendar_weeks: number }
+  | { explicit_end_date: string }
+  | { manual: Record<string, never> };
+
+export interface AdaptiveProgramsDefinitionFrequencyTarget {
+  sessions: number;
+  days: number;
+}
+
+export interface AdaptiveProgramsDefinitionScheduleRotation {
+  role_ids: Array<AdaptivePrimitivesId>;
+  frequency?: AdaptiveProgramsDefinitionFrequencyTarget | null;
+}
+
+export type AdaptiveProgramsDefinitionWeekday = "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
+
+export interface AdaptiveProgramsDefinitionWeekdayEntry {
+  weekday: AdaptiveProgramsDefinitionWeekday;
+  role_id: AdaptivePrimitivesId;
+}
+
+export interface AdaptiveProgramsDefinitionScheduleFixedWeekdays {
+  entries: Array<AdaptiveProgramsDefinitionWeekdayEntry>;
+}
+
+export interface AdaptiveProgramsDefinitionScheduleFrequencyTargeted {
+  role_ids: Array<AdaptivePrimitivesId>;
+  target: AdaptiveProgramsDefinitionFrequencyTarget;
+}
+
+export interface AdaptiveProgramsDefinitionDatedEntry {
+  local_date: string;
+  role_id: AdaptivePrimitivesId;
+}
+
+export interface AdaptiveProgramsDefinitionScheduleExplicitDates {
+  entries: Array<AdaptiveProgramsDefinitionDatedEntry>;
+}
+
+export interface AdaptiveProgramsDefinitionScheduleHybrid {
+  role_ids: Array<AdaptivePrimitivesId>;
+  target: AdaptiveProgramsDefinitionFrequencyTarget;
+  preferred_weekdays?: Array<AdaptiveProgramsDefinitionWeekday>;
+}
+
+export type AdaptiveProgramsDefinitionSchedule =
+  | { rotation: AdaptiveProgramsDefinitionScheduleRotation }
+  | { fixed_weekdays: AdaptiveProgramsDefinitionScheduleFixedWeekdays }
+  | { frequency_targeted: AdaptiveProgramsDefinitionScheduleFrequencyTargeted }
+  | { explicit_dates: AdaptiveProgramsDefinitionScheduleExplicitDates }
+  | { hybrid: AdaptiveProgramsDefinitionScheduleHybrid };
+
+export interface AdaptiveProgramsDefinitionItem {
+  id: AdaptivePrimitivesId;
+  presence?: AdaptivePlanningProblemPresence;
+  selection: AdaptivePlanningProblemSelection;
+  progression?: AdaptiveProgressionRootLane | null;
+  ordering?: AdaptivePlanningProblemOrdering;
+}
+
+export interface AdaptiveConditioningZone {
+  min_bpm: number;
+  max_bpm: number;
+}
+
+export interface AdaptiveConditioningTarget {
+  seconds: number;
+  meters?: number | null;
+  seconds_per_km?: number | null;
+  watts?: number | null;
+  zone?: AdaptiveConditioningZone | null;
+}
+
+export interface AdaptiveConditioningPrescription {
+  warmup?: AdaptiveConditioningTarget | null;
+  repetitions?: number;
+  work: AdaptiveConditioningTarget;
+  recovery?: AdaptiveConditioningTarget | null;
+  cooldown?: AdaptiveConditioningTarget | null;
+}
+
+export type AdaptiveConditioningOptionsSequence = "before_strength" | "after_strength" | "protect_priority";
+
+export interface AdaptiveConditioningOptions {
+  prescription: AdaptiveConditioningPrescription;
+  sequence?: AdaptiveConditioningOptionsSequence;
+  priority_lift?: AdaptivePrimitivesId | null;
+}
+
+export interface AdaptiveProgramsDefinitionRole {
+  id: AdaptivePrimitivesId;
+  name: string;
+  purpose?: string | null;
+  items: Array<AdaptiveProgramsDefinitionItem>;
+  conditioning?: AdaptiveConditioningOptions | null;
+  default_progression?: AdaptiveProgressionRootLane | null;
+  expected_duration_minutes?: number | null;
+}
+
+export interface AdaptiveProgramsDefinitionProgramBlockDefinition {
+  id: AdaptivePrimitivesId;
+  name: string;
+  phase?: AdaptiveProgramsMesocyclePhase;
+  mesocycle?: AdaptiveProgramsMesocyclePolicy | null;
+  phase_semantic?: string | null;
+  length: AdaptiveProgramsDefinitionLength;
+  schedule: AdaptiveProgramsDefinitionSchedule;
+  roles: Array<AdaptiveProgramsDefinitionRole>;
+  default_progression?: AdaptiveProgressionRootLane | null;
+  next_block_id?: AdaptivePrimitivesId | null;
+}
+
+export interface AdaptiveProgramsDefinitionProgramDefinition {
+  schema_version?: number;
+  id: AdaptivePrimitivesId;
+  version: number;
+  display_name: string;
+  description?: string | null;
+  fingerprint: string;
+  source?: string | null;
+  strategy?: AdaptivePlanningProblemStrategy;
+  blocks: Array<AdaptiveProgramsDefinitionProgramBlockDefinition>;
+}
+
+export interface AdaptiveProgramsDefinitionDefinitionRef {
+  id: AdaptivePrimitivesId;
+  version: number;
+  fingerprint: string;
+}
+
+export type AdaptiveProgramsLifecycleLifecycle = "created" | "active" | "paused" | "completed" | "ended";
+
+export interface AdaptiveProgramsLifecycleProgramInstance {
+  schema_version?: number;
+  id: AdaptivePrimitivesId;
+  athlete_id: AdaptivePrimitivesId;
+  definition: AdaptiveProgramsDefinitionDefinitionRef;
+  lifecycle?: AdaptiveProgramsLifecycleLifecycle;
+  started_on?: string | null;
+}
+
+export type AdaptiveProgramsMesocycleIntervention = "early" | "modified";
+
+export interface AdaptiveProgramsMesocycleDecision {
+  position: number;
+  intervention: AdaptiveProgramsMesocycleIntervention;
+}
+
+export interface AdaptiveProgramsLifecycleProgramState {
+  schema_version?: number;
+  instance_id: AdaptivePrimitivesId;
+  definition: AdaptiveProgramsDefinitionDefinitionRef;
+  revision: number;
+  block_index?: number;
+  microcycle_index?: number;
+  session_cursor?: number;
+  completed_occurrences?: number;
+  block_completed_occurrences?: number;
+  complete?: boolean;
+  deload_decision?: AdaptiveProgramsMesocycleDecision | null;
+}
+
+export type AdaptiveProgramsLibrarySnapshotBehavior = "structured" | "rolling" | "feedback";
+
+export interface AdaptiveProgramsLibrarySnapshot {
+  program: AdaptiveProgramsDefinitionProgramDefinition;
+  instance: AdaptiveProgramsLifecycleProgramInstance;
+  state: AdaptiveProgramsLifecycleProgramState;
+  catalog: AdaptiveTrainingExerciseCatalog;
+  equipment_ids: Array<AdaptivePrimitivesId>;
+  history: AdaptiveTrainingHistorySnapshot;
+  focus: Array<AdaptivePrimitivesId>;
+  minutes: number;
+  behavior: AdaptiveProgramsLibrarySnapshotBehavior;
+}
+
+export interface AdaptiveProgramsLibraryPrepare {
+  saved: AdaptiveProgramsLibrarySnapshot;
+  as_of: AdaptivePrimitivesTimestamp;
+  observations?: Array<AdaptiveRecoveryObservation>;
+}
+
+export type AdaptiveProgramsLibraryRequest =
+  | { list: Record<string, never> }
+  | { select: AdaptiveProgramsLibrarySelection }
+  | { example: AdaptiveProgramsLibrarySelection }
+  | { instantiate: AdaptiveProgramsLibraryInstantiate }
+  | { prepare: AdaptiveProgramsLibraryPrepare };
+
 export type AdaptiveRequestOperation =
   | { observe: AdaptiveObservationRequest }
   | { prepare: AdaptivePrepareRequest }
   | { evaluate: AdaptiveInputs }
   | { resolve: AdaptiveRequestOperationResolve }
   | { compose: AdaptiveComposeRequest }
-  | { estimate: AdaptiveCapabilityRequest };
+  | { estimate: AdaptiveCapabilityRequest }
+  | { program_library: AdaptiveProgramsLibraryRequest };
 
 export interface AdaptiveRequest {
   version: 1;
@@ -1080,8 +1330,6 @@ export interface AdaptiveProgramsGoalsIntent {
   optional_work_trimmed?: boolean;
   time_outcome?: AdaptiveProgramsGoalsIntentTimeOutcome;
 }
-
-export type AdaptivePlanningProblemStrategy = "fixed" | "adaptive_hypertrophy";
 
 export interface AdaptivePlanningProblemOrigin {
   definition_id: AdaptivePrimitivesId;
@@ -1586,6 +1834,67 @@ export interface AdaptiveCapabilityEstimate {
   reference_load: AdaptiveCanonicalMeasurement | null;
 }
 
+export type AdaptiveProgramsCatalogOverride = "equipment" | "accessory" | "minutes";
+
+export interface AdaptiveProgramsCatalogEntry {
+  id: AdaptiveProgramsCatalogPreset;
+  version: number;
+  name: string;
+  applicability: string;
+  trade_off: string;
+  equipment: Array<AdaptiveProgramsCatalogEquipment>;
+  minimum_history: number;
+  default_equipment: AdaptiveProgramsCatalogEquipment;
+  default_minutes: number;
+  sessions_per_week: number;
+  rotation_length: number;
+  scheduled_deload_microcycle: number | null;
+  primary_muscle: string | null;
+  primary_sets: number;
+  primary_reps: number;
+  accessory_sets: number;
+  accessory_reps: number;
+  overrides: Array<AdaptiveProgramsCatalogOverride>;
+}
+
+export type AdaptiveProgramsLifecycleProposalOutcome =
+  | { advance: AdaptiveProgramsLifecycleProgramState }
+  | { require_host_policy: Record<string, never> }
+  | { no_change: Record<string, never> };
+
+export interface AdaptiveProgramsLifecycleProgramStateProposal {
+  expected_revision: number;
+  occurrence_id: AdaptivePrimitivesId;
+  from_phase: AdaptiveProgramsMesocycleProvenance | null;
+  to_phase: AdaptiveProgramsMesocycleProvenance | null;
+  outcome: AdaptiveProgramsLifecycleProposalOutcome;
+  explanation_code: string;
+}
+
+export type AdaptiveProgramsLibraryPreparedSelection = "scheduled" | "readiness";
+
+export interface AdaptiveProgramsLibraryPrepared {
+  compose: AdaptiveComposeRequest;
+  on_completion: AdaptiveProgramsLifecycleProgramStateProposal;
+  selection: AdaptiveProgramsLibraryPreparedSelection;
+}
+
+export type AdaptiveProgramsLibraryMissingCode = "version" | "equipment_mode" | "equipment" | "history" | "accessory" | "minutes";
+
+export interface AdaptiveProgramsLibraryMissing {
+  code: AdaptiveProgramsLibraryMissingCode;
+  id: AdaptivePrimitivesId | null;
+  minimum: number | null;
+}
+
+export type AdaptiveProgramsLibraryResponse =
+  | { entries: Array<AdaptiveProgramsCatalogEntry> }
+  | { selected: AdaptiveProgramsCatalogEntry }
+  | { example: AdaptiveProgramsLibraryInstantiate }
+  | { saved: AdaptiveProgramsLibrarySnapshot }
+  | { prepared: AdaptiveProgramsLibraryPrepared }
+  | { missing: AdaptiveProgramsLibraryMissing };
+
 export type AdaptiveResult =
   | { observed: AdaptiveObserved }
   | { prepared: AdaptiveInputs }
@@ -1597,6 +1906,7 @@ export type AdaptiveResult =
   | { unsatisfiable: AdaptivePlanningProblemInfeasiblePlan }
   | { search_exhausted: AdaptivePlanningProblemSearchExhausted }
   | { capability: AdaptiveCapabilityEstimate }
+  | { program_library: AdaptiveProgramsLibraryResponse }
   | { invalid: string };
 
 export interface AdaptiveResponse {

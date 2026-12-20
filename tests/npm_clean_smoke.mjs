@@ -142,6 +142,12 @@ const ergonomic = program.recommend({ asOf: request.asOf, trainingContext: reque
 const result = caudex.recommendSession(request);
 const invalid = caudex.recommendSession({ ...request, schemaVersion: 2 });
 const discovered = caudex.listMethodologies();
+const presets = caudex.adaptVolume({ version: 1, operation: { program_library: { list: {} } } });
+if (!adaptiveSchema.$defs.AdaptiveRequestOperation.properties.program_library ||
+    !adaptiveSchema.$defs.AdaptiveResult.properties.program_library ||
+    !presets.result.program_library?.entries.some(entry => entry.id === "powerlifting" && entry.version === 1)) {
+  throw new Error("npm clean-consumer packaging: first-party programs missing from schema or runtime");
+}
 const { evaluate, compose } = JSON.parse(await readFile(new URL("./adaptive.json", import.meta.url)));
 const response = caudex.adaptVolume({ version: 1, operation: { evaluate } });
 if (!adaptiveSchema.$defs.AdaptiveRequest || !response.result.proposal) {

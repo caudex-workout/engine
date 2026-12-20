@@ -62,6 +62,7 @@ one property, with an empty object for a tag without a payload.
 | `prepare` | `prepared` | Join exposure references with workouts and prescriptions. Compute each exposure's volume and the current readiness pair. |
 | `evaluate` | `proposal` | Evaluate prepared inputs or equivalent host-supplied summaries without applying a decision. |
 | `resolve` | `accepted` | Supply current inputs, the exact proposal and a choice. Save the returned state, including a rejection watermark. |
+| `program_library` | `program_library` | [Discover, instantiate and prepare first-party programs](program-library.md). |
 | `compose` | `session` | Apply accepted overlays to the original targets and prescribe against the new window's accounting and today's readiness. |
 
 The optional [multi-goal policy](goals.md) resolves practice, maintenance,

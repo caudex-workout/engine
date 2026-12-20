@@ -1,7 +1,7 @@
 //! Portable, stateless facade for the same operations available to Zig hosts.
 //! A request owns no history cursor. The host supplies the window membership.
 const goals_policy = @import("programs/goals.zig");
-const profile = @import("athlete_profile.zig");
+const library = @import("programs/library.zig");
 const std = @import("std");
 const adaptation = @import("adaptation.zig");
 const capability = @import("capability.zig");
@@ -13,19 +13,11 @@ const training = @import("training.zig");
 const hypertrophy = @import("programs/hypertrophy.zig");
 const canonical = @import("canonical.zig");
 
-pub const ObservationRequest = struct {
-    as_of: training.Timestamp,
-    catalog: training.ExerciseCatalog,
-    history: training.HistorySnapshot = .{},
-    prescribed: []const volume.PrescribedWorkout = &.{},
-    observations: []const recovery.Observation = &.{},
-    targets: []const volume.Target = &.{},
-    scope: volume.Scope = .all_history,
-    credit_policy: volume.CreditPolicy = volume.CreditPolicy.firstParty(),
-    recovery_policy: recovery.Policy = recovery.Policy.firstParty(),
-};
+const session_inputs = @import("adaptive_session.zig");
+pub const ObservationRequest = session_inputs.ObservationRequest;
+pub const Observed = session_inputs.Observed;
+const observe = session_inputs.observe;
 
-pub const Observed = struct { volume: volume.State, recovery: recovery.State };
 /// Hosts supply causal labels that raw set completion cannot establish.
 pub const ExposureRef = struct {
     sequence: u32,
@@ -47,24 +39,7 @@ pub const PrepareRequest = struct {
     state: ?adaptation.State = null,
     exposures: []const ExposureRef,
 };
-pub const ComposeRequest = struct {
-    /// Outside-window history informs readiness and progression only.
-    prior_history: training.HistorySnapshot = .{},
-    origin: hypertrophy.Origin,
-    window: u32,
-    slots: []const planning.Slot,
-    snapshot: ObservationRequest,
-    accepted: []const adaptation.State = &.{},
-    constraints: planning.SessionConstraints = .{},
-    durations: []const hypertrophy.CandidateDurationEstimate = &.{},
-    priorities: []const hypertrophy.MusclePriority = &.{},
-    readiness_policy: composer.RecoveryCompositionPolicy = .{},
-    budget: ?composer.SetBudget = null,
-    goals: ?profile.GoalSet = null,
-    goal_sources: ?profile.GoalSources = null,
-    goal_managed_slots: []const planning.Id = &.{},
-    options: planning.SolveOptions = .{},
-};
+pub const ComposeRequest = session_inputs.ComposeRequest;
 pub const Request = struct {
     version: u32,
     operation: union(enum) {
@@ -74,6 +49,7 @@ pub const Request = struct {
         resolve: struct { inputs: adaptation.Inputs, proposal: adaptation.Proposal, choice: adaptation.Choice },
         compose: ComposeRequest,
         estimate: capability.Request,
+        program_library: library.Request,
     },
 };
 pub const Session = struct {
@@ -97,64 +73,10 @@ pub const Result = union(enum) {
     unsatisfiable: planning.InfeasiblePlan,
     search_exhausted: planning.SearchExhausted,
     capability: capability.Estimate,
+    program_library: library.Response,
     invalid: []const u8,
 };
 pub const Response = struct { version: u32 = 1, result: Result };
-
-/// The input type graph is finite and nonrecursive. Check primitives before
-/// using time arithmetic or accepting an unvalidated JSON representation.
-fn validate(value: anytype) error{InvalidInput}!void {
-    const T = @TypeOf(value);
-    if (T == training.Timestamp or T == training.Id) {
-        _ = T.parse(value.bytes) catch return error.InvalidInput;
-        return;
-    }
-    if (T == training.Decimal and value.scale > training.Decimal.max_scale) return error.InvalidInput;
-    switch (@typeInfo(T)) {
-        .@"struct" => |s| inline for (s.fields) |field| try validate(@field(value, field.name)),
-        .@"union" => switch (value) {
-            inline else => |payload| try validate(payload),
-        },
-        .optional => if (value) |item| try validate(item),
-        .pointer => |p| if (p.child != u8) {
-            if (value.len > 4096) return error.InvalidInput;
-            for (value) |item| try validate(item);
-        } else if (value.len > 4096) return error.InvalidInput,
-        .array => for (value) |item| try validate(item),
-        .int => if (value > 9007199254740991 or value < -9007199254740991) return error.InvalidInput,
-        else => {},
-    }
-}
-
-fn observe(arena: std.mem.Allocator, input: ObservationRequest) !Observed {
-    if (input.catalog.exercises.len > 512 or input.history.workouts.len > 256 or input.prescribed.len > 256 or input.targets.len > volume.max_muscles) return error.InvalidSnapshot;
-    var issues: [1]training.ValidationIssue = undefined;
-    if ((try training.validate(input.catalog, input.history, &issues)).len != 0) return error.InvalidSnapshot;
-    for (input.history.workouts, 0..) |workout, index| {
-        if (workout.started_at.unixSeconds() > workout.completed_at.unixSeconds() or workout.completed_at.unixSeconds() > input.as_of.unixSeconds()) return error.InvalidSnapshot;
-        for (input.history.workouts[0..index]) |prior| if (prior.id.eql(workout.id)) return error.DuplicateWorkout;
-    }
-    for (input.prescribed, 0..) |workout, index| {
-        for (input.prescribed[0..index]) |prior| if (prior.id.eql(workout.id)) return error.DuplicateWorkout;
-    }
-    const accounting = try volume.calculate(arena, .{
-        .catalog = input.catalog,
-        .history = input.history,
-        .targets = input.targets,
-        .prescribed_workouts = input.prescribed,
-        .policy = input.credit_policy,
-        .scope = input.scope,
-    });
-    const readiness = try recovery.evaluate(arena, .{
-        .catalog = input.catalog,
-        .history = input.history,
-        .as_of = input.as_of,
-        .volume_state = accounting.state,
-        .observations = input.observations,
-        .policy = input.recovery_policy,
-    });
-    return .{ .volume = accounting.state, .recovery = readiness.state };
-}
 
 fn prepare(arena: std.mem.Allocator, input: PrepareRequest) !adaptation.Inputs {
     if (input.exposures.len > adaptation.max_exposures or input.snapshot.scope != .all_history) return error.InvalidSnapshot;
@@ -365,7 +287,7 @@ fn compose(arena: std.mem.Allocator, request: ComposeRequest) !Result {
 /// Discard that arena as a unit after consuming the result.
 pub fn execute(arena: *std.heap.ArenaAllocator, request: Request) !Result {
     if (request.version != 1) return error.UnsupportedVersion;
-    try validate(request.operation);
+    if (request.operation != .program_library) try session_inputs.validate(request.operation);
     return switch (request.operation) {
         .evaluate => |input| .{ .proposal = try adaptation.evaluate(input) },
         .resolve => |input| .{ .accepted = try adaptation.resolve(input.inputs, input.proposal, input.choice) },
@@ -373,6 +295,7 @@ pub fn execute(arena: *std.heap.ArenaAllocator, request: Request) !Result {
         .observe => |input| .{ .observed = try observe(arena.allocator(), input) },
         .compose => |input| try compose(arena.allocator(), input),
         .estimate => |input| .{ .capability = try capability.estimate(arena.allocator(), input) },
+        .program_library => |input| .{ .program_library = try library.execute(arena.allocator(), input) },
     };
 }
 

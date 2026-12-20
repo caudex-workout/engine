@@ -58,6 +58,8 @@ point.
 evidence and optional proposal and rejection records. Selection and substitution
 accept host-approved records in `context.preferenceReview`.
 
+The [program library](program-library.md) uses the `program_library` operation inside `adaptVolume` v1.
+
 Adaptive `compose` supports [multiple goals](goals.md) with optional
 `goal_intent` on success and a structured `goal_conflict` result.
 

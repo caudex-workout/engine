@@ -14,6 +14,8 @@ The [preference review](preferences.md) operation is available as
 `caudex.reviewPreferences` and `caudex.runtime.reviewPreferences`.
 Pass accepted records to selection in `context.preferenceReview`.
 
+Use [program_library](program-library.md) through `adaptVolume` v1 for preset discovery and instantiation.
+
 Adaptive `compose` supports [multiple goals](goals.md) with optional
 `goal_intent` on success and a structured `goal_conflict` result.
 

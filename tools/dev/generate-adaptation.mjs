@@ -28,7 +28,7 @@ function describe(key, path) {
   if (kind === "json") return [{}, "unknown"];
   if (kind === "void") return [{type: "object", additionalProperties: false}, "Record<string, never>"];
   const name = names.get(key) ?? (key.includes("__") ? path :
-    "Adaptive" + title(key.replace(/^(adaptive_workflow|adaptation)\./, "")));
+    "Adaptive" + title(key.replace(/^(adaptive_workflow|adaptive_session|adaptation)\./, "")));
   const reference = [{ $ref: "#/$defs/" + name }, name];
   if (names.has(key)) return reference;
   if (defs[name]) throw new Error("Name collision " + name);
@@ -48,6 +48,8 @@ function describe(key, path) {
     const defaultedInput = +optional && ![
       "AdaptiveRequest", "AdaptiveResponse", "AdaptiveCapabilityEstimate",
       "AdaptiveCapabilityEvidence", "AdaptiveCapabilityCalibration",
+      "AdaptiveProgramsCatalogEntry", "AdaptiveProgramsLibraryMissing",
+      "AdaptiveProgramsLifecycleProgramStateProposal",
     ].includes(name);
     properties[field] = version ? { const: 1 } : schema;
     if (!defaultedInput) required.push(field);
@@ -82,6 +84,19 @@ for (const [name, fields] of Object.entries({
   AdaptiveAthleteProfileGoalSources: { requirements: 128 },
   AdaptiveCanonicalGoalSources: { requirements: 128 },
   AdaptiveProgramsGoalsIntent: { decisions: 16, configured_slots: 16, preserved_slots: 16 },
+  AdaptiveProgramsLibraryInstantiate: { available_equipment_ids: 64 },
+  AdaptiveProgramsLibraryPrepare: { observations: 512 },
+  AdaptiveProgramsLibrarySnapshot: { equipment_ids: 64, focus: 7 },
+  AdaptiveProgramsDefinitionProgramDefinition: { blocks: 1 },
+  AdaptiveProgramsDefinitionProgramBlockDefinition: { roles: 7 },
+  AdaptiveProgramsDefinitionRole: { items: 4 },
+  AdaptiveProgramsMesocyclePolicy: { steps: 64 },
+  AdaptiveProgramsMesocycleTargets: { assignments: 64, volume_targets: 128 },
+  AdaptiveProgramsDefinitionScheduleRotation: { role_ids: 366 },
+  AdaptiveProgramsDefinitionScheduleFixedWeekdays: { entries: 366 },
+  AdaptiveProgramsDefinitionScheduleExplicitDates: { entries: 366 },
+  AdaptiveProgramsDefinitionScheduleFrequencyTargeted: { role_ids: 366 },
+  AdaptiveProgramsDefinitionScheduleHybrid: { role_ids: 366, preferred_weekdays: 7 },
   AdaptiveVolumeState: { contributions: 32768, muscles: 128 },
   AdaptiveRecoveryLocalState: { factors: 66051 },
   AdaptiveRecoverySystemicState: { factors: 66051 },
@@ -114,6 +129,18 @@ observation.id = defs.AdaptivePrimitivesId.properties.bytes;
 observation.exercise_id.anyOf[0] = observation.id;
 defs.AdaptiveConfig.properties.version = { const: 1 };
 defs.AdaptiveProgramsMesocycleProvenance.properties.version = { const: 1 };
+defs.AdaptiveProgramsMesocyclePolicy.properties.version = { const: 1 };
+for (const name of [
+  "AdaptiveProgramsDefinitionProgramDefinition",
+  "AdaptiveProgramsLifecycleProgramInstance",
+  "AdaptiveProgramsLifecycleProgramState",
+]) defs[name].properties.schema_version = { const: 1 };
+for (const [name, field] of [
+  ["AdaptiveProgramsDefinitionProgramDefinition", "blocks"],
+  ["AdaptiveProgramsDefinitionProgramBlockDefinition", "roles"],
+  ["AdaptiveProgramsDefinitionRole", "items"],
+  ["AdaptiveProgramsMesocyclePolicy", "steps"],
+]) defs[name].properties[field].minItems = 1;
 for (const { properties } of [defs.AdaptiveCapabilityRequest, defs.AdaptiveCapabilityEstimate]) {
   Object.assign(properties.target_reps, { minimum: 1, maximum: 12 });
   properties.target_rir.maximum = 4;

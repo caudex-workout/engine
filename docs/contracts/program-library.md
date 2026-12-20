@@ -1,0 +1,117 @@
+# First-party program library v1
+
+Use `caudex.programs.library.execute(arena.allocator(), request)` in Zig.
+C and WASM callers use the existing `adaptVolume` operation with the
+[adaptive v1 payload](../../schemas/adaptation/v1/adaptation.schema.json).
+The [npm example](../../packages/npm/workout-engine/README.md) shows the
+same calls in TypeScript. No new ABI symbols or persistence are required.
+
+## Choosing a program
+
+Start with `{"version":1,"operation":{"program_library":{"list":{}}}}`.
+Each entry reports a stable ID, version, applicability, trade-offs, supported
+equipment, minimum completed workouts, initial sets and repetitions,
+frequency, rotation length, default minutes and permitted overrides.
+
+| ID | Sessions per week | Rotation | Intended use |
+| --- | ---: | ---: | --- |
+| `full_body_2` | 2 | 2 | More work per visit |
+| `full_body_3` | 3 | 3 | Alternate squat, hinge and press emphasis |
+| `full_body_4` | 4 | 4 | Fewer primary sets per visit |
+| `upper_lower` | 4 | 4 | Two exposures per region |
+| `push_pull_legs` | 3 | 3 | Dedicated movement days |
+| `hypertrophy_specialization` | 3 | 3 | Chest emphasis with a scheduled fourth-week deload |
+| `adaptive_hypertrophy` | 3 | 3 | Adjust primary volume from accepted feedback |
+| `rolling_recovered` | 3 | 3 | Prioritize the readiest region at each opportunity |
+| `novice_linear` | 3 | 2 | Alternate two sessions across week boundaries |
+| `intermediate_strength_hypertrophy` | 4 | 4 | Heavy primaries and higher-rep assistance |
+| `powerlifting` | 3 | 3 | Fixed squat, bench press and deadlift practice |
+
+Every selection accepts a version (default 1) and an equipment profile
+(default `barbell`). The barbell kit requires a barbell, plates, rack and
+bench. `home_gym` adds a dumbbell. The single-equipment profiles are
+`dumbbell` and `machine`. The `travel` profile uses unloaded bodyweight
+work. Powerlifting requires the barbell or home kit. The intermediate program
+requires at least one workout with a completed set in the selected catalog.
+Other programs can start without history.
+
+## Running a rotation
+
+The following Zig excerpt assumes a caller-owned arena and the caudex module.
+The result borrows request data and arena storage. Keep both alive or serialize
+the complete snapshot before releasing them.
+
+```zig
+const library = caudex.programs.library;
+const allocator = arena.allocator();
+const sample = try library.execute(allocator, .{ .example = .{
+    .id = .full_body_2, .version = 1, .equipment = .dumbbell,
+} });
+var input = sample.example;
+input.minutes = 28;
+const run = try library.execute(allocator, .{ .instantiate = input });
+if (run != .saved) return error.MissingPrerequisite;
+const next = try library.execute(allocator, .{ .prepare = .{
+    .saved = run.saved,
+    .as_of = try caudex.training.Timestamp.parse("2026-01-04T12:00:00Z"),
+} });
+const result = try caudex.adaptive_workflow.execute(&arena, .{
+    .version = 1, .operation = .{ .compose = next.prepared.compose },
+});
+if (result != .session) return error.CompositionFailed;
+```
+
+1. Use `select` for an exact version and equipment check. `example` returns
+   a runnable instantiation request with sample IDs, equipment and, when
+   required, a workout ending on 2026-01-01 at 12:30 UTC. Use real host
+   identifiers, inventory and history for a real run.
+2. `instantiate` returns `saved` with the complete definition, exercise
+   catalog, active instance, initial state, history and composition settings.
+   A `missing` result names the failed requirement, relevant ID or minimum.
+   An unknown version never silently selects a newer version.
+3. `prepare` accepts the saved snapshot, an explicit timestamp and optional
+   recovery observations. Send `prepared.compose` through the normal
+   [composition pipeline](adaptive-volume.md). Apply host restrictions and
+   accepted exercise states to that request before composing. The example
+   external loads of 20 kg for main work and 5 kg for assistance, with
+   2.5 kg increments, demonstrate the protocol. Calibrate them to the
+   athlete and actual equipment before use.
+4. Only after completion, compare the recorded occurrence and expected
+   revision with the saved state. Zig hosts can use
+   `programs.lifecycle.acceptAdvancement(saved.state, prepared.on_completion)`.
+   Portable hosts can store the matching proposal's `outcome.advance` as
+   the new state atomically. Preparation alone never advances the cursor.
+   Save exercise progress separately by lane. A partial or abandoned
+   session requires the host's lifecycle decision.
+
+## Overrides, readiness and replay
+
+To replace the accessory on the first barbell full-body day, supply
+`"accessory":{"role_id":{"bytes":"squat-day"},"exercise_id":{"bytes":"barbell-calf-raise"}}`
+at instantiation. The exercise must exist in the selected catalog and cannot
+duplicate required work. Each role has one optional accessory. The hard
+`minutes` budget charges 12 minutes for the primary and 8 for each other
+slot before volume adjustments. A 28-minute full-body session drops the
+accessory. A budget below the required work returns the minimum.
+
+Rolling selection uses the shared recovery model with prior workouts and
+current observations. Unknown readiness scores 500,000 out of 1,000,000.
+Ties follow rotation from the accepted cursor. Stronger evidence can repeat
+or defer a role. The choice affects only the pending occurrence.
+Specialization keeps the primary fixed and uses the mesocycle policy to
+limit each lane to one set at five reps in reserve in microcycle index 3.
+The block ends after that rotation.
+
+Feedback-adaptive sessions supply a muscle target and a bounded primary
+set budget. Pass accepted volume adjustments in `compose.accepted`. Separate
+current-window workouts in `compose.snapshot.history` from earlier workouts
+in `compose.prior_history` so each contributes once. The host decides
+whether to retain proposed adjustments.
+
+Persist the full snapshot and replay with the same state, history, timestamp
+and evidence. Preparation reads the frozen v1 definition and exercise facts
+without consulting current catalog defaults. Its fingerprint covers program
+configuration, exercise facts, equipment, focus, time and selection behavior.
+History and accepted state can evolve separately. Instantiate a new snapshot
+to change the underlying prescription. The fingerprint detects mismatches
+and is not an authentication mechanism.

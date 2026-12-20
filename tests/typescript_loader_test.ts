@@ -23,6 +23,7 @@ import {
   type ExerciseSelectionRequest,
   type ExerciseSubstitutionRequest,
   type AdaptiveRequest,
+  type AdaptiveProgramsLibraryRequest,
   type AdaptiveAthleteProfileGoalSet,
   type PreferenceReviewRequest,
   type VolumeCalculateRequest,
@@ -244,6 +245,73 @@ if (!("session" in moreWork) || !("session" in originalWork) ||
     moreWork.session.prescription.exercises.find(e => e.exerciseId === "bench")?.sets
       .map(set => set.kind).join(",") !== "top,backoff,backoff") {
   throw new Error("adaptive WASM acceptance did not change the prescription");
+}
+function programLibrary(request: AdaptiveProgramsLibraryRequest) {
+  const { result } = caudex.adaptVolume({ version: 1, operation: { program_library: request } });
+  if (!("program_library" in result)) throw new Error("program library failed " + JSON.stringify(result));
+  return result.program_library;
+}
+const listed = programLibrary({ list: {} });
+if (!("entries" in listed) || listed.entries.length !== 11 ||
+    new Set(listed.entries.map(e => e.id)).size !== listed.entries.length) {
+  throw new Error("program discovery omitted or duplicated a first-party preset");
+}
+const libraryTime = { bytes: "2026-01-04T12:00:00Z" };
+for (const entry of listed.entries) {
+  const reference = { id: entry.id, version: entry.version };
+  const selected = programLibrary({ select: reference });
+  if (!("selected" in selected) || JSON.stringify(selected.selected) !== JSON.stringify(entry)) {
+    throw new Error("program selection disagrees with discovery for " + entry.id);
+  }
+  const sample = programLibrary({ example: reference });
+  if (!("example" in sample)) throw new Error("missing program example for " + entry.id);
+  const created = programLibrary({ instantiate: sample.example });
+  if (!("saved" in created) || created.saved.program.version !== entry.version ||
+      created.saved.state.revision !== 0 ||
+      created.saved.instance.definition.fingerprint !== created.saved.program.fingerprint) {
+    throw new Error("program example did not create a pinned instance for " + entry.id);
+  }
+  const prepare = { saved: created.saved, as_of: libraryTime };
+  const first = programLibrary({ prepare });
+  if (!("prepared" in first) || first.prepared.on_completion.expected_revision !== 0) {
+    throw new Error("program snapshot could not be prepared for " + entry.id);
+  }
+  const composed = caudex.adaptVolume({ version: 1, operation: { compose: first.prepared.compose } }).result;
+  if (!("session" in composed) || !composed.session.prescription.exercises.length ||
+      composed.session.plan.origin.definition_fingerprint !== created.saved.program.fingerprint) {
+    throw new Error("program example did not compose for " + entry.id + ": " + JSON.stringify(composed));
+  }
+  if (entry.minimum_history > 0) {
+    const missing = programLibrary({ instantiate: { ...sample.example, history: { workouts: [] } } });
+    if (!("missing" in missing) || missing.missing.code !== "history" ||
+        missing.missing.minimum !== entry.minimum_history) {
+      throw new Error("program eligibility did not identify the missing history");
+    }
+  }
+  if (entry.id === "full_body_2") {
+    const unsupported = programLibrary({ select: { ...reference, version: 999 } });
+    if (!("missing" in unsupported) || unsupported.missing.code !== "version") {
+      throw new Error("program selection silently substituted a version");
+    }
+    const missing = programLibrary({ instantiate: { ...sample.example, available_equipment_ids: [] } });
+    if (!("missing" in missing) || missing.missing.code !== "equipment" || !missing.missing.id) {
+      throw new Error("program eligibility did not identify the missing equipment");
+    }
+    const customized = programLibrary({ instantiate: {
+      ...sample.example,
+      minutes: 28,
+      accessory: { role_id: { bytes: "squat-day" }, exercise_id: { bytes: "barbell-calf-raise" } },
+    } });
+    if (!("saved" in customized) || customized.saved.minutes !== 28 ||
+        customized.saved.program.fingerprint === created.saved.program.fingerprint ||
+        !customized.saved.program.blocks[0].roles[0].items.some(item =>
+          item.presence === "optional" && "fixed" in item.selection &&
+          item.selection.fixed.bytes === "barbell-calf-raise")) {
+      throw new Error("program overrides were lost from the new snapshot");
+    }
+    const replay = programLibrary({ prepare: structuredClone(prepare) });
+    if (JSON.stringify(first) !== JSON.stringify(replay)) throw new Error("saved program replay changed");
+  }
 }
 const mixedGoals = {
   primary: { family: { powerlifting_practice: {} } },

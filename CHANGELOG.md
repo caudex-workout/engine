@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add eleven [versioned program presets](docs/contracts/program-library.md)
+  with equipment and time modifiers, example inputs and replayable snapshots
+  for Zig, C/WASM and npm. Existing requests need no migration.
+
 - Add [multiple training goals](docs/contracts/goals.md) to athlete context
   and adaptive composition in Zig, C/WASM and npm. Goal-managed prescriptions
   are opt-in. Existing snapshots need no migration.

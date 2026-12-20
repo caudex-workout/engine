@@ -83,6 +83,52 @@ Pass the prepared inputs to `evaluate` and inspect `result.proposal` before call
 `compose` to compare requested credit with actual prescriptions. No call
 updates the host's program, tracking record, or progression state.
 
+## First-party programs
+
+Use the `program_library` operation with the same adaptive runtime. The
+catalog describes applicability, equipment, prior workout requirements,
+permitted overrides and trade-offs. Select a specific version and equipment
+profile before instantiation. This example uses the built-in sample inputs.
+
+```ts
+import { createCaudex, type AdaptiveProgramsLibraryRequest } from "@caudex-workout/engine";
+
+const caudex = await createCaudex();
+function library(request: AdaptiveProgramsLibraryRequest) {
+  const { result } = caudex.adaptVolume({
+    version: 1, operation: { program_library: request },
+  });
+  if (!("program_library" in result)) throw new Error(JSON.stringify(result));
+  return result.program_library;
+}
+try {
+  const catalog = library({ list: {} });
+  if ("entries" in catalog) console.log(catalog.entries.map(entry => entry.name));
+  const selection = { id: "full_body_2", version: 1, equipment: "dumbbell" } as const;
+  const sample = library({ example: selection });
+  if (!("example" in sample)) throw new Error(JSON.stringify(sample));
+  const run = library({ instantiate: { ...sample.example, minutes: 45 } });
+  if (!("saved" in run)) throw new Error(JSON.stringify(run));
+  const next = library({ prepare: {
+    saved: run.saved, as_of: { bytes: "2026-01-04T12:00:00Z" },
+  } });
+  if (!("prepared" in next)) throw new Error(JSON.stringify(next));
+  const { result } = caudex.adaptVolume({
+    version: 1, operation: { compose: next.prepared.compose },
+  });
+  if ("session" in result) console.log(result.session.prescription);
+} finally {
+  caudex.dispose();
+}
+```
+
+For real runs, use `select` with the same selection and supply your own
+instance and athlete IDs, available equipment and history to `instantiate`.
+Inspect `missing` for unmet prerequisites. Persist the complete `saved`
+snapshot to replay its pinned definition. Pass current observations to
+`prepare` for rolling selection. Treat `on_completion` as a proposal and
+apply it only after completion and a matching revision.
+
 ## TypeScript setup
 
 TypeScript projects should use ESM and NodeNext resolution:
