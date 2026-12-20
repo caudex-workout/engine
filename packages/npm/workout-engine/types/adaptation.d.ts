@@ -537,6 +537,62 @@ export interface AdaptiveRequestOperationResolve {
   choice: AdaptiveChoice;
 }
 
+export type AdaptiveInventorySemantics = "total" | "per_hand" | "per_side" | "assistance";
+
+export interface AdaptiveInventoryPlate {
+  weight: AdaptivePrimitivesMeasurement;
+  count: number;
+}
+
+export interface AdaptiveInventoryBarbell {
+  bar: AdaptivePrimitivesMeasurement;
+  collar_per_side?: AdaptivePrimitivesMeasurement | null;
+  plates: Array<AdaptiveInventoryPlate>;
+}
+
+export interface AdaptiveInventoryRatio {
+  numerator?: number;
+  denominator?: number;
+}
+
+export interface AdaptiveInventoryEquipmentStack {
+  selections: Array<AdaptivePrimitivesMeasurement>;
+  ratio?: AdaptiveInventoryRatio;
+}
+
+export interface AdaptiveInventoryEquipmentMachine {
+  start: AdaptivePrimitivesMeasurement;
+  increment: AdaptivePrimitivesMeasurement;
+  steps: number;
+  ratio?: AdaptiveInventoryRatio;
+}
+
+export type AdaptiveInventoryEquipment =
+  | { barbell: AdaptiveInventoryBarbell }
+  | { dumbbells: Array<AdaptiveInventoryPlate> }
+  | { stack: AdaptiveInventoryEquipmentStack }
+  | { machine: AdaptiveInventoryEquipmentMachine };
+
+export interface AdaptiveInventoryInventory {
+  semantics: AdaptiveInventorySemantics;
+  equipment: AdaptiveInventoryEquipment;
+}
+
+export type AdaptiveInventoryMode = "nearest" | "at_most" | "at_least";
+
+export interface AdaptiveEquipmentConstraint {
+  inventory: AdaptiveInventoryInventory;
+  mode?: AdaptiveInventoryMode;
+  ceiling?: AdaptivePrimitivesMeasurement | null;
+  max_candidates?: number;
+}
+
+export interface AdaptiveEquipmentBinding {
+  slot_id: AdaptivePrimitivesId;
+  equipment_id: AdaptivePrimitivesId;
+  constraint: AdaptiveEquipmentConstraint;
+}
+
 export interface AdaptiveCanonicalMeasurement {
   amount: string;
   unit: string;
@@ -926,6 +982,7 @@ export interface AdaptivePlanningProblemSolveOptions {
 }
 
 export interface AdaptiveComposeRequest {
+  load_equipment?: Array<AdaptiveEquipmentBinding>;
   bounds?: AdaptiveBoundsPolicy | null;
   prior_history?: AdaptiveTrainingHistorySnapshot;
   origin: AdaptiveProgramsHypertrophyOrigin;
@@ -1251,6 +1308,32 @@ export interface AdaptiveBoundsRequest {
   exercises: Array<AdaptiveBoundsExercise>;
 }
 
+export type AdaptiveScenariosDelta =
+  | { budget_minutes: number }
+  | { extra_minutes: number }
+  | { station_lost: AdaptivePrimitivesId }
+  | { priority: AdaptiveProgramsHypertrophyMusclePriority }
+  | { exclude: AdaptivePrimitivesId };
+
+export interface AdaptiveScenariosSubstitution {
+  slot_id: AdaptivePrimitivesId;
+  exercise_id: AdaptivePrimitivesId;
+  progression: AdaptiveProgressionRootLane;
+  load_equipment?: AdaptiveEquipmentBinding | null;
+}
+
+export interface AdaptiveScenariosScenario {
+  id: AdaptivePrimitivesId;
+  delta: AdaptiveScenariosDelta;
+  substitution?: AdaptiveScenariosSubstitution | null;
+}
+
+export interface AdaptiveScenariosRequest {
+  version: 1;
+  baseline: AdaptiveComposeRequest;
+  scenarios: Array<AdaptiveScenariosScenario>;
+}
+
 export type AdaptiveRequestOperation =
   | { observe: AdaptiveObservationRequest }
   | { prepare: AdaptivePrepareRequest }
@@ -1259,7 +1342,8 @@ export type AdaptiveRequestOperation =
   | { compose: AdaptiveComposeRequest }
   | { estimate: AdaptiveCapabilityRequest }
   | { program_library: AdaptiveProgramsLibraryRequest }
-  | { check_bounds: AdaptiveBoundsRequest };
+  | { check_bounds: AdaptiveBoundsRequest }
+  | { compare: AdaptiveScenariosRequest };
 
 export interface AdaptiveRequest {
   detail?: AdaptiveTraceDetail | null;
@@ -1982,6 +2066,65 @@ export type AdaptiveProgramsLibraryResponse =
   | { prepared: AdaptiveProgramsLibraryPrepared }
   | { missing: AdaptiveProgramsLibraryMissing };
 
+export type AdaptiveScenariosOutcome =
+  | { plan: number }
+  | { invalid: string }
+  | { unsatisfiable: AdaptivePlanningProblemInfeasiblePlan }
+  | { search_exhausted: AdaptivePlanningProblemSearchExhausted }
+  | { load_infeasible: string }
+  | { load_search_exhausted: Record<string, never> }
+  | { bounds: AdaptiveBoundsReport }
+  | { goal_conflict: AdaptiveProgramsGoalsConflict }
+  | { volume_conflict: AdaptiveSessionComposerVolumeConflict };
+
+export interface AdaptiveScenariosWork {
+  exercise_id: AdaptivePrimitivesId;
+  position: number;
+  sets: number;
+}
+
+export type AdaptiveScenariosSlotDiffReason = "added" | "omitted" | "still_omitted" | "replaced" | "resized" | "reordered" | "fixed_retained" | "optimizer_retained";
+
+export interface AdaptiveScenariosSlotDiff {
+  slot_id: AdaptivePrimitivesId;
+  before: AdaptiveScenariosWork | null;
+  after: AdaptiveScenariosWork | null;
+  reason: AdaptiveScenariosSlotDiffReason;
+}
+
+export interface AdaptiveScenariosDiff {
+  slots: Array<AdaptiveScenariosSlotDiff>;
+  before_minutes: number | null;
+  after_minutes: number | null;
+  before_credit: Array<AdaptiveVolumeImpact>;
+  after_credit: Array<AdaptiveVolumeImpact>;
+  constraints: AdaptivePlanningProblemSessionConstraints;
+  unmet: Array<AdaptivePlanningProblemOmittedSlot>;
+  problem_fingerprint: string;
+}
+
+export interface AdaptiveScenariosEvidence {
+  plan: AdaptivePlanningProblemResolvedSessionPlan;
+  goal_intent: AdaptiveProgramsGoalsIntent | null;
+  realization: AdaptiveSessionComposerRealization | null;
+  explanations: Array<AdaptiveCanonicalExplanation>;
+}
+
+export interface AdaptiveScenariosPreview {
+  id: AdaptivePrimitivesId;
+  delta: AdaptiveScenariosDelta;
+  outcome: AdaptiveScenariosOutcome;
+  diff?: AdaptiveScenariosDiff | null;
+  evidence?: AdaptiveScenariosEvidence | null;
+}
+
+export interface AdaptiveScenariosComparison {
+  baseline: AdaptiveSession;
+  baseline_constraints: AdaptivePlanningProblemSessionConstraints;
+  alternatives: Array<AdaptiveSession>;
+  scenarios: Array<AdaptiveScenariosPreview>;
+}
+
 export type AdaptiveResult =
   | { bounds: AdaptiveBoundsReport }
   | { observed: AdaptiveObserved }
@@ -1995,7 +2138,8 @@ export type AdaptiveResult =
   | { search_exhausted: AdaptivePlanningProblemSearchExhausted }
   | { capability: AdaptiveCapabilityEstimate }
   | { program_library: AdaptiveProgramsLibraryResponse }
-  | { invalid: string };
+  | { invalid: string }
+  | { comparison: AdaptiveScenariosComparison };
 
 export type AdaptiveTraceNodeStage = "observation" | "inference" | "proposal" | "host_override" | "realized";
 

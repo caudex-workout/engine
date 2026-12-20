@@ -22,6 +22,7 @@ fn addBundledSqlite(b: *std.Build, module: *std.Build.Module) void {
 fn repositoryTestAssets(b: *std.Build) *std.Build.Module {
     const files = b.addWriteFiles();
     const paths = [_][]const u8{
+        "src/scenarios.zig",                                              "src/equipment.zig",
         "src/trace.zig",                                                  "src/trace_volume.zig",
         "src/bounds.zig",                                                 "src/progression/evidence.zig",
         "src/adaptation.zig",                                             "src/adaptive_workflow.zig",
@@ -85,6 +86,8 @@ fn repositoryTestAssets(b: *std.Build) *std.Build.Module {
         \\pub const src_plateaus = @embedFile("src/programs/plateaus.zig");
         \\pub const src_preference_ranking = @embedFile("src/programs/preference_ranking.zig");
         \\pub const src_trace = @embedFile("src/trace.zig");
+        \\pub const src_equipment = @embedFile("src/equipment.zig");
+        \\pub const src_scenarios = @embedFile("src/scenarios.zig");
         \\pub const src_trace_volume = @embedFile("src/trace_volume.zig");
         \\pub const src_bounds = @embedFile("src/bounds.zig");
         \\pub const src_evidence = @embedFile("src/progression/evidence.zig");

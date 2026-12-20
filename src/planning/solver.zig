@@ -800,7 +800,7 @@ fn hasFamily(exercise: training.Exercise, id: primitives.Id) bool {
     return false;
 }
 
-fn hasEquipment(exercise: training.Exercise, id: primitives.Id) bool {
+pub fn hasEquipment(exercise: training.Exercise, id: primitives.Id) bool {
     if (containsId(exercise.equipment_ids, id)) return true;
     if (exercise.knowledge) |knowledge| for (knowledge.equipmentRequirements) |requirement| {
         if (std.mem.eql(u8, requirement.equipmentId, id.bytes) or

@@ -44,7 +44,7 @@ function describe(key, path) {
     const [field, childType, optional] = args.slice(i, i+3);
     const [schema, type] = describe(childType, name + title(field));
     const version = field === "version" && [
-      "AdaptiveTraceGraph", "AdaptiveRequest", "AdaptiveResponse", "AdaptiveCapabilityRequest", "AdaptiveCapabilityEstimate",
+      "AdaptiveScenariosRequest", "AdaptiveTraceGraph", "AdaptiveRequest", "AdaptiveResponse", "AdaptiveCapabilityRequest", "AdaptiveCapabilityEstimate",
     ].includes(name);
     const optionalEnvelope = (name === "AdaptiveRequest" && field === "detail") ||
       (name === "AdaptiveResponse" && field === "trace");
@@ -70,6 +70,7 @@ function describe(key, path) {
   return reference;
 }
 const oneOf = ["Request", "Response"].map(key => describe("adaptive_workflow." + key)[0]);
+defs.AdaptiveScenariosRequest.properties.scenarios.minItems = 1;
 defs.AdaptiveTraceGraph.properties.nodes.maxItems = 512;
 defs.AdaptiveTraceGraph.properties.sources.maxItems = 128;
 // These canonical operations share the adaptive type graph, but have their own
@@ -98,7 +99,12 @@ for (const [name, fields] of Object.entries({
   AdaptiveCapabilityRequest: { observations: 128 },
   AdaptiveTrainingHistorySnapshot: { workouts: 256 },
   AdaptiveTrainingExerciseCatalog: { exercises: 512 },
-  AdaptiveComposeRequest: { accepted: 128, slots: 16, durations: 64, priorities: 16, goal_managed_slots: 16 },
+  AdaptiveScenariosRequest: { scenarios: 8 },
+  AdaptiveScenariosComparison: { alternatives: 8, scenarios: 8 },
+  AdaptiveScenariosDiff: { slots: 16, unmet: 16, before_credit: 128, after_credit: 128 },
+  AdaptiveInventoryBarbell: { plates: 16 },
+  AdaptiveInventoryEquipmentStack: { selections: 256 },
+  AdaptiveComposeRequest: { load_equipment: 16, accepted: 128, slots: 16, durations: 64, priorities: 16, goal_managed_slots: 16 },
   AdaptivePlanningProblemSessionConstraints: { slot_exercises: 16 },
   AdaptiveAthleteProfileGoalSet: { requirements: 128, secondary: 128 },
   AdaptiveCanonicalGoalSet: { requirements: 128, secondary: 128 },

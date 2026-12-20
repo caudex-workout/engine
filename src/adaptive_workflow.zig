@@ -41,6 +41,7 @@ pub const PrepareRequest = struct {
     exposures: []const ExposureRef,
 };
 pub const ComposeRequest = session_inputs.ComposeRequest;
+pub const scenarios = @import("scenarios.zig");
 pub const trace = @import("trace.zig");
 pub const Request = struct {
     detail: ?trace.Detail = null,
@@ -54,6 +55,7 @@ pub const Request = struct {
         estimate: capability.Request,
         program_library: library.Request,
         check_bounds: limits.Request,
+        compare: scenarios.Request,
     },
 };
 pub const Session = struct {
@@ -81,6 +83,7 @@ pub const Result = union(enum) {
     capability: capability.Estimate,
     program_library: library.Response,
     invalid: []const u8,
+    comparison: scenarios.Comparison,
 };
 pub const Response = struct { version: u32 = 1, result: Result, trace: ?trace.Graph = null };
 
@@ -187,10 +190,11 @@ fn checkGoals(intent: *goals_policy.Intent, session: *const composer.OwnedSessio
 }
 
 fn compose(arena: std.mem.Allocator, request: ComposeRequest) !Result {
-    return composeTraced(arena, request, null);
+    return composeTraced(arena, request, null, null);
 }
 
-fn composeTraced(arena: std.mem.Allocator, request: ComposeRequest, builder: ?*trace.Builder) !Result {
+fn composeTraced(arena: std.mem.Allocator, request: ComposeRequest, builder: ?*trace.Builder, impact: ?*[]const volume.Impact) !Result {
+    if (request.load_equipment.len > 16) return error.InvalidInventory;
     if (request.bounds) |policy| {
         const report = try limits.checkPolicy(arena, policy);
         if (!report.valid) return .{ .bounds = report };
@@ -265,7 +269,7 @@ fn composeTraced(arena: std.mem.Allocator, request: ComposeRequest, builder: ?*t
         .volume_targets = policy.volume_targets,
         .strategy = .adaptive_hypertrophy,
         .slots = input.slots,
-    }, .{ .catalog = snapshot.catalog, .as_of = snapshot.as_of, .constraints = input.constraints }, policy, input.options, snapshot.history, .{
+    }, .{ .catalog = snapshot.catalog, .as_of = snapshot.as_of, .constraints = input.constraints, .load_equipment = input.load_equipment }, policy, input.options, snapshot.history, .{
         .current_volume = facts.volume,
         .readiness = facts.recovery,
         .recovery_policy = input.readiness_policy,
@@ -281,6 +285,7 @@ fn composeTraced(arena: std.mem.Allocator, request: ComposeRequest, builder: ?*t
                 }
                 const report = if (input.bounds) |policy_bounds| try limits.realized(arena, policy_bounds, s.prescription.recommendation.exercises) else null;
                 if (report) |r| if (!r.valid) return .{ .bounds = r };
+                if (impact) |out| out.* = s.impact;
                 if (builder) |b| trace.session(b, &s, facts, input);
                 break :blk .{ .session = .{
                     .bounds = report,
@@ -335,6 +340,7 @@ pub fn explain(arena: *std.heap.ArenaAllocator, request: Request) !Response {
 
 fn executeInner(arena: *std.heap.ArenaAllocator, request: Request, builder: ?*trace.Builder) !Result {
     if (request.version != 1) return error.UnsupportedVersion;
+    if (request.operation == .compare) return scenarios.compare(arena.allocator(), request.operation.compare, builder, composeTraced);
     if (request.operation != .program_library) try session_inputs.validate(request.operation);
     return switch (request.operation) {
         .check_bounds => |input| .{ .bounds = try limits.check(arena.allocator(), input) },
@@ -342,7 +348,8 @@ fn executeInner(arena: *std.heap.ArenaAllocator, request: Request, builder: ?*tr
         .resolve => |input| .{ .accepted = try adaptation.resolve(input.inputs, input.proposal, input.choice) },
         .prepare => |input| .{ .prepared = try prepare(arena.allocator(), input) },
         .observe => |input| .{ .observed = try observe(arena.allocator(), input) },
-        .compose => |input| try composeTraced(arena.allocator(), input, builder),
+        .compare => unreachable,
+        .compose => |input| try composeTraced(arena.allocator(), input, builder, null),
         .estimate => |input| .{ .capability = try capability.estimate(arena.allocator(), input) },
         .program_library => |input| .{ .program_library = try library.execute(arena.allocator(), input) },
     };

@@ -23,6 +23,7 @@ pub const ObservationRequest = struct {
 
 pub const Observed = struct { volume: volume.State, recovery: recovery.State };
 pub const ComposeRequest = struct {
+    load_equipment: []const @import("equipment.zig").Binding = &.{},
     bounds: ?@import("bounds.zig").Policy = null,
     /// Outside-window history informs readiness and progression only.
     prior_history: training.HistorySnapshot = .{},

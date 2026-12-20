@@ -64,6 +64,11 @@ node’s `parent` index toward its target and use `source` to look up evidence
 in `trace.sources`. Check `trace.truncated` before showing alternatives.
 Omit `detail` to preserve the existing response shape.
 
+Use `adaptVolume({ version: 1, operation: { compare: { version: 1, baseline, scenarios } } })`
+to preview up to eight independent changes to a compose request. Choose a
+scenario by ID and overlay its evidence on the referenced session before
+instantiation. See the [comparison example](https://github.com/caudex-workout/engine/blob/main/docs/contracts/session-scenarios.md).
+
 In builds with adaptive-volume support, `caudex.adaptVolume(request)` and
 `caudex.runtime.adaptVolume(request)` share the same synchronous
 `AdaptiveRequest` and `AdaptiveResponse` types. The matching schema is exported

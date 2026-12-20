@@ -34,6 +34,7 @@ and whether a proposal is accepted or stored.
 - [Plateau detection and intervention review](docs/contracts/plateaus.md) (unreleased)
 - [Training history and progress analytics](docs/contracts/analytics.md) (unreleased)
 - [External activity and overlapping training](docs/contracts/external-activity.md) (unreleased)
+- [Compare session scenarios](docs/contracts/session-scenarios.md) (unreleased)
 - [Structured programming decision traces](docs/contracts/decision-traces.md) (unreleased)
 - [Programming bounds and suspect completed sets](docs/contracts/programming-bounds.md) (unreleased)
 - [Optional body and readiness observations](docs/contracts/observations.md) (unreleased)

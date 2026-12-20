@@ -173,3 +173,243 @@ test "portable trace joins chest target, fixed and ranked work, and exact prescr
     const omission = try find(reduced.trace.?.nodes, "planning.slot.optional_omitted", null, "no_eligible_candidate");
     try t.expectEqualStrings("accessory", reduced.trace.?.nodes[omission].slot_id.?);
 }
+
+const Compare = workflow.scenarios.Request;
+
+fn direct(arena: *std.heap.ArenaAllocator, input: workflow.ComposeRequest) !workflow.Session {
+    const result = try workflow.execute(arena, .{ .version = 1, .operation = .{ .compose = input } });
+    try t.expect(result == .session);
+    return result.session;
+}
+
+fn compare(arena: *std.heap.ArenaAllocator, request: Compare) !workflow.scenarios.Comparison {
+    const result = try workflow.execute(arena, .{ .version = 1, .operation = .{ .compare = request } });
+    try t.expect(result == .comparison);
+    return result.comparison;
+}
+
+test "counterfactuals share a baseline, respect hard caps and match independent composition" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const id = training.Id.parse;
+    const bench = try id("bench");
+    const fly = try id("fly");
+    const press = try id("press");
+    const station = try id("bench-station");
+    const accessory = try id("accessory");
+    const priority = @import("caudex").programs.hypertrophy.MusclePriority{ .muscle_id = try id("chest"), .weight = 5 };
+    const method = @import("caudex").progression.Method{ .policy = .{ .config = .{
+        .family = .dynamic_rir,
+        .workingSets = 2,
+        .initialLoad = .{ .amount = "40", .unit = "kg" },
+        .loadIncrement = .{ .amount = "2", .unit = "kg" },
+    } } };
+    var main = method;
+    main.policy.state = .{ .data = .{
+        .exerciseId = bench.bytes,
+        .family = .dynamic_rir,
+        .mode = .external,
+        .load = .{ .amount = "56", .unit = "kg" },
+        .target = 8,
+        .workingSets = 2,
+    } };
+    var lift = try chestExercise("bench");
+    lift.equipment_ids = &.{station};
+    const replacement = @import("caudex").progression.Lane{ .state_id = press, .method = method };
+    const input = workflow.ComposeRequest{
+        .origin = .{
+            .definition_id = try id("program"),
+            .definition_version = 1,
+            .definition_fingerprint = "fixture",
+            .instance_id = try id("athlete"),
+            .occurrence_id = try id("today"),
+            .block_id = try id("block"),
+            .role_id = try id("upper"),
+            .planning_state_revision = 1,
+        },
+        .window = 1,
+        .slots = &.{
+            .{ .id = bench, .selection = .{ .fixed = bench }, .progression = .{ .state_id = bench, .method = main } },
+            .{
+                .id = accessory,
+                .presence = .optional,
+                .selection = .{ .adaptive = .{
+                    .universe = .{ .allowlist = .{ .exercise_ids = &.{ fly, press } } },
+                    .preferred = .{ .exercise_ids = &.{fly} },
+                } },
+                .progression = .{ .state_id = accessory, .method = method },
+            },
+        },
+        .constraints = .{ .available_equipment_ids = &.{station}, .short_session_minutes = 40, .hard_maximum_minutes = 40 },
+        .durations = &.{
+            .{ .slot_id = bench, .exercise_id = bench, .minutes = 25 },
+            .{ .slot_id = bench, .exercise_id = press, .minutes = 25 },
+            .{ .slot_id = accessory, .exercise_id = fly, .minutes = 15 },
+            .{ .slot_id = accessory, .exercise_id = press, .minutes = 15 },
+        },
+        .snapshot = .{
+            .as_of = try .parse("2026-01-01T12:00:00Z"),
+            .catalog = .{ .exercises = &.{ lift, try chestExercise("fly"), try chestExercise("press") } },
+            .targets = &.{.{
+                .muscle_id = priority.muscle_id,
+                .preferred_minimum = 4_000_000,
+                .source = .{ .kind = .program_strategy, .id = try id("program"), .version = 1 },
+            }},
+        },
+    };
+    const before = try std.json.Stringify.valueAlloc(a, input, .{});
+    const request = Compare{ .version = 1, .baseline = input, .scenarios = &.{
+        .{ .id = try id("a-short"), .delta = .{ .budget_minutes = 30 } },
+        .{ .id = try id("b-extra"), .delta = .{ .extra_minutes = 15 } },
+        .{ .id = try id("c-lost"), .delta = .{ .station_lost = station } },
+        .{ .id = try id("d-priority"), .delta = .{ .priority = priority } },
+        .{ .id = try id("e-exclude"), .delta = .{ .exclude = fly } },
+        .{ .id = try id("f-swap"), .delta = .{ .station_lost = station }, .substitution = .{
+            .slot_id = bench,
+            .exercise_id = press,
+            .progression = replacement,
+        } },
+        .{ .id = try id("g-short"), .delta = .{ .budget_minutes = 29 } },
+        .{ .id = try id("h-invalid"), .delta = .{ .budget_minutes = 0 } },
+    } };
+    const result = try compare(&arena, request);
+    try expectSameJson(a, try direct(&arena, input), result.baseline);
+    try t.expectEqual(8, result.scenarios.len);
+    try t.expectEqual(3, result.alternatives.len);
+    const rows = result.scenarios;
+    try t.expect(rows[2].outcome == .unsatisfiable);
+    try t.expect(rows[7].outcome == .invalid);
+    try t.expect(result.select(rows[2].id) == null);
+    try t.expect(result.select(try id("other")) == null);
+    try t.expectEqual(rows[0].outcome.plan, rows[6].outcome.plan);
+    try t.expectEqual(0, rows[1].outcome.plan);
+    try t.expectEqual(0, rows[3].outcome.plan);
+    const short = rows[0].diff.?;
+    try t.expectEqual(40, short.before_minutes.?);
+    try t.expectEqual(25, short.after_minutes.?);
+    try t.expectEqual(4_000_000, short.before_credit[0].credit);
+    try t.expectEqual(2_000_000, short.after_credit[0].credit);
+    try t.expectEqual(2, short.slots.len);
+    try t.expectEqual(1, short.unmet.len);
+    try t.expect(short.unmet[0].slot_id.eql(accessory));
+    try t.expectEqual(30, short.constraints.short_session_minutes.?);
+    try t.expectEqual(40, short.constraints.hard_maximum_minutes.?);
+    for (short.slots) |slot| {
+        if (slot.slot_id.eql(accessory)) {
+            try t.expectEqual(2, slot.before.?.sets);
+            try t.expect(slot.after == null);
+            try t.expectEqual(.omitted, slot.reason);
+        } else try t.expect(slot.after.?.exercise_id.eql(bench));
+    }
+    var swap = input.slots[0];
+    swap.selection = .{ .fixed = press };
+    swap.progression = replacement;
+    for (rows) |row| {
+        if (row.outcome != .plan) continue;
+        var adjusted = input;
+        const scenario = for (request.scenarios) |item| {
+            if (row.id.eql(item.id)) break item;
+        } else return error.UnknownScenario;
+        switch (scenario.delta) {
+            .budget_minutes => |minutes| adjusted.constraints.short_session_minutes = minutes,
+            .extra_minutes => |minutes| adjusted.constraints.short_session_minutes = 40 + minutes,
+            .priority => adjusted.priorities = &.{priority},
+            .exclude => adjusted.constraints.excluded_exercise_ids = &.{fly},
+            .station_lost => {
+                adjusted.constraints.excluded_equipment_ids = &.{station};
+                adjusted.slots = &.{ swap, input.slots[1] };
+            },
+        }
+        const expected = try direct(&arena, adjusted);
+        const actual = result.select(row.id) orelse return error.MissingPlan;
+        try expectSameJson(a, expected, actual);
+    }
+    var reordered = request;
+    const reversed = try a.dupe(@TypeOf(request.scenarios[0]), request.scenarios);
+    std.mem.reverse(@TypeOf(request.scenarios[0]), reversed);
+    reordered.scenarios = reversed;
+    try expectSameJson(a, result, try compare(&arena, reordered));
+    try t.expectEqualStrings(before, try std.json.Stringify.valueAlloc(a, input, .{}));
+
+    var equipped = request;
+    equipped.scenarios = request.scenarios[0..1];
+    equipped.baseline.load_equipment = &.{.{
+        .slot_id = bench,
+        .equipment_id = station,
+        .constraint = .{ .inventory = .{ .semantics = .total, .equipment = .{ .barbell = .{
+            .bar = .{ .value = try .parse("55"), .unit = .kg },
+            .plates = &.{},
+        } } } },
+    }};
+    const loaded = try compare(&arena, equipped);
+    const exercise = loaded.alternatives[0].prescription.exercises[0];
+    try t.expectEqualStrings("55", exercise.sets[0].targetMetrics[0].value.amount);
+    const wire = try std.json.Stringify.valueAlloc(a, .{
+        .version = 1,
+        .operation = .{ .compare = equipped },
+    }, .{ .emit_null_optional_fields = false });
+    const response = try workflow.run(a, wire);
+    const view = try std.json.parseFromSliceLeaky(View, a, response, .{ .ignore_unknown_fields = true });
+    try expectSameJson(a, loaded, view.result.object.get("comparison") orelse return error.MissingComparison);
+
+    var capped = request;
+    capped.baseline.constraints.short_session_minutes = 30;
+    capped.baseline.constraints.hard_maximum_minutes = 30;
+    capped.scenarios = request.scenarios[1..2];
+    const limited = try compare(&arena, capped);
+    try t.expectEqual(1, limited.baseline.plan.slots.len);
+    try t.expectEqual(0, limited.scenarios[0].outcome.plan);
+    capped.baseline.constraints.hard_maximum_minutes = 45;
+    const expanded = try compare(&arena, capped);
+    try t.expectEqual(2, expanded.alternatives[0].plan.slots.len);
+
+    var narrow = request;
+    narrow.scenarios = request.scenarios[4..5];
+    narrow.baseline.options.beam_width = 1;
+    var slower = input.durations[3];
+    slower.minutes = 30;
+    narrow.baseline.durations = &.{ input.durations[0], input.durations[1], input.durations[2], slower };
+    try t.expect((try compare(&arena, narrow)).scenarios[0].outcome == .search_exhausted);
+
+    var shared = request.scenarios[5];
+    shared.substitution.?.progression.state_id = bench;
+    var refused = request;
+    refused.scenarios = &.{shared};
+    const conflict = try compare(&arena, refused);
+    try t.expectEqualStrings("SharedProgression", conflict.scenarios[0].outcome.invalid);
+    try t.expect(conflict.select(shared.id) == null);
+
+    var isolated = request;
+    isolated.baseline.constraints.short_session_minutes = std.math.maxInt(u16);
+    isolated.scenarios = &.{
+        .{ .id = try id("a"), .delta = .{ .exclude = .{ .bytes = "" } } },
+        .{ .id = try id("b"), .delta = .{ .extra_minutes = 1 } },
+        request.scenarios[4],
+    };
+    const mixed = try compare(&arena, isolated);
+    try t.expect(mixed.scenarios[0].outcome == .invalid);
+    try t.expectEqualStrings("Overflow", mixed.scenarios[1].outcome.invalid);
+    try t.expect(mixed.scenarios[2].outcome == .plan);
+
+    const traced = try workflow.explain(&arena, .{
+        .version = 1,
+        .detail = .detailed,
+        .operation = .{ .compare = request },
+    });
+    try expectSameJson(a, result, traced.result.comparison);
+    _ = try find(traced.trace.?.nodes, "selection.substitution", "press", "independent");
+
+    var invalid = request;
+    invalid.version = 2;
+    try t.expectError(error.InvalidScenarios, compare(&arena, invalid));
+    invalid.version = 1;
+    invalid.scenarios = &.{};
+    try t.expectError(error.InvalidScenarios, compare(&arena, invalid));
+    invalid.scenarios = &.{ request.scenarios[0], request.scenarios[0] };
+    try t.expectError(error.InvalidScenarios, compare(&arena, invalid));
+    var ninth = request.scenarios[0];
+    ninth.id = try id("ninth");
+    invalid.scenarios = try std.mem.concat(a, @TypeOf(ninth), &.{ request.scenarios, &.{ninth} });
+    try t.expectError(error.InvalidScenarios, compare(&arena, invalid));
+}

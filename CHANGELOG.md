@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add [session scenarios](docs/contracts/session-scenarios.md) and optional
+  load inventories to adaptive composition. Exhaustive operation and result
+  switches must handle `compare` and `comparison`.
+
 - Add opt-in [decision traces](docs/contracts/decision-traces.md) to Zig and
   the adaptive JSON workflow. Follow targets, exclusions, prescriptions,
   recovery, host overrides and constrained volume without changing results.

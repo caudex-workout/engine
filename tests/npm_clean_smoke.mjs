@@ -189,7 +189,7 @@ if (!preferenceSchema.$defs.PreferenceReviewRequest || review.sources.length || 
 }
 const id = bytes => ({ bytes });
 const phase = { version: 1, position: "microcycle", index: 5, step_start: 2, phase: "deload", source: "scheduled" };
-const composed = caudex.adaptVolume({ version: 1, detail: "detailed", operation: { compose: {
+const baseline = {
   origin: {
     definition_id: id("block-plan"), definition_version: 1, definition_fingerprint: "fixture",
     instance_id: id("run"), occurrence_id: id("week-six"), block_id: id("emphasis"),
@@ -207,7 +207,19 @@ const composed = caudex.adaptVolume({ version: 1, detail: "detailed", operation:
     targets: [{ muscle_id: id("chest"), preferred_minimum: 1000000, source: { kind: "block", id: id("emphasis") } }],
   },
   budget: { muscle_id: id("chest"), slot_id: id("press"), minimum_sets: 1, maximum_sets: 3, minutes_per_set: 2 },
+};
+const composed = caudex.adaptVolume({ version: 1, detail: "detailed", operation: { compose: baseline } });
+const preview = caudex.adaptVolume({ version: 1, detail: "concise", operation: { compare: {
+  version: 1, baseline, scenarios: [
+    { id: id("short"), delta: { budget_minutes: 30 } },
+    { id: id("exclude"), delta: { exclude: id("bench") } },
+  ],
 } } });
+if (!preview.result.comparison?.scenarios[0].outcome.unsatisfiable ||
+    preview.result.comparison.scenarios[1].outcome.plan !== 0 ||
+    !preview.trace?.nodes.some(n => n.code === "scenario.begin")) {
+  throw new Error("npm clean-consumer packaging: scenario comparison lost");
+}
 if ("trace" in response || !composed.trace?.nodes.some(n => n.code === "program.deload") ||
     !composed.trace.nodes.some(n => n.code === "prescription.metric" && n.reason === "rir" && n.after === "5")) {
   throw new Error("npm clean-consumer packaging: optional decision trace lost");

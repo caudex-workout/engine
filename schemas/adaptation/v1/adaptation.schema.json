@@ -2668,6 +2668,220 @@
       ],
       "additionalProperties": false
     },
+    "AdaptiveInventorySemantics": {
+      "enum": [
+        "total",
+        "per_hand",
+        "per_side",
+        "assistance"
+      ]
+    },
+    "AdaptiveInventoryPlate": {
+      "type": "object",
+      "properties": {
+        "weight": {
+          "$ref": "#/$defs/AdaptivePrimitivesMeasurement"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "weight",
+        "count"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveInventoryBarbell": {
+      "type": "object",
+      "properties": {
+        "bar": {
+          "$ref": "#/$defs/AdaptivePrimitivesMeasurement"
+        },
+        "collar_per_side": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptivePrimitivesMeasurement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "plates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveInventoryPlate"
+          },
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "bar",
+        "plates"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveInventoryRatio": {
+      "type": "object",
+      "properties": {
+        "numerator": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "denominator": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "AdaptiveInventoryEquipmentStack": {
+      "type": "object",
+      "properties": {
+        "selections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptivePrimitivesMeasurement"
+          },
+          "maxItems": 256
+        },
+        "ratio": {
+          "$ref": "#/$defs/AdaptiveInventoryRatio"
+        }
+      },
+      "required": [
+        "selections"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveInventoryEquipmentMachine": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "$ref": "#/$defs/AdaptivePrimitivesMeasurement"
+        },
+        "increment": {
+          "$ref": "#/$defs/AdaptivePrimitivesMeasurement"
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "ratio": {
+          "$ref": "#/$defs/AdaptiveInventoryRatio"
+        }
+      },
+      "required": [
+        "start",
+        "increment",
+        "steps"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveInventoryEquipment": {
+      "type": "object",
+      "properties": {
+        "barbell": {
+          "$ref": "#/$defs/AdaptiveInventoryBarbell"
+        },
+        "dumbbells": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveInventoryPlate"
+          },
+          "maxItems": 4096
+        },
+        "stack": {
+          "$ref": "#/$defs/AdaptiveInventoryEquipmentStack"
+        },
+        "machine": {
+          "$ref": "#/$defs/AdaptiveInventoryEquipmentMachine"
+        }
+      },
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false
+    },
+    "AdaptiveInventoryInventory": {
+      "type": "object",
+      "properties": {
+        "semantics": {
+          "$ref": "#/$defs/AdaptiveInventorySemantics"
+        },
+        "equipment": {
+          "$ref": "#/$defs/AdaptiveInventoryEquipment"
+        }
+      },
+      "required": [
+        "semantics",
+        "equipment"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveInventoryMode": {
+      "enum": [
+        "nearest",
+        "at_most",
+        "at_least"
+      ]
+    },
+    "AdaptiveEquipmentConstraint": {
+      "type": "object",
+      "properties": {
+        "inventory": {
+          "$ref": "#/$defs/AdaptiveInventoryInventory"
+        },
+        "mode": {
+          "$ref": "#/$defs/AdaptiveInventoryMode"
+        },
+        "ceiling": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptivePrimitivesMeasurement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_candidates": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "inventory"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveEquipmentBinding": {
+      "type": "object",
+      "properties": {
+        "slot_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "equipment_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "constraint": {
+          "$ref": "#/$defs/AdaptiveEquipmentConstraint"
+        }
+      },
+      "required": [
+        "slot_id",
+        "equipment_id",
+        "constraint"
+      ],
+      "additionalProperties": false
+    },
     "AdaptiveCanonicalMeasurement": {
       "type": "object",
       "properties": {
@@ -4352,6 +4566,13 @@
     "AdaptiveComposeRequest": {
       "type": "object",
       "properties": {
+        "load_equipment": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveEquipmentBinding"
+          },
+          "maxItems": 16
+        },
         "bounds": {
           "anyOf": [
             {
@@ -5919,6 +6140,114 @@
       ],
       "additionalProperties": false
     },
+    "AdaptiveScenariosDelta": {
+      "type": "object",
+      "properties": {
+        "budget_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "extra_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "station_lost": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "priority": {
+          "$ref": "#/$defs/AdaptiveProgramsHypertrophyMusclePriority"
+        },
+        "exclude": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        }
+      },
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false
+    },
+    "AdaptiveScenariosSubstitution": {
+      "type": "object",
+      "properties": {
+        "slot_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "exercise_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "progression": {
+          "$ref": "#/$defs/AdaptiveProgressionRootLane"
+        },
+        "load_equipment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveEquipmentBinding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "slot_id",
+        "exercise_id",
+        "progression"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveScenariosScenario": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "delta": {
+          "$ref": "#/$defs/AdaptiveScenariosDelta"
+        },
+        "substitution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveScenariosSubstitution"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "delta"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveScenariosRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "baseline": {
+          "$ref": "#/$defs/AdaptiveComposeRequest"
+        },
+        "scenarios": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveScenariosScenario"
+          },
+          "maxItems": 8,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "version",
+        "baseline",
+        "scenarios"
+      ],
+      "additionalProperties": false
+    },
     "AdaptiveRequestOperation": {
       "type": "object",
       "properties": {
@@ -5945,6 +6274,9 @@
         },
         "check_bounds": {
           "$ref": "#/$defs/AdaptiveBoundsRequest"
+        },
+        "compare": {
+          "$ref": "#/$defs/AdaptiveScenariosRequest"
         }
       },
       "minProperties": 1,
@@ -9529,6 +9861,309 @@
       "maxProperties": 1,
       "additionalProperties": false
     },
+    "AdaptiveScenariosOutcome": {
+      "type": "object",
+      "properties": {
+        "plan": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "invalid": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "unsatisfiable": {
+          "$ref": "#/$defs/AdaptivePlanningProblemInfeasiblePlan"
+        },
+        "search_exhausted": {
+          "$ref": "#/$defs/AdaptivePlanningProblemSearchExhausted"
+        },
+        "load_infeasible": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "load_search_exhausted": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "bounds": {
+          "$ref": "#/$defs/AdaptiveBoundsReport"
+        },
+        "goal_conflict": {
+          "$ref": "#/$defs/AdaptiveProgramsGoalsConflict"
+        },
+        "volume_conflict": {
+          "$ref": "#/$defs/AdaptiveSessionComposerVolumeConflict"
+        }
+      },
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false
+    },
+    "AdaptiveScenariosWork": {
+      "type": "object",
+      "properties": {
+        "exercise_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "sets": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "exercise_id",
+        "position",
+        "sets"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveScenariosSlotDiffReason": {
+      "enum": [
+        "added",
+        "omitted",
+        "still_omitted",
+        "replaced",
+        "resized",
+        "reordered",
+        "fixed_retained",
+        "optimizer_retained"
+      ]
+    },
+    "AdaptiveScenariosSlotDiff": {
+      "type": "object",
+      "properties": {
+        "slot_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveScenariosWork"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveScenariosWork"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/AdaptiveScenariosSlotDiffReason"
+        }
+      },
+      "required": [
+        "slot_id",
+        "before",
+        "after",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveScenariosDiff": {
+      "type": "object",
+      "properties": {
+        "slots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveScenariosSlotDiff"
+          },
+          "maxItems": 16
+        },
+        "before_minutes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after_minutes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before_credit": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveVolumeImpact"
+          },
+          "maxItems": 128
+        },
+        "after_credit": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveVolumeImpact"
+          },
+          "maxItems": 128
+        },
+        "constraints": {
+          "$ref": "#/$defs/AdaptivePlanningProblemSessionConstraints"
+        },
+        "unmet": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptivePlanningProblemOmittedSlot"
+          },
+          "maxItems": 16
+        },
+        "problem_fingerprint": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "slots",
+        "before_minutes",
+        "after_minutes",
+        "before_credit",
+        "after_credit",
+        "constraints",
+        "unmet",
+        "problem_fingerprint"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveScenariosEvidence": {
+      "type": "object",
+      "properties": {
+        "plan": {
+          "$ref": "#/$defs/AdaptivePlanningProblemResolvedSessionPlan"
+        },
+        "goal_intent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveProgramsGoalsIntent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "realization": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveSessionComposerRealization"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "explanations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveCanonicalExplanation"
+          },
+          "maxItems": 4096
+        }
+      },
+      "required": [
+        "plan",
+        "goal_intent",
+        "realization",
+        "explanations"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveScenariosPreview": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "delta": {
+          "$ref": "#/$defs/AdaptiveScenariosDelta"
+        },
+        "outcome": {
+          "$ref": "#/$defs/AdaptiveScenariosOutcome"
+        },
+        "diff": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveScenariosDiff"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveScenariosEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "delta",
+        "outcome"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveScenariosComparison": {
+      "type": "object",
+      "properties": {
+        "baseline": {
+          "$ref": "#/$defs/AdaptiveSession"
+        },
+        "baseline_constraints": {
+          "$ref": "#/$defs/AdaptivePlanningProblemSessionConstraints"
+        },
+        "alternatives": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveSession"
+          },
+          "maxItems": 8
+        },
+        "scenarios": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveScenariosPreview"
+          },
+          "maxItems": 8
+        }
+      },
+      "required": [
+        "baseline",
+        "baseline_constraints",
+        "alternatives",
+        "scenarios"
+      ],
+      "additionalProperties": false
+    },
     "AdaptiveResult": {
       "type": "object",
       "properties": {
@@ -9571,6 +10206,9 @@
         "invalid": {
           "type": "string",
           "maxLength": 4096
+        },
+        "comparison": {
+          "$ref": "#/$defs/AdaptiveScenariosComparison"
         }
       },
       "minProperties": 1,

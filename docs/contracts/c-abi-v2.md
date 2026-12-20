@@ -65,6 +65,8 @@ accept host-approved records in `context.preferenceReview`.
 
 The [program library](program-library.md) uses the `program_library` operation inside `adaptVolume` v1.
 
+Use [session scenarios](session-scenarios.md) through `adaptVolume` to compare up to eight independent changes.
+
 Request [decision traces](decision-traces.md) with optional `detail` in the `adaptVolume` payload.
 
 Use `check_bounds` inside `adaptVolume` v1 to inspect [programming bounds](programming-bounds.md).
