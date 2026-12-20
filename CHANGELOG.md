@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add opt-in [decision traces](docs/contracts/decision-traces.md) to Zig and
+  the adaptive JSON workflow. Follow targets, exclusions, prescriptions,
+  recovery, host overrides and constrained volume without changing results.
+
 - Add [programming bounds](docs/contracts/programming-bounds.md) to Zig and
   the portable adaptive workflow. Check final prescriptions and grouped work,
   reject inconsistent planning credit and adaptive overlays, and hold progression

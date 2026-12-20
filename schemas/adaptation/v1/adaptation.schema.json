@@ -10,6 +10,12 @@
     }
   ],
   "$defs": {
+    "AdaptiveTraceDetail": {
+      "enum": [
+        "concise",
+        "detailed"
+      ]
+    },
     "AdaptivePrimitivesTimestamp": {
       "type": "object",
       "properties": {
@@ -5948,6 +5954,16 @@
     "AdaptiveRequest": {
       "type": "object",
       "properties": {
+        "detail": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveTraceDetail"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "version": {
           "const": 1
         },
@@ -9561,6 +9577,277 @@
       "maxProperties": 1,
       "additionalProperties": false
     },
+    "AdaptiveTraceNodeStage": {
+      "enum": [
+        "observation",
+        "inference",
+        "proposal",
+        "host_override",
+        "realized"
+      ]
+    },
+    "AdaptiveTracePolicy": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "method_version": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "method_version"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveTraceNode": {
+      "type": "object",
+      "properties": {
+        "stage": {
+          "$ref": "#/$defs/AdaptiveTraceNodeStage"
+        },
+        "code": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "policy": {
+          "$ref": "#/$defs/AdaptiveTracePolicy"
+        },
+        "muscle_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slot_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exercise_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "set_index": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveRecoveryConfidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unavailable": {
+          "type": "boolean"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptivePlanningProblemScoreVector"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "direction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveRecoveryDirection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "stage",
+        "code",
+        "reason",
+        "policy",
+        "muscle_id",
+        "slot_id",
+        "exercise_id",
+        "set_index",
+        "before",
+        "after",
+        "unit",
+        "confidence",
+        "parent",
+        "source",
+        "unavailable",
+        "score",
+        "direction"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveTraceSource": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveTraceGraph": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveTraceNode"
+          },
+          "maxItems": 512
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveTraceSource"
+          },
+          "maxItems": 128
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "version",
+        "nodes",
+        "sources",
+        "truncated"
+      ],
+      "additionalProperties": false
+    },
     "AdaptiveResponse": {
       "type": "object",
       "properties": {
@@ -9569,6 +9856,16 @@
         },
         "result": {
           "$ref": "#/$defs/AdaptiveResult"
+        },
+        "trace": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveTraceGraph"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

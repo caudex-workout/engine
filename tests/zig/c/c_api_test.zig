@@ -153,3 +153,7 @@ test "adaptive volume rejects malformed requests before producing caller output"
     ));
     try std.testing.expectEqual(@as(usize, 0), required);
 }
+
+test {
+    _ = @import("trace_test.zig");
+}

@@ -32,6 +32,8 @@ pub const OwnedSession = struct {
     prescription: programming.OwnedRecommendation,
     impact: []const volume.Impact = &.{},
     realization: ?Realization = null,
+    rejections: []const planning.solver.Rejection = &.{},
+    rejections_truncated: bool = false,
     hard_maximum_minutes: ?u16 = null,
 
     /// Final feasibility gate after progression has resolved the actual sets.
@@ -78,6 +80,8 @@ pub const OwnedSession = struct {
 pub const OwnedUnsatisfiable = struct {
     arena: std.heap.ArenaAllocator,
     failure: model.InfeasiblePlan,
+    rejections: []const planning.solver.Rejection = &.{},
+    rejections_truncated: bool = false,
 
     pub fn deinit(self: *OwnedUnsatisfiable) void {
         self.arena.deinit();
@@ -193,10 +197,13 @@ pub fn composeWithEquipment(
     };
 
     return switch (planned) {
-        .infeasible => |failure| .{ .unsatisfiable = try ownInfeasible(backing_allocator, failure) },
+        .infeasible => |failure| .{ .unsatisfiable = try ownInfeasible(backing_allocator, failure, workspace) },
         .search_exhausted => |failure| .{ .search_exhausted = try ownSearchExhausted(backing_allocator, failure) },
         .resolved => |resolved| {
             var owned = try ownPlan(backing_allocator, resolved.plan, resolved.prescription);
+            errdefer owned.deinit();
+            owned.rejections = try owned.arena.allocator().dupe(planning.solver.Rejection, workspace.rejections());
+            owned.rejections_truncated = workspace.rejections_truncated;
             owned.hard_maximum_minutes = problem.constraints.hard_maximum_minutes;
             const constrained = owned.plan.workload.omitted_optional_slot_count != 0;
             return if (constrained) .{ .constrained = owned } else .{ .successful = owned };
@@ -855,6 +862,7 @@ fn explainLimit(allocator: std.mem.Allocator, session: *OwnedSession, context: p
 fn ownInfeasible(
     backing_allocator: std.mem.Allocator,
     source: model.InfeasiblePlan,
+    workspace: *const planning.Workspace,
 ) Error!OwnedUnsatisfiable {
     var arena = std.heap.ArenaAllocator.init(backing_allocator);
     errdefer arena.deinit();
@@ -864,7 +872,13 @@ fn ownInfeasible(
         return error.OutOfMemory;
     failure.violations = allocator.dupe(model.InfeasibilityViolation, source.violations) catch
         return error.OutOfMemory;
-    return .{ .arena = arena, .failure = failure };
+    const rejections = try allocator.dupe(planning.solver.Rejection, workspace.rejections());
+    return .{
+        .arena = arena,
+        .failure = failure,
+        .rejections = rejections,
+        .rejections_truncated = workspace.rejections_truncated,
+    };
 }
 
 fn ownSearchExhausted(
@@ -1200,6 +1214,18 @@ test "composer realizes mixed prescriptions under time, indirect caps and tempor
         const session = sessionOf(&result) orelse return error.TestUnexpectedResult;
         const realized = session.realization.?;
         try std.testing.expectEqual(case.binding, realized.binding);
+        if (case.binding == .time_limit) {
+            const trace = @import("trace.zig");
+            var arena = std.heap.ArenaAllocator.init(allocator);
+            defer arena.deinit();
+            var builder = try trace.Builder.init(arena.allocator(), true);
+            trace.realization(&builder, realized, null);
+            const graph = try builder.finish();
+            try std.testing.expectEqualStrings("time_limit", graph.nodes[0].reason.?);
+            try std.testing.expectEqual(realized.requested_credit, try std.fmt.parseInt(u64, graph.nodes[0].before.?, 10));
+            try std.testing.expectEqual(realized.achieved_credit, try std.fmt.parseInt(u64, graph.nodes[0].after.?, 10));
+            try std.testing.expect(realized.achieved_credit < realized.requested_credit);
+        }
         try std.testing.expectEqual(case.sets, realized.actual_sets);
         try std.testing.expectEqual((@as(u64, case.sets) + 2) * volume.units_per_set, realized.achieved_credit);
         try std.testing.expectEqual(case.goal * volume.units_per_set / case.exposures, realized.requested_credit);

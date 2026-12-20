@@ -44,15 +44,18 @@ function describe(key, path) {
     const [field, childType, optional] = args.slice(i, i+3);
     const [schema, type] = describe(childType, name + title(field));
     const version = field === "version" && [
-      "AdaptiveRequest", "AdaptiveResponse", "AdaptiveCapabilityRequest", "AdaptiveCapabilityEstimate",
+      "AdaptiveTraceGraph", "AdaptiveRequest", "AdaptiveResponse", "AdaptiveCapabilityRequest", "AdaptiveCapabilityEstimate",
     ].includes(name);
-    const defaultedInput = +optional && ![
+    const optionalEnvelope = (name === "AdaptiveRequest" && field === "detail") ||
+      (name === "AdaptiveResponse" && field === "trace");
+    const defaultedInput = +optional && (optionalEnvelope || ![
+      "AdaptiveTraceGraph", "AdaptiveTraceNode", "AdaptiveTracePolicy",
       "AdaptiveRequest", "AdaptiveResponse", "AdaptiveCapabilityEstimate",
       "AdaptiveCapabilityEvidence", "AdaptiveCapabilityCalibration",
       "AdaptiveBoundsDiagnostic", "AdaptiveBoundsReport",
       "AdaptiveProgramsCatalogEntry", "AdaptiveProgramsLibraryMissing",
       "AdaptiveProgramsLifecycleProgramStateProposal",
-    ].includes(name);
+    ].includes(name));
     properties[field] = version ? { const: 1 } : schema;
     if (!defaultedInput) required.push(field);
     fields.push(`${field}${defaultedInput ? "?" : ""}: ${version ? "1" : type}`);
@@ -67,6 +70,8 @@ function describe(key, path) {
   return reference;
 }
 const oneOf = ["Request", "Response"].map(key => describe("adaptive_workflow." + key)[0]);
+defs.AdaptiveTraceGraph.properties.nodes.maxItems = 512;
+defs.AdaptiveTraceGraph.properties.sources.maxItems = 128;
 // These canonical operations share the adaptive type graph, but have their own
 // execution envelopes. They are definitions, never adaptVolume alternatives.
 for (const root of [

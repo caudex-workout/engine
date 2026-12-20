@@ -41,7 +41,9 @@ pub const PrepareRequest = struct {
     exposures: []const ExposureRef,
 };
 pub const ComposeRequest = session_inputs.ComposeRequest;
+pub const trace = @import("trace.zig");
 pub const Request = struct {
+    detail: ?trace.Detail = null,
     version: u32,
     operation: union(enum) {
         observe: ObservationRequest,
@@ -80,7 +82,7 @@ pub const Result = union(enum) {
     program_library: library.Response,
     invalid: []const u8,
 };
-pub const Response = struct { version: u32 = 1, result: Result };
+pub const Response = struct { version: u32 = 1, result: Result, trace: ?trace.Graph = null };
 
 fn prepare(arena: std.mem.Allocator, input: PrepareRequest) !adaptation.Inputs {
     if (input.exposures.len > adaptation.max_exposures or input.snapshot.scope != .all_history) return error.InvalidSnapshot;
@@ -185,6 +187,10 @@ fn checkGoals(intent: *goals_policy.Intent, session: *const composer.OwnedSessio
 }
 
 fn compose(arena: std.mem.Allocator, request: ComposeRequest) !Result {
+    return composeTraced(arena, request, null);
+}
+
+fn composeTraced(arena: std.mem.Allocator, request: ComposeRequest, builder: ?*trace.Builder) !Result {
     if (request.bounds) |policy| {
         const report = try limits.checkPolicy(arena, policy);
         if (!report.valid) return .{ .bounds = report };
@@ -275,6 +281,7 @@ fn compose(arena: std.mem.Allocator, request: ComposeRequest) !Result {
                 }
                 const report = if (input.bounds) |policy_bounds| try limits.realized(arena, policy_bounds, s.prescription.recommendation.exercises) else null;
                 if (report) |r| if (!r.valid) return .{ .bounds = r };
+                if (builder) |b| trace.session(b, &s, facts, input);
                 break :blk .{ .session = .{
                     .bounds = report,
                     .goal_intent = intent,
@@ -288,7 +295,10 @@ fn compose(arena: std.mem.Allocator, request: ComposeRequest) !Result {
                 } };
             },
             .invalid => |v| .{ .invalid = v.code },
-            .unsatisfiable => |v| .{ .unsatisfiable = v.failure },
+            .unsatisfiable => |v| blk: {
+                if (builder) |b| trace.infeasible(b, &v);
+                break :blk .{ .unsatisfiable = v.failure };
+            },
             .search_exhausted => |v| .{ .search_exhausted = v.failure },
         },
     };
@@ -297,6 +307,33 @@ fn compose(arena: std.mem.Allocator, request: ComposeRequest) !Result {
 /// All returned slices borrow the request or live in the caller's arena.
 /// Discard that arena as a unit after consuming the result.
 pub fn execute(arena: *std.heap.ArenaAllocator, request: Request) !Result {
+    return executeInner(arena, request, null);
+}
+
+pub fn explain(arena: *std.heap.ArenaAllocator, request: Request) !Response {
+    const detail = request.detail orelse return .{ .result = try execute(arena, request) };
+    var b = try trace.Builder.init(arena.allocator(), detail == .detailed);
+    const result = try executeInner(arena, request, &b);
+    switch (result) {
+        .observed => |o| trace.observe(&b, o.recovery),
+        .search_exhausted => |failure| _ = b.add(.{
+            .stage = .inference,
+            .code = "planning.search_exhausted",
+            .policy = trace.policy(failure.planner.id, failure.planner.version),
+            .after = b.number(failure.explored_state_count),
+            .unit = "assignments",
+        }),
+        .proposal => |p| @import("trace_volume.zig").record(&b, request.operation.evaluate, p, null),
+        .accepted => |state| {
+            const r = request.operation.resolve;
+            @import("trace_volume.zig").record(&b, r.inputs, r.proposal, state);
+        },
+        else => {},
+    }
+    return .{ .result = result, .trace = try b.finish() };
+}
+
+fn executeInner(arena: *std.heap.ArenaAllocator, request: Request, builder: ?*trace.Builder) !Result {
     if (request.version != 1) return error.UnsupportedVersion;
     if (request.operation != .program_library) try session_inputs.validate(request.operation);
     return switch (request.operation) {
@@ -305,7 +342,7 @@ pub fn execute(arena: *std.heap.ArenaAllocator, request: Request) !Result {
         .resolve => |input| .{ .accepted = try adaptation.resolve(input.inputs, input.proposal, input.choice) },
         .prepare => |input| .{ .prepared = try prepare(arena.allocator(), input) },
         .observe => |input| .{ .observed = try observe(arena.allocator(), input) },
-        .compose => |input| try compose(arena.allocator(), input),
+        .compose => |input| try composeTraced(arena.allocator(), input, builder),
         .estimate => |input| .{ .capability = try capability.estimate(arena.allocator(), input) },
         .program_library => |input| .{ .program_library = try library.execute(arena.allocator(), input) },
     };
@@ -324,12 +361,25 @@ pub fn run(allocator: std.mem.Allocator, bytes: []const u8) Error![]u8 {
         else => error.InvalidInput,
     };
     defer decoded.deinit();
-    const result = execute(&arena, decoded.value) catch |err| switch (err) {
+    const response = explain(&arena, decoded.value) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
-        else => Result{ .invalid = @errorName(err) },
+        else => Response{ .result = .{ .invalid = @errorName(err) } },
     };
     var writer = std.Io.Writer.fixed(try arena.allocator().alloc(u8, max_bytes));
-    std.json.Stringify.value(Response{ .result = result }, .{}, &writer) catch return error.OutputLimitReached;
+    if (response.trace != null) {
+        std.json.Stringify.value(response, .{}, &writer) catch {
+            // Never discard an otherwise valid prescription to fit evidence.
+            writer.end = 0;
+            const reduced = Response{ .result = response.result, .trace = .{
+                .nodes = &.{},
+                .sources = &.{},
+                .truncated = true,
+            } };
+            std.json.Stringify.value(reduced, .{}, &writer) catch return error.OutputLimitReached;
+        };
+    } else {
+        std.json.Stringify.value(.{ .version = response.version, .result = response.result }, .{}, &writer) catch return error.OutputLimitReached;
+    }
     return allocator.dupe(u8, writer.buffered());
 }
 
@@ -452,4 +502,8 @@ test "same athlete receives different goal prescriptions and retains practice an
     request.constraints = .{};
     request.goal_managed_slots = &.{squat};
     try t.expectEqual(.prescription_bounds, (try compose(arena.allocator(), request)).goal_conflict.code);
+}
+
+test {
+    _ = @import("trace_volume.zig");
 }

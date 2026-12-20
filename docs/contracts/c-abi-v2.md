@@ -65,6 +65,8 @@ accept host-approved records in `context.preferenceReview`.
 
 The [program library](program-library.md) uses the `program_library` operation inside `adaptVolume` v1.
 
+Request [decision traces](decision-traces.md) with optional `detail` in the `adaptVolume` payload.
+
 Use `check_bounds` inside `adaptVolume` v1 to inspect [programming bounds](programming-bounds.md).
 With `compose.bounds`, a hard violation returns `result.bounds` without a
 session. Inspect `result.session.bounds` for warnings on a valid prescription.

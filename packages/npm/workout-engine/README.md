@@ -58,6 +58,12 @@ and hard constraints remain authoritative.
 
 ## Adaptive muscle volume
 
+Pass `detail: "concise"` or `detail: "detailed"` alongside `version` and
+`operation` to request an optional `trace` from `adaptVolume`. Follow each
+node’s `parent` index toward its target and use `source` to look up evidence
+in `trace.sources`. Check `trace.truncated` before showing alternatives.
+Omit `detail` to preserve the existing response shape.
+
 In builds with adaptive-volume support, `caudex.adaptVolume(request)` and
 `caudex.runtime.adaptVolume(request)` share the same synchronous
 `AdaptiveRequest` and `AdaptiveResponse` types. The matching schema is exported

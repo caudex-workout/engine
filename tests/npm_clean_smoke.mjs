@@ -189,7 +189,7 @@ if (!preferenceSchema.$defs.PreferenceReviewRequest || review.sources.length || 
 }
 const id = bytes => ({ bytes });
 const phase = { version: 1, position: "microcycle", index: 5, step_start: 2, phase: "deload", source: "scheduled" };
-const composed = caudex.adaptVolume({ version: 1, operation: { compose: {
+const composed = caudex.adaptVolume({ version: 1, detail: "detailed", operation: { compose: {
   origin: {
     definition_id: id("block-plan"), definition_version: 1, definition_fingerprint: "fixture",
     instance_id: id("run"), occurrence_id: id("week-six"), block_id: id("emphasis"),
@@ -208,6 +208,10 @@ const composed = caudex.adaptVolume({ version: 1, operation: { compose: {
   },
   budget: { muscle_id: id("chest"), slot_id: id("press"), minimum_sets: 1, maximum_sets: 3, minutes_per_set: 2 },
 } } });
+if ("trace" in response || !composed.trace?.nodes.some(n => n.code === "program.deload") ||
+    !composed.trace.nodes.some(n => n.code === "prescription.metric" && n.reason === "rir" && n.after === "5")) {
+  throw new Error("npm clean-consumer packaging: optional decision trace lost");
+}
 if (composed.result.session?.plan.origin.phase?.source !== "scheduled" ||
     composed.result.session.prescription.exercises[0].sets.length !== 1) {
   throw new Error("npm clean-consumer packaging: phase provenance or deload ceiling lost");

@@ -45,6 +45,38 @@ const CandidateRange = struct {
     eligible_count: u16 = 0,
 };
 
+pub const max_rejections_per_slot = 8;
+
+/// First failing hard constraint. Only members of the slot's candidate
+/// universe are reported. A soft ranking loss belongs in alternatives.
+pub const Rejection = struct {
+    slot_id: model.Id,
+    exercise_id: model.Id,
+    reason: Reason,
+
+    pub const Reason = enum {
+        outside_universe,
+        excluded,
+        family_excluded,
+        movement_excluded,
+        equipment_excluded,
+        fixed_conflict,
+        bodyweight_required,
+        equipment_unavailable,
+        equipment_missing,
+        restriction,
+        progression_incompatible,
+        lane_reset_required,
+        movement_missing,
+        muscle_missing,
+        family_missing,
+        laterality_mismatch,
+        structural_type_mismatch,
+        duration_unknown,
+        volume_cap,
+    };
+};
+
 /// Allocator-backed bounded workspace. `solve` performs no allocation and all
 /// slices in its result remain valid until this workspace is reused or freed.
 pub const Workspace = struct {
@@ -66,6 +98,31 @@ pub const Workspace = struct {
     violations: []model.InfeasibilityViolation,
     fingerprint_storage: [64]u8 = undefined,
 
+    rejection_storage: [max_slots * max_rejections_per_slot]Rejection = undefined,
+    rejection_count: usize = 0,
+    rejections_truncated: bool = false,
+
+    /// Borrowed until workspace reuse. IDs borrow the input catalog and slots.
+    pub fn rejections(self: *const Workspace) []const Rejection {
+        return self.rejection_storage[0..self.rejection_count];
+    }
+
+    fn reject(self: *Workspace, start: usize, item: Rejection) void {
+        // Canonical slot order is established before candidate generation.
+        // Keep the lowest IDs even when the catalog arrives in reverse order.
+        const limit = start + max_rejections_per_slot;
+        if (self.rejection_count == limit) self.rejections_truncated = true;
+        var index = self.rejection_count;
+        while (index > start) {
+            const previous = self.rejection_storage[index - 1];
+            if (!std.mem.lessThan(u8, item.exercise_id.bytes, previous.exercise_id.bytes)) break;
+            if (index < limit) self.rejection_storage[index] = previous;
+            index -= 1;
+        }
+        if (index < limit) self.rejection_storage[index] = item;
+        self.rejection_count = @min(self.rejection_count + 1, limit);
+    }
+
     pub fn init(
         allocator: std.mem.Allocator,
         problem: model.PlanningProblem,
@@ -80,6 +137,8 @@ pub const Workspace = struct {
         ) catch return error.ProblemLimitExceeded;
 
         var result: Workspace = undefined;
+        result.rejection_count = 0;
+        result.rejections_truncated = false;
         result.allocator = allocator;
         result.owns_storage = true;
         result.slot_order = try allocator.alloc(usize, problem.slots.len);
@@ -195,6 +254,8 @@ pub fn solve(
     options: model.SolveOptions,
     workspace: *Workspace,
 ) SolveError!model.SolveResult {
+    workspace.rejection_count = 0;
+    workspace.rejections_truncated = false;
     try validateProblem(problem);
     try validateOptions(options);
     if (!workspaceFits(workspace, problem, options)) return error.ProblemLimitExceeded;
@@ -486,8 +547,16 @@ fn generateCandidates(
         const slot = problem.slots[slot_index];
         const range = &workspace.ranges[slot_index];
         range.* = .{ .offset = total };
+        const rejection_start = workspace.rejection_count;
         for (problem.catalog.exercises, 0..) |exercise, exercise_index| {
-            if (!try candidateEligible(problem, slot, exercise)) continue;
+            if (try candidateRejection(problem, slot, exercise)) |reason| {
+                if (reason != .outside_universe) workspace.reject(rejection_start, .{
+                    .slot_id = slot.id,
+                    .exercise_id = exercise.id,
+                    .reason = reason,
+                });
+                continue;
+            }
             range.eligible_count = std.math.add(u16, range.eligible_count, 1) catch
                 return error.ProblemLimitExceeded;
             const candidate = Candidate{
@@ -554,49 +623,65 @@ fn tieOrder(policy: model.TieBreakPolicy, left: []const u8, right: []const u8) s
 }
 
 fn candidateEligible(problem: model.PlanningProblem, slot: model.Slot, exercise: training.Exercise) SolveError!bool {
-    if (!candidateEligibleWithoutVolume(problem, slot, exercise)) return false;
-    if (try candidateVolumeConflict(problem, slot, exercise) != null) return false;
-    return true;
+    return try candidateRejection(problem, slot, exercise) == null;
 }
 
-fn candidateEligibleWithoutVolume(
+fn candidateRejection(
     problem: model.PlanningProblem,
     slot: model.Slot,
     exercise: training.Exercise,
-) bool {
+) SolveError!?Rejection.Reason {
+    if (rejectionWithoutVolume(problem, slot, exercise)) |reason| return reason;
+    if (try candidateVolumeConflict(problem, slot, exercise) != null) return .volume_cap;
+    return null;
+}
+
+fn rejectionWithoutVolume(
+    problem: model.PlanningProblem,
+    slot: model.Slot,
+    exercise: training.Exercise,
+) ?Rejection.Reason {
     switch (slot.selection) {
-        .fixed => |id| if (!id.eql(exercise.id)) return false,
+        .fixed => |id| if (!id.eql(exercise.id)) return .outside_universe,
         .adaptive => |adaptive| {
             switch (adaptive.universe) {
                 .catalog => {},
-                .allowlist => |allowlist| if (!exerciseSetContains(exercise, allowlist)) return false,
+                .allowlist => |allowlist| if (!exerciseSetContains(exercise, allowlist)) return .outside_universe,
             }
-            if (!matchesPlannerOnlyRequirements(exercise, adaptive.requirements)) return false;
+            const requirements = adaptive.requirements;
+            if (containsId(requirements.excluded_exercise_ids, exercise.id)) return .excluded;
+            if (!matchAllRequirement(exercise, requirements.muscles, .muscle))
+                return .muscle_missing;
+            if (!matchAllRequirement(exercise, requirements.movement_patterns, .movement))
+                return .movement_missing;
+            if (!matchAllRequirement(exercise, requirements.exercise_families, .family))
+                return .family_missing;
+            if (!matchRequirement(exercise, requirements.equipment, .equipment))
+                return .equipment_missing;
         },
     }
     const constraints = problem.constraints;
     for (constraints.slot_exercises) |binding| {
-        if (slot.id.eql(binding.slot_id) and !exercise.id.eql(binding.exercise_id)) return false;
+        if (slot.id.eql(binding.slot_id) and !exercise.id.eql(binding.exercise_id)) return .fixed_conflict;
     }
     const unloaded = slot.progression.method == .policy and
         slot.progression.method.policy.config.mode == .bodyweight;
     if (constraints.bodyweight_only and
         (!unloaded or exercise.knowledge == null or exercise.knowledge.?.loadingMode != .bodyweight))
-        return false;
+        return .bodyweight_required;
     // Shared eligibility below checks every declared requirement. With limited
     // equipment a loaded lane also needs affirmative evidence of its equipment.
     if (constraints.limited_equipment and !unloaded and
-        exercise_knowledge.requiredEquipmentSatisfied(exercise, &.{})) return false;
-    if (containsId(constraints.excluded_exercise_ids, exercise.id) or
-        hasAnyFamily(exercise, constraints.excluded_family_ids) or
-        hasAnyMovement(exercise, constraints.excluded_movement_pattern_ids) or
-        hasAnyEquipment(exercise, constraints.excluded_equipment_ids))
-        return false;
+        exercise_knowledge.requiredEquipmentSatisfied(exercise, &.{})) return .equipment_missing;
+    if (containsId(constraints.excluded_exercise_ids, exercise.id)) return .excluded;
+    if (hasAnyFamily(exercise, constraints.excluded_family_ids)) return .family_excluded;
+    if (hasAnyMovement(exercise, constraints.excluded_movement_pattern_ids)) return .movement_excluded;
+    if (hasAnyEquipment(exercise, constraints.excluded_equipment_ids)) return .equipment_excluded;
     if (slot.progression.method == .policy) {
-        if (slot.progression.method.compatibility(exercise) == .incompatible) return false;
+        if (slot.progression.method.compatibility(exercise) == .incompatible) return .progression_incompatible;
         // A host must explicitly reset an accepted lane before swapping exercises.
         if (slot.progression.method.policy.state) |state| {
-            if (!std.mem.eql(u8, state.data.exerciseId, exercise.id.bytes)) return false;
+            if (!std.mem.eql(u8, state.data.exerciseId, exercise.id.bytes)) return .lane_reset_required;
         }
     }
     // The standalone selector owns shared exercise-local hard eligibility;
@@ -613,10 +698,12 @@ fn candidateEligibleWithoutVolume(
     if (exercise_selection.eligibility(exercise, selection_role, .{
         .available_equipment_ids = constraints.available_equipment_ids,
         .excluded_restriction_ids = constraints.excluded_restriction_tag_ids,
-    }) != null) return false;
+    })) |reason| return switch (reason) {
+        inline else => |code| @field(Rejection.Reason, @tagName(code)),
+    };
     if (durationFor(problem, slot.id, exercise.id) == null and
-        constraints.unknown_duration_policy == .reject) return false;
-    return true;
+        constraints.unknown_duration_policy == .reject) return .duration_unknown;
+    return null;
 }
 
 fn candidateVolumeConflict(
@@ -675,14 +762,6 @@ fn policyCountsKind(policy: volume.CreditPolicy, kind: []const u8) bool {
         if (std.mem.eql(u8, candidate.bytes, kind)) return true;
     }
     return false;
-}
-
-fn matchesPlannerOnlyRequirements(exercise: training.Exercise, requirements: model.SlotRequirements) bool {
-    if (containsId(requirements.excluded_exercise_ids, exercise.id)) return false;
-    return matchAllRequirement(exercise, requirements.muscles, .muscle) and
-        matchAllRequirement(exercise, requirements.movement_patterns, .movement) and
-        matchAllRequirement(exercise, requirements.exercise_families, .family) and
-        matchRequirement(exercise, requirements.equipment, .equipment);
 }
 
 fn matchAllRequirement(exercise: training.Exercise, requirement: model.IdRequirement, taxonomy: Taxonomy) bool {
@@ -873,7 +952,7 @@ fn firstSlotVolumeConflict(
     slot: model.Slot,
 ) SolveError!?volume.CapConflict {
     for (problem.catalog.exercises) |exercise| {
-        if (!candidateEligibleWithoutVolume(problem, slot, exercise)) continue;
+        if (rejectionWithoutVolume(problem, slot, exercise) != null) continue;
         if (try candidateVolumeConflict(problem, slot, exercise)) |conflict| return conflict;
     }
     return null;
@@ -1907,6 +1986,9 @@ test "adaptive policy selection requires a reset to swap and respects loading se
     var storage: FixedWorkspace = .{};
     var workspace = try storage.workspace(problem, .{});
     try std.testing.expect((try solve(problem, .{}, &workspace)) == .infeasible);
+    try std.testing.expectEqual(2, workspace.rejections().len);
+    try std.testing.expectEqual(Rejection.Reason.progression_incompatible, workspace.rejections()[0].reason);
+    try std.testing.expectEqual(Rejection.Reason.lane_reset_required, workspace.rejections()[1].reason);
     slot.progression = slot.progression.reset(slot.progression.method);
     const plan = (try solve(problem, .{}, &workspace)).resolved;
     try std.testing.expectEqualStrings("b-pull-up", plan.slots[0].exercise_id.bytes);
@@ -1960,6 +2042,9 @@ test "goal constraints intersect exercise pins, equipment availability and lane 
     var workspace = try storage.workspace(problem, .{});
     problem.constraints.limited_equipment = true;
     try std.testing.expect((try solve(problem, .{}, &workspace)) == .infeasible);
+    try std.testing.expectEqual(3, workspace.rejections().len);
+    try std.testing.expectEqual(Rejection.Reason.equipment_missing, workspace.rejections()[0].reason);
+    try std.testing.expectEqual(Rejection.Reason.equipment_unavailable, workspace.rejections()[2].reason);
     problem.constraints.available_equipment_ids = &.{testId("barbell")};
     const loaded = (try solve(problem, .{}, &workspace)).resolved;
     try std.testing.expectEqualStrings("c-loaded", loaded.slots[0].exercise_id.bytes);
@@ -2058,4 +2143,37 @@ test "retention limits reject excessive expansion before allocating" {
     try std.testing.expectError(error.InvalidOptions, Workspace.init(std.testing.allocator, problem, .{
         .candidate_limit_per_slot = max_retained_candidates_per_slot + 1,
     }));
+}
+
+test "hard rejections retain canonical bounded evidence and reset on workspace reuse" {
+    var exercises: [10]training.Exercise = undefined;
+    var excluded: [9]model.Id = undefined;
+    for (&exercises, [_][]const u8{ "j", "i", "h", "g", "f", "e", "d", "c", "b", "a" }, 0..) |*exercise, id, i| {
+        exercise.* = .{ .id = testId(id) };
+        if (i > 0) excluded[i - 1] = exercise.id;
+    }
+    const slots = [_]model.Slot{
+        .{ .id = testId("slot"), .selection = .{ .adaptive = .{} }, .progression = testLane("lane") },
+    };
+    var problem = testProblem(&exercises, &slots);
+    problem.constraints.excluded_exercise_ids = &excluded;
+    var workspace = try Workspace.init(std.testing.allocator, problem, .{});
+    defer workspace.deinit();
+    for (0..2) |_| {
+        const plan = (try solve(problem, .{}, &workspace)).resolved;
+        try std.testing.expectEqualStrings("j", plan.slots[0].exercise_id.bytes);
+        try std.testing.expectEqual(0, plan.slots[0].alternatives.len);
+        try std.testing.expect(workspace.rejections_truncated);
+        try std.testing.expectEqual(max_rejections_per_slot, workspace.rejections().len);
+        for (workspace.rejections(), "abcdefgh") |item, id| {
+            try std.testing.expectEqual(Rejection.Reason.excluded, item.reason);
+            try std.testing.expect(item.slot_id.eql(slots[0].id));
+            try std.testing.expectEqual(id, item.exercise_id.bytes[0]);
+        }
+        std.mem.reverse(training.Exercise, &exercises);
+    }
+    problem.constraints.excluded_exercise_ids = &.{};
+    _ = try solve(problem, .{}, &workspace);
+    try std.testing.expectEqual(0, workspace.rejections().len);
+    try std.testing.expect(!workspace.rejections_truncated);
 }
