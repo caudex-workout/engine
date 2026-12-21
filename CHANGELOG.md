@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add an [offline host handoff](docs/host-handoff.md) that resumes a tracked
+  workout in a fresh process and verifies progression, retry handling and
+  the next prescription with its explanations.
+
 - Add optional [exercise content manifests](docs/contracts/exercise-content.md)
   to the Zig and npm catalogs. Hosts can resolve localized resources without
   changing programming snapshots or the pinned catalog.

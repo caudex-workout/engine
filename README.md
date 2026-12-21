@@ -22,6 +22,7 @@ and whether a proposal is accepted or stored.
 ## Choose your path
 
 - [npm/TypeScript and browser usage](#npm-quickstart)
+- [Offline host integration and state handoff](docs/host-handoff.md) (unreleased)
 - [Zig package integration](#zig-package)
 - [C integration and release artifacts](docs/release/c.md)
 - [CLI and TUI reference client](apps/caudex-cli/README.md)

@@ -46,7 +46,7 @@ try {
   await mkdir(join(project, "typescript-node"));
   await cp(resolve("examples/typescript-node/mixed-progression.ts"), join(project, "typescript-node/mixed-progression.ts"));
   await cp(resolve("examples/typescript-node/adaptive.ts"), join(project, "typescript-node/adaptive.ts"));
-  for (const file of ["custom-program.ts", "upper-lower.json"]) {
+  for (const file of ["custom-program.ts", "upper-lower.json", "handoff.mjs", "handoff-tracking.mjs"]) {
     await cp(resolve("examples/typescript-node", file), join(project, "typescript-node", file));
   }
   await cp(resolve("examples/browser"), join(project, "browser"), { recursive: true });
@@ -84,6 +84,7 @@ try {
   const browser = join(project, "browser");
   run(process.execPath, ["dist-node/typescript-node/mixed-progression.js"], project, true);
   run(process.execPath, ["dist-node/typescript-node/adaptive.js"], project, true);
+  run(process.execPath, ["typescript-node/handoff.mjs"], project, true);
   const custom = run(process.execPath, ["dist-node/typescript-node/custom-program.js"], project, true);
   const rotation = JSON.parse(custom.stdout);
   if (rotation.map(session => session.role).join(",") !== "upper-a,lower-a,upper-b,lower-b" ||
