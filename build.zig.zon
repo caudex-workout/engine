@@ -22,6 +22,7 @@
         "tracking",
         "workflows",
         "catalog/root.zig",
+        "catalog/content.zig",
         "catalog/generated",
         "catalog/source-manifest.json",
         "catalog/THIRD_PARTY_NOTICES.md",

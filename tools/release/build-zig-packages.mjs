@@ -7,7 +7,7 @@ const output = resolve(process.argv[2] ?? join(root, "zig-out", "zig-packages"))
 const packages = {
   core: ["src", "tracking", "workflows", "portable", "fixtures", "adapters/persistence.zig"],
   sqlite: ["adapters/sqlite.zig", "adapters/sqlite"],
-  "exercise-catalog": ["catalog/root.zig", "catalog/generated", "catalog/source-manifest.json", "catalog/THIRD_PARTY_NOTICES.md", "catalog/upstream/LICENSE.md"],
+  "exercise-catalog": ["catalog/root.zig", "catalog/content.zig", "catalog/generated", "catalog/source-manifest.json", "catalog/THIRD_PARTY_NOTICES.md", "catalog/upstream/LICENSE.md"],
   cli: ["apps/caudex-cli"],
 };
 

@@ -4,6 +4,7 @@
 const std = @import("std");
 const caudex = @import("caudex");
 
+pub const content = @import("content.zig");
 pub const schema_version: u32 = 2;
 pub const max_records: usize = 2000;
 pub const max_search_results: usize = 256;

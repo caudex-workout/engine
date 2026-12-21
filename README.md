@@ -164,7 +164,9 @@ and import `@import("caudex")` plus the optional database-independent
 contracts, plus the optional `@import("caudex_sqlite")` adapter. The
 optional `@import("caudex_exercise_catalog")` module supplies the pinned
 first-party textual catalog without making it a core dependency. npm hosts can
-install the equivalent `@caudex-workout/exercise-catalog` package. The
+install the equivalent `@caudex-workout/exercise-catalog` package. Both support
+[optional content manifests](docs/contracts/exercise-content.md) for localized
+instructions, cues and media references on first-party or custom exercises. The
 [Zig package guide](docs/zig-package.md) documents dependency wiring, public
 modules, persistence ownership/error/compatibility semantics, the Zig 0.16.x
 support policy, and the checked-in consumer. `zig build test-zig-package`

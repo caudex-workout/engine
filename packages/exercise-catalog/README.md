@@ -23,3 +23,42 @@ Use `projectKnowledge`, `projectCapabilities`,
 `supportsProgressionCapability`, and `relationships` to consume it. Taxonomy
 refs retain source values/IDs and expose Caudex-owned `normalizedId` values;
 search and core projection use those normalized IDs.
+
+## Optional content
+
+Keep a separate manifest for presentation. The host can use any stable exercise
+ID, including its own variants. This example uses original MIT-licensed text.
+
+```ts
+import { resolveContent, validateContentManifest } from "@caudex-workout/exercise-catalog";
+
+const text = new Map([["curl-cue@1", "Pause briefly at the top of the curl."]]);
+const saved = JSON.stringify({
+  schemaVersion: 1,
+  resources: [{
+    exerciseId: "host:seated-curl", kind: "cues", locale: "en",
+    resourceId: "curl-cue", version: "1", source: "Caudex example",
+    attribution: "Caudex contributors", license: "MIT",
+  }],
+});
+const manifest: unknown = JSON.parse(saved);
+validateContentManifest(manifest);
+const cue = resolveContent(manifest, "host:seated-curl", "cues", "en-GB");
+const copy = cue && text.get(`${cue.resourceId}@${cue.version}`);
+```
+
+Use `instructions`, `cues`, `video`, `image`, `muscle_diagram`, or `education`.
+Resolution compares locale tags case-insensitively, drops one trailing subtag
+at a time, then tries `und`. Missing content returns `undefined`. Fetching,
+storage, caching, playback and rights checks belong to the host.
+
+Both functions throw `TypeError` for an invalid manifest. Handle that error
+separately from programming. Each exercise, kind and locale has at most one
+mapping, and each resource ID has one version across the manifest. Version 1
+accepts up to 256 references with exactly the fields shown above.
+Exercise IDs retain all 1–200 UTF-8 bytes exactly, including whitespace.
+Resource IDs and versions take 1–128 UTF-8 bytes and source, attribution and
+license take 1–512 each. These five fields exclude ASCII controls, DEL and
+surrounding ASCII spaces.
+Locales take up to 35 ASCII bytes with 2–8 letters followed by zero or more
+hyphen-separated subtags of 1–8 letters or digits.

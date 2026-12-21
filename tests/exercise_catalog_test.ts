@@ -1,5 +1,9 @@
 import {
   catalog,
+  type ContentManifest,
+  type ContentResource,
+  resolveContent,
+  validateContentManifest,
   fingerprint,
   mergeCatalog,
   project,
@@ -31,5 +35,79 @@ try {
   throw new Error("duplicate host overrides were accepted");
 } catch (error) {
   if (!(error instanceof Error) || !error.message.includes("Duplicate catalog override ID")) throw error;
+}
+const cue: ContentResource = {
+  exerciseId: record.id, resourceId: "host:curl", version: "1", locale: "und", kind: "cues",
+  source: "Host", license: "MIT", attribution: "Équipe technique",
+};
+const customId = "host:custom-curl";
+const manifest: ContentManifest = {
+  schemaVersion: 1,
+  resources: [
+    cue,
+    { ...cue, locale: "fr", resourceId: "host:curl-fr" },
+    { ...cue, locale: "fr-CA", resourceId: "host:curl-ca" },
+    { ...cue, exerciseId: customId, resourceId: "host:variant" },
+    { ...cue, exerciseId: customId, resourceId: "host:variant-fr", locale: "fr" },
+  ],
+};
+const restored: unknown = JSON.parse(JSON.stringify(manifest));
+validateContentManifest(restored);
+if (JSON.stringify(restored) !== JSON.stringify(manifest)) throw new Error("content round trip failed");
+if (resolveContent(restored, record.id, "cues", "FR-ca")?.resourceId !== "host:curl-ca" ||
+    resolveContent(restored, record.id, "cues", "fr-Latn-FR")?.resourceId !== "host:curl-fr" ||
+    resolveContent(restored, record.id, "cues", "de")?.resourceId !== cue.resourceId ||
+    resolveContent(restored, customId, "cues", "fr-FR")?.resourceId !== "host:variant-fr" ||
+    resolveContent(restored, customId, "cues", "de")?.resourceId !== "host:variant" ||
+    resolveContent(restored, customId, "video", "fr") !== undefined ||
+    resolveContent(restored, "unknown", "cues", "fr") !== undefined) {
+  throw new Error("exercise content resolution failed");
+}
+
+function expectInvalid(action: () => void) {
+  try {
+    action();
+  } catch (error) {
+    if (error instanceof TypeError) return;
+    throw error;
+  }
+  throw new Error("accepted malformed exercise content");
+}
+
+for (const invalid of [
+  { schemaVersion: 2, resources: [] },
+  { ...manifest, extra: true },
+  { ...manifest, resources: [cue, { ...cue, locale: "UND", resourceId: "other" }] },
+  { ...manifest, resources: [cue, { ...cue, version: "2", exerciseId: customId }] },
+]) expectInvalid(() => validateContentManifest(invalid));
+
+for (const patch of [
+  { exerciseId: "" }, { resourceId: " bad" }, { version: "1 " }, { locale: "fr--CA" },
+  { kind: "film" }, { source: null }, { attribution: "\ud800" }, { license: "a\nb" }, { extra: 1 },
+]) expectInvalid(() => validateContentManifest({ ...manifest, resources: [{ ...cue, ...patch }] }));
+expectInvalid(() => resolveContent(restored, record.id, "cues", "fr_CA"));
+expectInvalid(() => resolveContent({ ...manifest, resources: [cue, cue] }, customId, "video", "en"));
+
+const opaqueId = " host:\u0000curl ";
+const opaqueManifest = { ...manifest, resources: [{ ...cue, exerciseId: opaqueId }] };
+if (!resolveContent(opaqueManifest, opaqueId, "cues", "und") ||
+    resolveContent(opaqueManifest, opaqueId.trim(), "cues", "und")) {
+  throw new Error("host exercise ID was normalized");
+}
+expectInvalid(() => resolveContent(restored, "x".repeat(201), "cues", "en"));
+for (const delta of [-1, 0, 1]) {
+  const check = (resources: ContentResource[]) => {
+    const validate = () => validateContentManifest({ schemaVersion: 1, resources });
+    if (delta > 0) expectInvalid(validate);
+    else validate();
+  };
+  check(Array.from({ length: 256 + delta }, (_, i) => ({ ...cue, exerciseId: String(i) })));
+  check([{ ...cue, exerciseId: "é" + "a".repeat(198 + delta) }]);
+  check([{ ...cue, resourceId: "é" + "a".repeat(126 + delta) }]);
+  check([{ ...cue, attribution: "é" + "a".repeat(510 + delta) }]);
+  check([{ ...cue, locale: "en-abcdefgh-abcdefgh-abcdefgh-" + "a".repeat(5 + delta) }]);
+}
+if (JSON.stringify(project(record)) !== JSON.stringify(projected)) {
+  throw new Error("content changed the programming projection");
 }
 console.log(`caudex exercise catalog runtime passed: ${records.length} records, ${fingerprint}`);

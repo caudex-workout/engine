@@ -109,6 +109,7 @@
   "schemas": [
     "schemas/adaptation/v1/adaptation.schema.json",
     "schemas/discovery/v1/discovery.schema.json",
+    "schemas/exercise-content/v1/manifest.schema.json",
     "schemas/methodologies/double-progression-config-v1.schema.json",
     "schemas/methodologies/double-progression-state-v1.schema.json",
     "schemas/methodologies/exercise-policy-config-v1.schema.json",

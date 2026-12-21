@@ -135,3 +135,99 @@ export function mergeCatalog(overrides: readonly ExerciseCatalogRecord[]): Exerc
   }
   return [...byId.values()].sort((left, right) => left.id.localeCompare(right.id, "en"));
 }
+
+const contentKinds = ["instructions", "cues", "video", "image", "muscle_diagram", "education"] as const;
+export type ContentKind = typeof contentKinds[number];
+export interface ContentResource {
+  exerciseId: string;
+  resourceId: string;
+  version: string;
+  locale: string;
+  kind: ContentKind;
+  source: string;
+  license: string;
+  attribution: string;
+}
+export interface ContentManifest {
+  schemaVersion: 1;
+  resources: readonly ContentResource[];
+}
+
+const maxResources = 256;
+const maxExerciseIdBytes = 200;
+const maxIdentifierBytes = 128;
+const maxMetadataBytes = 512;
+const maxLocaleBytes = 35;
+const utf8 = new TextEncoder();
+
+function validUtf8(value: unknown, maxBytes: number): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= maxBytes &&
+    !/[\ud800-\udfff]/u.test(value) && utf8.encode(value).length <= maxBytes;
+}
+
+function validText(value: unknown, maxBytes: number): value is string {
+  return validUtf8(value, maxBytes) && !/^ | $|[\x00-\x1f\x7f]/.test(value);
+}
+
+function validLocale(value: unknown): value is string {
+  return typeof value === "string" && value.length <= maxLocaleBytes &&
+    /^[a-zA-Z]{2,8}(-[a-zA-Z0-9]{1,8})*$/.test(value);
+}
+
+function hasFields(value: unknown, fields: readonly string[]): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) &&
+    Object.keys(value).length === fields.length && fields.every((key) => Object.hasOwn(value, key));
+}
+
+const resourceFields = [
+  "exerciseId", "resourceId", "version", "locale", "kind", "source", "license", "attribution",
+];
+
+/** Validates decoded JSON independently of the host's programming snapshot. */
+export function validateContentManifest(value: unknown): asserts value is ContentManifest {
+  if (!hasFields(value, ["schemaVersion", "resources"]) || value.schemaVersion !== 1 ||
+      !Array.isArray(value.resources) || value.resources.length > maxResources) {
+    throw new TypeError("Invalid exercise content manifest.");
+  }
+  const versions = new Map<string, string>();
+  const mappings = new Set<string>();
+  for (const resource of value.resources) {
+    if (!hasFields(resource, resourceFields) ||
+        !validUtf8(resource.exerciseId, maxExerciseIdBytes) ||
+        !validText(resource.resourceId, maxIdentifierBytes) ||
+        !validText(resource.version, maxIdentifierBytes) ||
+        !validLocale(resource.locale) || !contentKinds.includes(resource.kind as ContentKind) ||
+        !validText(resource.source, maxMetadataBytes) ||
+        !validText(resource.license, maxMetadataBytes) ||
+        !validText(resource.attribution, maxMetadataBytes)) {
+      throw new TypeError("Invalid exercise content reference.");
+    }
+    const previous = versions.get(resource.resourceId);
+    if (previous !== undefined && previous !== resource.version) {
+      throw new TypeError("Conflicting exercise content versions.");
+    }
+    versions.set(resource.resourceId, resource.version);
+    const key = JSON.stringify([resource.exerciseId, resource.kind, resource.locale.toLowerCase()]);
+    if (mappings.has(key)) throw new TypeError("Ambiguous exercise content mapping.");
+    mappings.add(key);
+  }
+}
+
+/** Returns a borrowed reference, trying parent locales and finally und. */
+export function resolveContent(
+  manifest: ContentManifest, exerciseId: string, kind: ContentKind, locale: string,
+): ContentResource | undefined {
+  validateContentManifest(manifest);
+  if (!validUtf8(exerciseId, maxExerciseIdBytes) || !contentKinds.includes(kind) || !validLocale(locale)) {
+    throw new TypeError("Invalid exercise content query.");
+  }
+  let candidate = locale.toLowerCase();
+  while (true) {
+    const match = manifest.resources.find((resource) =>
+      resource.exerciseId === exerciseId && resource.kind === kind &&
+      resource.locale.toLowerCase() === candidate);
+    if (match || candidate === "und") return match;
+    const separator = candidate.lastIndexOf("-");
+    candidate = separator < 0 ? "und" : candidate.slice(0, separator);
+  }
+}

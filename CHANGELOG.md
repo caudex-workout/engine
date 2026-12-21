@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add optional [exercise content manifests](docs/contracts/exercise-content.md)
+  to the Zig and npm catalogs. Hosts can resolve localized resources without
+  changing programming snapshots or the pinned catalog.
+
 - Add [Zig workout logging utilities](docs/contracts/workout-logger.md) for
   rest timers, countdowns, stopwatches, set copying, unit conversion and
   scoped catalog and history queries. The portable example covers template

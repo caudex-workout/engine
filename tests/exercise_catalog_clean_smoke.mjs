@@ -15,12 +15,15 @@ try {
   run("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", join(pack, tarball)], project);
   await writeFile(join(project, "smoke.mjs"), `
 import { readFile } from "node:fs/promises";
-import { catalog, project, search } from "@caudex-workout/exercise-catalog";
+import { catalog, project, resolveContent, search, validateContentManifest } from "@caudex-workout/exercise-catalog";
 import asset from "@caudex-workout/exercise-catalog/catalog.json" with { type: "json" };
 import manifest from "@caudex-workout/exercise-catalog/source-manifest.json" with { type: "json" };
 const [record] = search({ text: "air bike", limit: 1 });
 if (!record || project(record).id !== record.id || asset.fingerprint !== catalog.fingerprint || catalog.mediaIncluded) throw new Error("clean catalog package failed");
 if (manifest.license !== "Unlicense" || manifest.normalizedOutputFingerprint !== catalog.fingerprint) throw new Error("catalog source manifest mismatch");
+const empty = { schemaVersion: 1, resources: [] };
+validateContentManifest(empty);
+if (resolveContent(empty, record.id, "video", "en") !== undefined) throw new Error("unexpected video");
 const entry = import.meta.resolve("@caudex-workout/exercise-catalog");
 const notice = await readFile(new URL("../NOTICE", entry), "utf8");
 if (!notice.includes("Unlicense") || !notice.includes("No upstream images")) throw new Error("catalog third-party notice missing");
@@ -29,9 +32,11 @@ if (!upstreamLicense.includes("free and unencumbered software released into the 
 `);
   run(process.execPath, ["smoke.mjs"], project);
   await writeFile(join(project, "smoke.ts"), `
-import { search, type ExerciseCatalogRecord } from "@caudex-workout/exercise-catalog";
+import { resolveContent, search, validateContentManifest, type ContentResource, type ExerciseCatalogRecord } from "@caudex-workout/exercise-catalog";
 const result: ExerciseCatalogRecord[] = search({ category: "strength", limit: 2 });
-void result;
+const manifest: unknown = JSON.parse('{"schemaVersion":1,"resources":[]}');
+validateContentManifest(manifest);
+const cue: ContentResource | undefined = resolveContent(manifest, result[0].id, "cues", "en");
 `);
   await writeFile(join(project, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, noEmit: true, target: "ES2022", module: "NodeNext", moduleResolution: "NodeNext" }, files: ["smoke.ts"] }));
   run(process.execPath, [resolve("packages/npm/workout-engine/node_modules/typescript/bin/tsc"), "--project", "tsconfig.json"], project);

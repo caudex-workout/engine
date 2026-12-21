@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://caudex.dev/schemas/exercise-content/v1/manifest.schema.json",
+  "title": "Exercise content manifest v1",
+  "description": "Catalog validators additionally enforce UTF-8 byte limits, unique exercise/kind/locale mappings and one version per resource ID.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "resources"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "resources": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["exerciseId", "resourceId", "version", "kind", "locale", "source", "attribution", "license"],
+        "properties": {
+          "exerciseId": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "resourceId": { "$ref": "#/$defs/id" },
+          "version": { "$ref": "#/$defs/id" },
+          "kind": { "enum": ["instructions", "cues", "video", "image", "muscle_diagram", "education"] },
+          "locale": { "type": "string", "maxLength": 35, "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$" },
+          "source": { "$ref": "#/$defs/text" },
+          "attribution": { "$ref": "#/$defs/text" },
+          "license": { "$ref": "#/$defs/text" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1, "maxLength": 512, "pattern": "^(?! )(?!.* $)[^\\u0000-\\u001f\\u007f]+$" },
+    "id": { "$ref": "#/$defs/text", "maxLength": 128 }
+  }
+}

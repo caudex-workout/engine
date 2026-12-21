@@ -36,3 +36,22 @@ export declare function projectCapabilities(record: ExerciseCatalogRecord): Capa
 export declare function supportsProgressionCapability(record: ExerciseCatalogRecord, capability: keyof ProgressionCapabilities): boolean;
 export declare function relationships(record: ExerciseCatalogRecord, query?: Pick<SearchQuery, "relationshipKind" | "relatedExerciseId">): CuratedRelationship[];
 export declare function mergeCatalog(overrides: readonly ExerciseCatalogRecord[]): ExerciseCatalogRecord[];
+export type ContentKind = "instructions" | "cues" | "video" | "image" | "muscle_diagram" | "education";
+export interface ContentResource {
+  exerciseId: string;
+  resourceId: string;
+  version: string;
+  locale: string;
+  kind: ContentKind;
+  source: string;
+  license: string;
+  attribution: string;
+}
+export interface ContentManifest {
+  schemaVersion: 1;
+  resources: readonly ContentResource[];
+}
+export declare function validateContentManifest(value: unknown): asserts value is ContentManifest;
+export declare function resolveContent(
+  manifest: ContentManifest, exerciseId: string, kind: ContentKind, locale: string,
+): ContentResource | undefined;

@@ -32,3 +32,115 @@ test "host overrides replace by stable ID and reject duplicates" {
     try std.testing.expectEqualStrings("Replacement", merged[0].name);
     try std.testing.expectError(error.DuplicateOverrideId, catalog.merge(&base, &.{ overrides[0], overrides[0] }, &output));
 }
+
+test {
+    _ = @import("invariance_test.zig");
+}
+
+const content = catalog.content;
+const cue: content.Resource = .{
+    .exerciseId = "free-exercise-db:Bodyweight_Squat",
+    .resourceId = "squat-cue",
+    .version = "1",
+    .locale = "und",
+    .kind = .cues,
+    .source = "Caudex example",
+    .attribution = "Caudex contributors",
+    .license = "MIT",
+};
+
+test "localized content round trips independently of the catalog" {
+    var localized = cue;
+    localized.locale = "fr";
+    localized.resourceId = "squat-fr";
+    var custom = cue;
+    custom.exerciseId = "host:tempo-squat";
+    var translation = localized;
+    translation.exerciseId = custom.exerciseId;
+    const manifest: content.Manifest = .{
+        .schemaVersion = 1,
+        .resources = &.{ cue, localized, custom, translation },
+    };
+    var out: [2048]u8 = undefined;
+    try std.testing.expectError(error.OutputLimitReached, manifest.encode(out[0..8]));
+    const restored = try content.decode(std.testing.allocator, try manifest.encode(&out));
+    defer restored.deinit();
+    @memset(&out, 0);
+    try std.testing.expectEqualDeep(manifest, restored.value);
+    for ([_][]const u8{ cue.exerciseId, custom.exerciseId }) |id| {
+        const french = (try restored.value.resolve(id, .cues, "FR-Latn-CA")).?;
+        try std.testing.expectEqualStrings("squat-fr", french.resourceId);
+        const fallback = (try restored.value.resolve(id, .cues, "de")).?;
+        try std.testing.expectEqualStrings(cue.resourceId, fallback.resourceId);
+        try std.testing.expect(try restored.value.resolve(id, .video, "fr") == null);
+    }
+}
+
+test "reject conflicting mappings and malformed references" {
+    var entries = [_]content.Resource{ cue, cue };
+    const manifest: content.Manifest = .{ .schemaVersion = 1, .resources = &entries };
+    entries[1].locale = "UND";
+    entries[1].resourceId = "other";
+    try std.testing.expectError(error.AmbiguousMapping, manifest.validate());
+    entries[1] = cue;
+    entries[1].version = "2";
+    entries[1].locale = "fr";
+    try std.testing.expectError(error.AmbiguousVersion, manifest.validate());
+    entries[1].locale = "fr_CA";
+    try std.testing.expectError(error.InvalidLocale, manifest.validate());
+    entries[1].license = "";
+    try std.testing.expectError(error.InvalidReference, manifest.validate());
+    for ([_][]const u8{
+        \\{"schemaVersion":"1","resources":[]}
+        ,
+        \\{"schemaVersion":1,"resources":[],"extra":true}
+        ,
+        \\{"schemaVersion":1,"resources":[{"kind":2}]}
+        ,
+        \\{"schemaVersion":1,"resources":[],"resources":[]}
+        ,
+    }) |input| try std.testing.expectError(error.MalformedJson, content.decode(std.testing.allocator, input));
+}
+
+test "manifest bounds preserve canonical exercise IDs and reject excess resources" {
+    var entries: [content.max_resources + 1]content.Resource = undefined;
+    var ids: [entries.len][200]u8 = undefined;
+    for (&entries, &ids, 0..) |*item, *id, i| {
+        @memset(id, 'a');
+        _ = try std.fmt.bufPrint(id, "{d}", .{i});
+        item.* = cue;
+        item.exerciseId = id;
+        item.version = "v" ** 128;
+        item.source = "é" ** 256;
+        item.locale = "en-abcdefgh-abcdefgh-abcdefgh-abcde";
+    }
+    var manifest: content.Manifest = .{ .schemaVersion = 1, .resources = &entries };
+    try std.testing.expectError(error.TooManyResources, manifest.validate());
+    manifest.resources = entries[0..content.max_resources];
+    try manifest.validate();
+    manifest.resources = entries[0 .. content.max_resources - 1];
+    try manifest.validate();
+    entries[0].exerciseId = "a" ** 201;
+    try std.testing.expectError(error.InvalidReference, manifest.validate());
+    entries[0].exerciseId = "a" ** 199;
+    entries[0].version = "v" ** 129;
+    try std.testing.expectError(error.InvalidReference, manifest.validate());
+    entries[0].version = "v" ** 127;
+    entries[0].resourceId = "distinct";
+    entries[0].source = "a" ** 513;
+    try std.testing.expectError(error.InvalidReference, manifest.validate());
+    entries[0].source = "a" ** 511;
+    entries[0].locale = "en-abcdefgh-abcdefgh-abcdefgh-abcdef";
+    try std.testing.expectError(error.InvalidLocale, manifest.validate());
+    entries[0].locale = "en-abcdefgh-abcdefgh-abcdefgh-abcd";
+    try manifest.validate();
+}
+
+test "wire kinds must be names even when a numeric string is a valid Zig enum tag" {
+    const invalid =
+        \\{"schemaVersion":1,"resources":[{"kind":"0","exerciseId":"row",
+        \\"resourceId":"a","version":"1","locale":"en","source":"host",
+        \\"license":"MIT","attribution":"Author"}]}
+    ;
+    try std.testing.expectError(error.MalformedJson, content.decode(std.testing.allocator, invalid));
+}
