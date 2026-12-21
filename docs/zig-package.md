@@ -96,6 +96,13 @@ depends only on `caudex`. Its minimal start and read calculations consume
 explicit borrowed snapshots and caller-owned buffers; they perform no
 allocation, persistence, clock access, or terminal behavior.
 
+Import the core package's `caudex_workflows` module and use its `logger`
+namespace for template selection, previous performance, loading, notes,
+completion and records. Timers and set drafts are also available directly
+as `caudex_tracking.timer` and `caudex_tracking.copy`. See the
+[workout logger contract](contracts/workout-logger.md) for ownership,
+restoration and unit conversion rules.
+
 The accepted [CWE-103 architecture review](tracking/architecture-review-cwe-103.md)
 documents package ownership, idempotency, revisions, short-workout completion,
 active-workout ambiguity, correction prerequisites, deferred features, and

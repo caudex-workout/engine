@@ -795,3 +795,95 @@ test "conditioning template logs interrupted third effort without filling missin
     metrics[4][0].value.unit = .min;
     try std.testing.expectError(error.InvalidConditioning, workflows.conditioningLogs(&phases, &ids, tracked, &logs));
 }
+
+test "logger search keeps the lowest matching IDs within the host scope" {
+    const logger = workflows.logger;
+    const entry = tracking.ManagedExercise{
+        .host_scope_key = scope.host_scope_key,
+        .exercise = .{ .id = "z", .name = "Press" },
+        .revision = 1,
+        .availability = .active,
+        .updated_at = timestamp,
+    };
+    var entries = [_]tracking.ManagedExercise{entry} ** 5;
+    entries[1].exercise = .{ .id = "b", .aliases = &.{"PRESS overhead"} };
+    entries[2].exercise = .{ .id = "a", .name = "Press" };
+    entries[3].availability = .archived;
+    entries[3].exercise.id = "0";
+    entries[4].host_scope_key = .{ .bytes = "other" };
+    entries[4].exercise.id = "1";
+    const snapshot = tracking.CatalogSnapshot{ .exercises = &entries };
+    var query = tracking.SearchExercisesQuery{
+        .host_scope_key = scope.host_scope_key,
+        .text = "pre",
+        .max_results = 2,
+    };
+    var output: [2]tracking.ManagedExercise = undefined;
+    const matches = (try logger.searchExercises(snapshot, query, &output)).found;
+    try std.testing.expectEqualStrings("a", matches[0].exercise.id);
+    try std.testing.expectEqualStrings("b", matches[1].exercise.id);
+    query.include_archived = true;
+    try std.testing.expectEqualStrings("0", (try logger.searchExercises(snapshot, query, &output)).found[0].exercise.id);
+    try std.testing.expectError(error.OutputBufferTooSmall, logger.searchExercises(snapshot, query, output[0..1]));
+    query.max_results = 0;
+    try std.testing.expect((try logger.searchExercises(snapshot, query, &output)) == .rejected);
+    query.max_results = 1;
+    const aliases = [_][]const u8{"a"} ** (logger.max_aliases + 1);
+    for (logger.max_aliases - 1..logger.max_aliases + 1) |n| {
+        entries[0].exercise.aliases = aliases[0..n];
+        _ = try logger.searchExercises(snapshot, query, &output);
+    }
+    entries[0].exercise.aliases = &aliases;
+    try std.testing.expectError(error.SnapshotLimitExceeded, logger.searchExercises(snapshot, query, &output));
+}
+
+test "saved and previous workouts isolate athletes and break equal instant ties by ID" {
+    const log = workflows.logger;
+    const exercise = tracking.Id{ .bytes = "squat" };
+    const workout = tracking.Workout{
+        .scope = scope,
+        .id = .{ .bytes = "b" },
+        .revision = 1,
+        .status = .completed,
+        .started_at = timestamp,
+        .completed_at = timestamp,
+        .exercises = &.{.{ .id = .{ .bytes = "m" }, .exercise_id = exercise }},
+    };
+    var sessions = [_]tracking.Workout{workout} ** 4;
+    sessions[1].id = .{ .bytes = "a" };
+    sessions[1].completed_at = try .parse("2026-08-04T13:00:00+01:00");
+    sessions[2].scope.athlete_id = .{ .bytes = "another" };
+    sessions[2].id = .{ .bytes = "0" };
+    sessions[3].status = .active;
+    sessions[3].completed_at = null;
+    sessions[3].id = .{ .bytes = "1" };
+    const query = tracking.LastPerformanceQuery{ .scope = scope, .exercise_id = exercise };
+    try std.testing.expectEqualStrings("a", (try log.lastPerformance(&sessions, query)).found.id.bytes);
+    try std.testing.expect((try log.lastPerformance(sessions[2..], query)) == .not_found);
+    try std.testing.expect((try log.savedWorkout(&sessions, .{ .scope = scope, .workout_id = sessions[2].id })) == .not_found);
+    try std.testing.expectEqual(.active, (try log.savedWorkout(&sessions, .{ .scope = scope, .workout_id = sessions[3].id })).found.status);
+    sessions[0].completed_at = null;
+    try std.testing.expectError(error.InvalidTimestamp, log.lastPerformance(&sessions, query));
+}
+
+test "template selection chooses the latest revision independently of library order" {
+    const log = workflows.logger;
+    const template = workflows.WorkoutTemplate{
+        .id = .{ .bytes = "day" },
+        .display_name = "Day",
+        .revision = 1,
+        .exercises = &.{},
+    };
+    var library = [_]workflows.WorkoutTemplate{template} ** 3;
+    library[1].revision = 3;
+    library[2].revision = 2;
+    try std.testing.expectEqual(3, (try log.selectTemplate(&library, template.id)).?.revision);
+    try std.testing.expect(try log.selectTemplate(&library, .{ .bytes = "other" }) == null);
+    const large = try std.testing.allocator.alloc(workflows.WorkoutTemplate, log.max_templates + 1);
+    defer std.testing.allocator.free(large);
+    @memset(large, template);
+    for (log.max_templates - 1..log.max_templates + 1) |n| {
+        try std.testing.expect(try log.selectTemplate(large[0..n], template.id) != null);
+    }
+    try std.testing.expectError(error.SnapshotLimitExceeded, log.selectTemplate(large, template.id));
+}

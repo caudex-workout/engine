@@ -5,6 +5,8 @@ const caudex = @import("caudex");
 const tracking = @import("caudex_tracking");
 const tracking_protocol = @import("caudex_tracking_protocol");
 
+pub const logger = @import("logger.zig");
+
 pub const template_schema_version: u32 = 1;
 pub const max_template_exercises: usize = 128;
 pub const max_template_sets: usize = 256;

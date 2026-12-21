@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add [Zig workout logging utilities](docs/contracts/workout-logger.md) for
+  rest timers, countdowns, stopwatches, set copying, unit conversion and
+  scoped catalog and history queries. The portable example covers template
+  selection through completion, plate loading and personal records.
+
 - Add [native progression and ranking policies](docs/contracts/programming-extensions.md),
   portable ranker discovery and exact selection, and replay provenance.
   Existing requests retain their defaults. Exhaustive Zig error switches

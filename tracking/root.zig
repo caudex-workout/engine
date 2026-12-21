@@ -7,6 +7,14 @@
 const std = @import("std");
 const caudex = @import("caudex");
 
+pub const timer = @import("timer.zig");
+pub const copy = @import("copy.zig");
+
+test {
+    _ = timer;
+    _ = copy;
+}
+
 pub const contract_version: u32 = 7;
 
 pub const Id = caudex.primitives.Id;
@@ -2070,7 +2078,7 @@ fn startCommandsEqual(
         timestampsEqual(left.started_at, right.started_at);
 }
 
-fn scopesEqual(left: Scope, right: Scope) bool {
+pub fn scopesEqual(left: Scope, right: Scope) bool {
     if (!left.host_scope_key.eql(right.host_scope_key))
         return false;
     if (left.athlete_id == null or right.athlete_id == null)

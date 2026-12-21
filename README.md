@@ -271,6 +271,7 @@ The architecture and implementation sequence are defined by:
 - [Active reference-client implementation plan](docs/implementation-plan.md)
 - [Programming and active-tracking SDK implementation plan](docs/implementation-plans/programming-tracking-sdk.md)
 - [Canonical tracking protocol v1](docs/contracts/tracking-v1.md)
+- [Workout logger and session timers](docs/contracts/workout-logger.md)
 - [Canonical workflow protocol v1](docs/contracts/workflows-v1.md)
 - [Programming, tracking, and template workflows](docs/tracking/workflows-and-templates.md)
 - [C ABI v2](docs/contracts/c-abi-v2.md)

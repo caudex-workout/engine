@@ -429,6 +429,23 @@ pub fn build(b: *std.Build) void {
     tracking_contract_step.dependOn(&run_tracking_protocol_tests.step);
     tracking_contract_step.dependOn(&run_tracking_model_tests.step);
 
+    const utility_tests = b.addRunArtifact(b.addTest(.{ .root_module = tracking_module }));
+    utility_tests.setName("tracking session utilities");
+    tracking_contract_step.dependOn(&utility_tests.step);
+
+    const logger_example = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("examples/zig/logger.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "caudex", .module = module },
+            .{ .name = "caudex_tracking", .module = tracking_module },
+            .{ .name = "caudex_workflows", .module = workflows_module },
+            .{ .name = "caudex_exercise_catalog", .module = exercise_catalog_module },
+        },
+    }) }));
+    logger_example.setName("portable workout logger");
+
     const workflow_test_module = b.createModule(.{
         .root_source_file = b.path("tests/zig/workflows/workflow_test.zig"),
         .target = target,
@@ -457,6 +474,7 @@ pub fn build(b: *std.Build) void {
     const run_workflow_architecture_tests = b.addRunArtifact(workflow_architecture_tests);
     run_workflow_architecture_tests.setName("workflow module boundaries");
     const workflow_test_step = b.step("test-workflows", "Test pure programming, template, tracking, and evaluation workflows");
+    workflow_test_step.dependOn(&logger_example.step);
     workflow_test_step.dependOn(&run_workflow_tests.step);
     workflow_test_step.dependOn(&run_workflow_architecture_tests.step);
 
@@ -1457,6 +1475,8 @@ pub fn build(b: *std.Build) void {
     canonical_step.dependOn(&run_tracking_model_tests.step);
     canonical_step.dependOn(&run_tracking_lifecycle_tests.step);
     canonical_step.dependOn(&run_tracking_architecture_tests.step);
+    canonical_step.dependOn(&utility_tests.step);
+    canonical_step.dependOn(&logger_example.step);
     canonical_step.dependOn(&run_workflow_tests.step);
     canonical_step.dependOn(&run_workflow_architecture_tests.step);
     canonical_step.dependOn(&run_exercise_catalog_tests.step);
