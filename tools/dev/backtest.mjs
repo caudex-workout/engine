@@ -142,6 +142,7 @@ function compose(engine, snapshot, p, e, state, intent) {
       requirements: { muscles: { ids: [id("chest")] } } },
   };
   const result = operation(engine, { compose: {
+    options: { ranker: { ...p.ranker, id: id(p.ranker.id) } },
     origin, window: index, prior_history: history,
     snapshot: { ...facts, targets: [{ muscle_id: id("chest"),
       preferred_minimum: snapshot.targetSets * 1000000, source: { kind: "block", id: origin.block_id } }] },
@@ -150,13 +151,15 @@ function compose(engine, snapshot, p, e, state, intent) {
     } }],
     constraints: { available_equipment_ids: e.equipment.map(id) },
   } });
+  const resolved = (result.session?.plan ?? result.unsatisfiable)?.planner.ranker;
+  check(resolved, "Missing composition ranker in " + Object.keys(result));
   const decision = {
+    ranker: { id: resolved.id.bytes, version: resolved.version, config: resolved.config },
     phase: intent.phase, readiness, interventions,
     recoveryPolicy: { id: recovery.policy_id.bytes, version: recovery.policy_version },
     creditPolicy: { id: volume.policy_id.bytes, version: volume.policy_version },
   };
   if (!result.session) {
-    check(result.unsatisfiable, "Unexpected composition result " + Object.keys(result));
     return { decision: { ...decision, plan: null, reason: "unsatisfiable" } };
   }
   const exercise = result.session.prescription.exercises[0];
@@ -238,12 +241,22 @@ export async function compare(scenario, { checkpoint, stopAfter, budget = 64 } =
   check(integer(budget, 0, 64), "Expected a policy step budget of 0–64");
   check(budget >= required, `Decision budget exhausted: need ${required} policy steps (maximum 64)`);
   const engine = await createCaudex();
+  const available = engine.listCapabilities().rankingPolicies;
+  const policies = s.policies.map(p => {
+    const ranker = p.ranker === undefined
+      ? { id: "caudex.session-preference", version: 1, config: 0 } : p.ranker;
+    check(available.some(r => r.id === ranker?.id && r.version === ranker.version),
+      "Unavailable replay ranker for " + p.id);
+    check(integer(ranker.config, 0, 1) && Object.keys(ranker).length === 3,
+      "Invalid replay ranker configuration");
+    return { ...p, ranker };
+  });
   const steps = [];
   for (; run.next < end; run.next++) {
     const e = s.occurrences[run.next];
     const decisions = run.arms.map((state, i) => {
       try {
-        return step(engine, s, s.policies[i], e, state);
+        return step(engine, s, policies[i], e, state);
       } catch (error) {
         throw new Error(`Occurrence ${e.id}, policy ${s.policies[i].id}: ${error.message}`, { cause: error });
       }
@@ -258,7 +271,7 @@ export async function compare(scenario, { checkpoint, stopAfter, budget = 64 } =
       ...(e.response && { assumption: e.response }), decisions, differences });
   }
   return { version: 1, input, mode: s.mode, ...(s.mode === "simulate" && { seed: s.seed }),
-    targetSets: s.snapshot.targetSets, policies: s.policies, steps,
+    targetSets: s.snapshot.targetSets, policies, steps,
     firstDivergence: run.firstDivergence, totals: run.arms.map(a => a.totals),
     checkpoint: { data: run, hash: digest(run) } };
 }

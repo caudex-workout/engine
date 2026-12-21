@@ -971,11 +971,18 @@ export interface AdaptiveAthleteProfileGoalSources {
   requirements?: Array<AdaptiveAthleteProfileSource>;
 }
 
+export interface AdaptivePlanningProblemRankingRef {
+  id: AdaptivePrimitivesId;
+  version: number;
+  config?: number;
+}
+
 export type AdaptivePlanningProblemTieBreakPolicy =
   | { stable_id: Record<string, never> }
   | { seeded: string };
 
 export interface AdaptivePlanningProblemSolveOptions {
+  ranker?: AdaptivePlanningProblemRankingRef | null;
   candidate_limit_per_slot?: number;
   beam_width?: number;
   tie_break?: AdaptivePlanningProblemTieBreakPolicy;
@@ -1528,6 +1535,7 @@ export interface AdaptivePlanningProblemOrigin {
 }
 
 export interface AdaptivePlanningProblemPlannerProvenance {
+  ranker?: AdaptivePlanningProblemRankingRef | null;
   id?: string;
   version?: number;
   candidate_limit_per_slot: number;

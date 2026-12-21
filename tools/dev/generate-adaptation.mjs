@@ -70,6 +70,7 @@ function describe(key, path) {
   return reference;
 }
 const oneOf = ["Request", "Response"].map(key => describe("adaptive_workflow." + key)[0]);
+defs.AdaptivePlanningProblemRankingRef.properties.version.minimum = 1;
 defs.AdaptiveScenariosRequest.properties.scenarios.minItems = 1;
 defs.AdaptiveTraceGraph.properties.nodes.maxItems = 512;
 defs.AdaptiveTraceGraph.properties.sources.maxItems = 128;

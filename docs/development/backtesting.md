@@ -98,3 +98,12 @@ two policy steps including misses, up to 64 per call. Insufficient budget fails
 before execution. Resumption returns only new steps with cumulative totals and
 first divergence. Invalid inputs and planner exhaustion raise errors. The CLI
 reports failures on stderr and exits nonzero.
+
+### Ranking policy identity
+
+Each arm can specify `"ranker":{"id":"caudex.session-preference","version":1,"config":1}`
+to neutralize local adaptive preference. Omission pins version 1 with config 0.
+The runner checks runtime discovery and records the resolved reference in
+each attempted decision, including infeasible plans. Changing the requested
+reference invalidates a checkpoint. A native-only ranker requires replay in
+its original Zig host. See [extension contracts](../contracts/programming-extensions.md).

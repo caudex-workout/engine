@@ -977,7 +977,14 @@ pub const VolumeEstimateRequest = struct {
 pub const VolumeImpact = struct { muscleId: []const u8, rawSets: u32, credit: u64 };
 pub const VolumeEstimateResult = struct { policyId: []const u8, policyVersion: u32, muscles: []const VolumeImpact };
 
+pub const SessionRankingPolicy = struct {
+    id: []const u8,
+    version: u32,
+    config: i32,
+};
+
 pub const CompositionRequest = struct {
+    ranker: ?SessionRankingPolicy = null,
     schemaVersion: u32 = 1,
     asOf: []const u8,
     intent: CompositionIntent,
@@ -1051,6 +1058,7 @@ pub const CompositionPlan = struct {
     intentOrigin: CompositionIntentOrigin,
 };
 pub const CompositionMetadata = struct {
+    ranker: ?SessionRankingPolicy = null,
     engineVersion: []const u8,
     schemaVersion: u32 = 1,
     composer: ResolvedComponent,

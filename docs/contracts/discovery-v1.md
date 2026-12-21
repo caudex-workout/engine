@@ -28,3 +28,28 @@ It includes [exercise policy](exercise-policy.md), which supports prescription
 and evaluation through program operations. The `methodologies` list retains
 the two standalone implementations. Description and validation accept IDs
 from either list.
+
+## Session ranking
+
+`listCapabilities` and `listMethodologies` expose the same `rankingPolicies`
+array. Each entry is a complete, serializable selection for the current
+runtime. For example, the built-in preference ranker accepts
+`{"id":"caudex.session-preference","version":1,"config":0}`. The positive
+version must match exactly. The signed 32-bit configuration defaults to zero
+in discovery, preserving local preference scores. Set it to one to neutralize
+those scores for adaptive candidates. All other values are invalid. Only
+compiled implementations are available.
+
+Pass the entry as `composeSession` payload field `ranker`. Successful and
+constrained responses echo an explicit selection in `metadata.ranker`.
+Omission keeps the original preference scoring and response shape. A malformed
+identity, unknown ID, unavailable version or unsupported configuration returns
+`invalid.code` of `InvalidIdentity`, `UnknownRanker`, `UnavailableVersion` or
+`InvalidConfiguration`, respectively. Malformed JSON or field types remain
+boundary errors.
+
+For `adaptVolume`, the equivalent field is `operation.compose.options.ranker`.
+Use the adaptive protocol's ID representation, for example
+`{"id":{"bytes":"caudex.session-preference"},"version":1,"config":0}`.
+The resolved reference appears in `result.session.plan.planner.ranker`.
+Neither protocol loads host code or falls back from an unavailable native ID.

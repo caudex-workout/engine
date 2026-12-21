@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add [native progression and ranking policies](docs/contracts/programming-extensions.md),
+  portable ranker discovery and exact selection, and replay provenance.
+  Existing requests retain their defaults. Exhaustive Zig error switches
+  should handle the new ranker resolution and output errors.
+
 - Add a [policy backtest runner](docs/development/backtesting.md) for recorded
   and seeded histories, with resumable comparisons outside the shipped engine.
 

@@ -18,20 +18,15 @@ pub const max_retained_candidates_per_slot: usize = 32;
 pub const max_constraint_ids: usize = 64;
 pub const max_tie_break_seed_bytes: usize = 64;
 
-pub const SolveError = error{
+pub const SolveError = model.RankerBinding.Error || error{
+    InvalidPolicyOutput,
     InvalidProblem,
     ProblemLimitExceeded,
     InvalidOptions,
     ScoreOverflow,
 };
 
-pub const ValidationError = error{
-    InvalidOptions,
-    InvalidProblem,
-    InvalidResolvedPlan,
-    ProblemLimitExceeded,
-    ScoreOverflow,
-};
+pub const ValidationError = SolveError || error{InvalidResolvedPlan};
 
 const Candidate = struct {
     exercise_index: usize,
@@ -482,6 +477,7 @@ pub fn validateGoalConstraints(slots: []const model.Slot, constraints: model.Ses
 }
 
 fn validateOptions(options: model.SolveOptions) SolveError!void {
+    if (options.ranker) |binding| try binding.validate();
     if (options.candidate_limit_per_slot == 0 or
         options.candidate_limit_per_slot > max_retained_candidates_per_slot or
         options.beam_width == 0)
@@ -518,6 +514,7 @@ fn workspaceFits(workspace: *Workspace, problem: model.PlanningProblem, options:
 
 fn provenance(options: model.SolveOptions, explored: u32) model.PlannerProvenance {
     return .{
+        .ranker = if (options.ranker) |binding| binding.reference else null,
         .candidate_limit_per_slot = options.candidate_limit_per_slot,
         .search_bound = options.beam_width,
         .tie_break = options.tie_break,
@@ -559,9 +556,14 @@ fn generateCandidates(
             }
             range.eligible_count = std.math.add(u16, range.eligible_count, 1) catch
                 return error.ProblemLimitExceeded;
+            var score = try localScore(problem, slot, exercise);
+            if (slot.selection == .adaptive) {
+                if (options.ranker) |binding|
+                    score.preference = try rankedPreference(binding, slot.id, &exercise, score.preference);
+            }
             const candidate = Candidate{
                 .exercise_index = exercise_index,
-                .local_score = try localScore(problem, slot, exercise),
+                .local_score = score,
             };
             insertCandidate(
                 problem,
@@ -576,6 +578,23 @@ fn generateCandidates(
         total += range.retained_count;
     }
     return total;
+}
+
+fn rankedPreference(
+    binding: model.RankerBinding,
+    slot_id: model.Id,
+    exercise: *const training.Exercise,
+    baseline: i64,
+) error{InvalidPolicyOutput}!i64 {
+    const entry = binding.implementation orelse
+        return if (binding.reference.config == 1) 0 else baseline;
+    const value = entry.rank(.{
+        .slot_id = slot_id,
+        .exercise = exercise,
+        .preference = baseline,
+        .config = binding.reference.config,
+    });
+    return std.math.cast(i16, value) orelse error.InvalidPolicyOutput;
 }
 
 fn insertCandidate(
@@ -2176,4 +2195,112 @@ test "hard rejections retain canonical bounded evidence and reset on workspace r
     _ = try solve(problem, .{}, &workspace);
     try std.testing.expectEqual(0, workspace.rejections().len);
     try std.testing.expect(!workspace.rejections_truncated);
+}
+
+fn testPreference(input: model.RankingInput) i32 {
+    // Any invocation for an excluded candidate or a fixed slot is a failure.
+    if (!input.slot_id.eql(testId("flex")) or input.exercise.id.eql(testId("excluded")))
+        return std.math.maxInt(i32);
+    return if (input.exercise.id.eql(testId("b"))) input.config else 0;
+}
+
+test "native ranking only sees eligible adaptive candidates and cannot alter fixed lanes" {
+    const exercises = [_]training.Exercise{
+        .{ .id = testId("a") }, .{ .id = testId("b") }, .{ .id = testId("excluded") },
+    };
+    const slots = [_]model.Slot{
+        .{ .id = testId("fixed"), .selection = .{ .fixed = testId("a") }, .progression = testLane("fixed-lane") },
+        .{ .id = testId("flex"), .selection = .{ .adaptive = .{} }, .progression = testLane("flex-lane") },
+    };
+    var problem = testProblem(&exercises, &slots);
+    problem.constraints.excluded_exercise_ids = &.{testId("excluded")};
+    var storage: FixedWorkspace = .{};
+    var workspace = try storage.workspace(problem, .{});
+    const baseline = (try solve(problem, .{}, &workspace)).resolved;
+    try std.testing.expectEqualStrings("a", findResolved(baseline.slots, testId("flex")).?.exercise_id.bytes);
+
+    const entry = model.Ranker{ .id = testId("custom"), .version = 2, .rank = testPreference };
+    const registry = try model.RankerRegistry.init(&.{entry});
+    var options = model.SolveOptions{ .ranker = try registry.resolve(.{
+        .id = entry.id,
+        .version = 2,
+        .config = std.math.maxInt(i16),
+    }) };
+    const plan = (try solve(problem, options, &workspace)).resolved;
+    try validateResolvedPlan(problem, plan);
+    try std.testing.expectEqualStrings("b", findResolved(plan.slots, testId("flex")).?.exercise_id.bytes);
+    const fixed = findResolved(plan.slots, testId("fixed")).?;
+    try std.testing.expectEqualStrings("a", fixed.exercise_id.bytes);
+    try std.testing.expectEqualStrings("fixed-lane", fixed.progression.state_id.bytes);
+    try std.testing.expectEqualDeep(options.ranker.?.reference, plan.planner.ranker.?);
+    options.ranker.?.reference.config = std.math.minInt(i16);
+    _ = try solve(problem, options, &workspace);
+    for ([_]i32{ -32769, 32768 }) |invalid| {
+        options.ranker.?.reference.config = invalid;
+        try std.testing.expectError(error.InvalidPolicyOutput, solve(problem, options, &workspace));
+    }
+}
+
+test "ranker registry resolves exact versions and JSON never carries executable code" {
+    const entry = model.Ranker{ .id = testId("custom"), .version = 1, .rank = testPreference };
+    var entries: [model.RankerRegistry.max_rankers + 1]model.Ranker = undefined;
+    for (&entries, 0..) |*item, i| {
+        item.* = entry;
+        item.version = @intCast(i + 1);
+    }
+    _ = try model.RankerRegistry.init(entries[0 .. model.RankerRegistry.max_rankers - 1]);
+    const registry = try model.RankerRegistry.init(entries[0..model.RankerRegistry.max_rankers]);
+    try std.testing.expectError(error.LimitExceeded, model.RankerRegistry.init(&entries));
+    try std.testing.expectError(error.DuplicateIdentity, model.RankerRegistry.init(&.{ entry, entry }));
+    var shadow = entry;
+    shadow.id = model.builtin_ranker.id;
+    try std.testing.expectError(error.DuplicateIdentity, model.RankerRegistry.init(&.{shadow}));
+    try std.testing.expectError(error.InvalidIdentity, registry.resolve(.{ .id = entry.id, .version = 0 }));
+    try std.testing.expectError(error.UnavailableVersion, registry.resolve(.{ .id = entry.id, .version = 100 }));
+    var invalid = model.builtin_ranker;
+    invalid.config = 2;
+    try std.testing.expectError(error.InvalidConfiguration, registry.resolve(invalid));
+    invalid.version += 1;
+    try std.testing.expectError(error.UnavailableVersion, registry.resolve(invalid));
+
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    for ([_]model.RankingRef{ model.builtin_ranker, .{ .id = entry.id, .version = 2, .config = 7 } }) |ref| {
+        const options = model.SolveOptions{ .ranker = try registry.resolve(ref) };
+        const json = try std.json.Stringify.valueAlloc(allocator, options, .{});
+        try std.testing.expect(std.mem.indexOf(u8, json, "implementation") == null);
+        const decoded = try std.json.parseFromSliceLeaky(model.SolveOptions, allocator, json, .{});
+        try std.testing.expectEqualDeep(ref, decoded.ranker.?.reference);
+        if (ref.id.eql(entry.id)) {
+            try std.testing.expectError(error.UnknownRanker, validateOptions(decoded));
+        } else try validateOptions(decoded);
+    }
+    try std.testing.expectError(error.UnknownField, std.json.parseFromSliceLeaky(model.SolveOptions, allocator,
+        \\{"ranker":{"id":{"bytes":"custom"},"version":1,"implementation":1}}
+    , .{}));
+}
+
+test "built-in neutral ranking removes local preference but preserves exclusions" {
+    const exercises = [_]training.Exercise{
+        .{ .id = testId("a") }, .{ .id = testId("b") }, .{ .id = testId("c") },
+    };
+    const slots = [_]model.Slot{.{
+        .id = testId("flex"),
+        .selection = .{ .adaptive = .{ .preferred = .{ .exercise_ids = &.{testId("c")} } } },
+        .progression = testLane("flex-lane"),
+    }};
+    var problem = testProblem(&exercises, &slots);
+    problem.constraints.excluded_exercise_ids = &.{testId("a")};
+    var storage: FixedWorkspace = .{};
+    var workspace = try storage.workspace(problem, .{});
+    const registry = try model.RankerRegistry.init(&.{});
+    var ref = model.builtin_ranker;
+    for ([_][]const u8{ "c", "b" }, 0..) |expected, config| {
+        ref.config = @intCast(config);
+        const plan = (try solve(problem, .{ .ranker = try registry.resolve(ref) }, &workspace)).resolved;
+        try validateResolvedPlan(problem, plan);
+        try std.testing.expectEqualStrings(expected, plan.slots[0].exercise_id.bytes);
+        try std.testing.expectEqualDeep(ref, plan.planner.ranker.?);
+    }
 }

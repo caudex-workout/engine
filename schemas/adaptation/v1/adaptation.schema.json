@@ -4527,6 +4527,29 @@
       "required": [],
       "additionalProperties": false
     },
+    "AdaptivePlanningProblemRankingRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "config": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ],
+      "additionalProperties": false
+    },
     "AdaptivePlanningProblemTieBreakPolicy": {
       "type": "object",
       "properties": {
@@ -4546,6 +4569,16 @@
     "AdaptivePlanningProblemSolveOptions": {
       "type": "object",
       "properties": {
+        "ranker": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptivePlanningProblemRankingRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "candidate_limit_per_slot": {
           "type": "integer",
           "minimum": 0,
@@ -7190,6 +7223,16 @@
     "AdaptivePlanningProblemPlannerProvenance": {
       "type": "object",
       "properties": {
+        "ranker": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptivePlanningProblemRankingRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "id": {
           "type": "string",
           "maxLength": 4096

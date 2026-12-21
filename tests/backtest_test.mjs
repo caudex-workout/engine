@@ -106,3 +106,15 @@ assert.deepEqual(await pending, result);
 assert.equal(result.steps[0].decisions[0].creditPolicy.version, 1);
 assert.equal(result.steps[0].decisions[0].recoveryPolicy.version, 1);
 await assert.rejects(compare(simulation, { budget: 65 }), /0–64/);
+
+const ranked = fixture("replay");
+const builtin = { id: "caudex.session-preference", version: 1, config: 1 };
+ranked.policies[0].ranker = builtin;
+const rankedPrefix = await compare(ranked, { stopAfter: 1 });
+assert.deepEqual(rankedPrefix.steps[0].decisions[0].ranker, builtin);
+assert.deepEqual((await compare(ranked, { checkpoint: rankedPrefix.checkpoint })).policies[0].ranker, builtin);
+ranked.policies[0].ranker = { ...builtin, version: 2 };
+await assert.rejects(compare(ranked, { checkpoint: rankedPrefix.checkpoint }), /Checkpoint/);
+await assert.rejects(compare(ranked), /Unavailable replay ranker/);
+ranked.policies[0].ranker = { ...builtin, id: "host.prefer-rows" };
+await assert.rejects(compare(ranked), /Unavailable replay ranker/);

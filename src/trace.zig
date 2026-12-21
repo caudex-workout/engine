@@ -319,10 +319,14 @@ pub fn session(
                 }
             }
         }
+        const ranking = if (slot.selection_source == .optimized and s.plan.planner.ranker != null)
+            policy(s.plan.planner.ranker.?.id.bytes, s.plan.planner.ranker.?.version)
+        else
+            planner;
         const selected = b.add(.{
             .stage = .proposal,
             .code = s.plan.reasons[slot.reason_refs[0]].code.stableCode(),
-            .policy = planner,
+            .policy = ranking,
             .parent = parent,
             .slot_id = slot.slot_id.bytes,
             .muscle_id = muscle,
@@ -335,7 +339,7 @@ pub fn session(
             _ = b.add(.{
                 .stage = .inference,
                 .code = "planning.alternative",
-                .policy = planner,
+                .policy = ranking,
                 .slot_id = slot.slot_id.bytes,
                 .exercise_id = alt.exercise_id.bytes,
                 .parent = selected,

@@ -146,7 +146,129 @@ pub const TieBreakPolicy = union(enum) {
     seeded: []const u8,
 };
 
+pub const RankingRef = struct {
+    id: Id,
+    version: u32,
+    config: i32 = 0,
+
+    fn validate(self: RankingRef) error{InvalidIdentity}!void {
+        _ = Id.parse(self.id.bytes) catch return error.InvalidIdentity;
+        if (self.version == 0) return error.InvalidIdentity;
+    }
+};
+
+/// Config 0 keeps local preferences. Config 1 neutralizes them while
+/// preserving program, training and whole-session objectives.
+pub const builtin_ranker: RankingRef = .{
+    .id = .{ .bytes = "caudex.session-preference" },
+    .version = 1,
+};
+
+/// Borrows one eligible adaptive candidate for the duration of the call.
+pub const RankingInput = struct {
+    slot_id: Id,
+    exercise: *const training.Exercise,
+    preference: i64,
+    config: i32,
+};
+
+pub const Ranker = struct {
+    id: Id,
+    version: u32,
+    /// Pure, bounded replacement for the local preference score. Return an
+    /// integer in the signed 16-bit range. Higher tiers remain engine-owned.
+    rank: *const fn (RankingInput) i32,
+    validate: ?*const fn (i32) bool = null,
+};
+
+pub const RankerBinding = struct {
+    reference: RankingRef,
+    implementation: ?Ranker = null,
+
+    pub const Error = error{ InvalidIdentity, UnknownRanker, UnavailableVersion, InvalidConfiguration };
+
+    pub fn validate(self: RankerBinding) Error!void {
+        const ref = self.reference;
+        try ref.validate();
+        if (ref.id.eql(builtin_ranker.id)) {
+            if (self.implementation != null) return error.InvalidIdentity;
+            if (ref.version != builtin_ranker.version) return error.UnavailableVersion;
+            if (ref.config != 0 and ref.config != 1) return error.InvalidConfiguration;
+            return;
+        }
+        const entry = self.implementation orelse return error.UnknownRanker;
+        if (!ref.id.eql(entry.id) or std.mem.startsWith(u8, ref.id.bytes, "caudex."))
+            return error.InvalidIdentity;
+        if (ref.version != entry.version) return error.UnavailableVersion;
+        if (entry.validate) |check| if (!check(ref.config)) return error.InvalidConfiguration;
+    }
+
+    // Only data crosses the adaptive workflow boundary. A native reference
+    // decoded without its registry must fail closed at solve time.
+    pub fn jsonStringify(self: RankerBinding, writer: *std.json.Stringify) !void {
+        try writer.write(self.reference);
+    }
+
+    pub fn jsonParse(
+        allocator: std.mem.Allocator,
+        source: anytype,
+        options: std.json.ParseOptions,
+    ) !RankerBinding {
+        return .{ .reference = try std.json.innerParse(RankingRef, allocator, source, options) };
+    }
+
+    pub fn jsonParseFromValue(
+        allocator: std.mem.Allocator,
+        source: std.json.Value,
+        options: std.json.ParseOptions,
+    ) !RankerBinding {
+        return .{ .reference = try std.json.innerParseFromValue(RankingRef, allocator, source, options) };
+    }
+};
+
+/// Borrowed, immutable table of native implementations. The built-in identity
+/// is reserved even when the table is empty.
+pub const RankerRegistry = struct {
+    pub const max_rankers = 64;
+    entries: []const Ranker,
+
+    pub fn init(entries: []const Ranker) !RankerRegistry {
+        if (entries.len > max_rankers) return error.LimitExceeded;
+        for (entries, 0..) |entry, i| {
+            try (RankingRef{ .id = entry.id, .version = entry.version }).validate();
+            if (std.mem.startsWith(u8, entry.id.bytes, "caudex.")) return error.DuplicateIdentity;
+            for (entries[0..i]) |prior| {
+                if (prior.id.eql(entry.id) and prior.version == entry.version)
+                    return error.DuplicateIdentity;
+            }
+        }
+        return .{ .entries = entries };
+    }
+
+    pub fn resolve(self: RankerRegistry, ref: RankingRef) !RankerBinding {
+        try ref.validate();
+        if (ref.id.eql(builtin_ranker.id)) {
+            const binding = RankerBinding{ .reference = ref };
+            try binding.validate();
+            return binding;
+        }
+        if (self.entries.len > max_rankers) return error.LimitExceeded;
+        var known = false;
+        for (self.entries) |entry| {
+            if (!entry.id.eql(ref.id)) continue;
+            known = true;
+            if (entry.version == ref.version) {
+                const binding = RankerBinding{ .reference = ref, .implementation = entry };
+                try binding.validate();
+                return binding;
+            }
+        }
+        return if (known) error.UnavailableVersion else error.UnknownRanker;
+    }
+};
+
 pub const SolveOptions = struct {
+    ranker: ?RankerBinding = null,
     candidate_limit_per_slot: u8 = 8,
     /// Maximum complete assignments examined by the bounded enumerator.
     beam_width: u16 = 256,
@@ -154,6 +276,7 @@ pub const SolveOptions = struct {
 };
 
 pub const PlannerProvenance = struct {
+    ranker: ?RankingRef = null,
     id: []const u8 = planner_id,
     version: u32 = planner_version,
     candidate_limit_per_slot: u8,

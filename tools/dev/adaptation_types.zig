@@ -19,6 +19,11 @@ pub fn main() void {
 fn emit(comptime T: type) void {
     const name = @typeName(T);
     print("{s}\t", .{name});
+    if (T == caudex.planning.problem.RankerBinding) {
+        const Ref = caudex.planning.problem.RankingRef;
+        print("reference\t{s}\n", .{@typeName(Ref)});
+        return emit(Ref);
+    }
     if (T == std.json.Value) return print("json\n", .{});
     if (T == []const u8) return print("string\n", .{});
     switch (@typeInfo(T)) {

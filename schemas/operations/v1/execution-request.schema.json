@@ -9,5 +9,15 @@
     "operation": { "enum": ["recommend", "evaluate", "recommendProgram", "evaluateProgram", "rankExercises", "findSubstitutes", "validateProgramDefinition", "instantiateProgram", "prepareProgram", "resolvePlannedSession", "proposeProgramAdvancement", "composeSession", "calculateVolume", "estimateVolume", "adaptVolume", "reviewPreferences", "applyTrackingCommand", "applyTrackingBatch", "instantiateRecommendation", "instantiateTemplate", "completeForEvaluation", "listMethodologies", "describeMethodology", "validateMethodologyConfig", "validateMethodologyState", "listCapabilities", "exportPortable", "validatePortableImport"] },
     "payload": { "type": "object" }
   },
+  "if": { "properties": { "operation": { "const": "composeSession" } } },
+  "then": {
+    "properties": {
+      "payload": {
+        "properties": {
+          "ranker": { "$ref": "../../discovery/v1/discovery.schema.json#/$defs/sessionRankingPolicy" }
+        }
+      }
+    }
+  },
   "additionalProperties": false
 }

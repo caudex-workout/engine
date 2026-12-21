@@ -423,6 +423,24 @@ bounds, choices, versions, and schema references. The metadata originates in
 the Zig/WASM registry; TypeScript declarations describe its shape without
 maintaining a second copy of the values.
 
+For session composition, select an exact entry from the loaded runtime. Keep
+the returned reference with a saved request so replay can use the same policy.
+
+```ts
+const ranker = caudex.listCapabilities().rankingPolicies.find(
+  policy => policy.id === "caudex.session-preference" && policy.version === 1,
+);
+if (!ranker) throw new Error("Required ranking policy is unavailable");
+const result = caudex.composeSession({ ...compositionRequest, ranker });
+if ("invalid" in result) throw new Error(result.invalid.code);
+```
+
+The built-in ranker preserves local preference scores with `config: 0` and
+neutralizes them for adaptive candidates with `config: 1`.
+Successful and constrained responses
+include the explicit reference in `metadata.ranker`. An unavailable native ID
+returns `UnknownRanker`, and an unavailable version returns `UnavailableVersion`.
+
 The default WASM URL is `../wasm/caudex.wasm` relative to the distributed
 JavaScript module. Packaging and final asset placement belong to CWE-063.
 

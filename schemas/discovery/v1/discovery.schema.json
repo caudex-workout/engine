@@ -44,6 +44,16 @@
       },
       "additionalProperties": false
     },
+    "sessionRankingPolicy": {
+      "type": "object",
+      "required": ["id", "version", "config"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "version": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+        "config": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 }
+      },
+      "additionalProperties": false
+    },
     "registry": {
       "type": "object",
       "required": ["schemaVersion", "methodologies", "progressionMethods", "programStrategies", "programPresets", "supportedOperations"],
@@ -51,6 +61,7 @@
         "schemaVersion": { "const": 1 },
         "methodologies": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/methodology" } },
         "progressionMethods": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/methodology" } },
+        "rankingPolicies": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/sessionRankingPolicy" } },
         "programStrategies": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/programStrategy" } },
         "programPresets": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/programPreset" } },
         "supportedOperations": { "type": "array", "maxItems": 64, "items": { "type": "string", "maxLength": 100 } }

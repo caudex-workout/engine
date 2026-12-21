@@ -54,6 +54,7 @@ test "library test target is wired" {
     _ = planning;
     _ = progression;
     _ = progression.policy;
+    _ = progression.extensions;
     _ = progression.capability;
     _ = programming;
     _ = discovery;

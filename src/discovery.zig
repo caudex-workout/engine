@@ -64,6 +64,7 @@ pub const RegistryDescriptor = struct {
     /// methods in the compositional programming architecture.
     progressionMethods: []const MethodologyDescriptor,
     programStrategies: []const ProgramStrategyDescriptor,
+    rankingPolicies: []const canonical.SessionRankingPolicy = &.{},
     programPresets: []const ProgramPresetDescriptor,
     supportedOperations: []const []const u8,
 };
@@ -119,6 +120,7 @@ const canonical_operations = [_][]const u8{
     "validateMethodologyConfig",
     "validateMethodologyState",
     "listCapabilities",
+    "composeSession",
     "recommendProgram",
     "evaluateProgram",
     "validateProgramDefinition",
@@ -290,11 +292,19 @@ const progression_descriptors = descriptors ++ [_]MethodologyDescriptor{.{
     },
 }};
 
+const builtin_ranker = @import("planning/problem.zig").builtin_ranker;
+const ranking_policies = [_]canonical.SessionRankingPolicy{.{
+    .id = builtin_ranker.id.bytes,
+    .version = builtin_ranker.version,
+    .config = builtin_ranker.config,
+}};
+
 pub fn registry() RegistryDescriptor {
     return .{
         .methodologies = &descriptors,
         .progressionMethods = &progression_descriptors,
         .programStrategies = &program_strategy_descriptors,
+        .rankingPolicies = &ranking_policies,
         .programPresets = &program_preset_descriptors,
         .supportedOperations = &canonical_operations,
     };

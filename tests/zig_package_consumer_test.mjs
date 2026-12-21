@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -66,13 +66,17 @@ pub fn build(b: *std.Build) void {
         .{ .name = "caudex_exercise_catalog", .module = catalog.module("caudex_exercise_catalog") },
     } }) });
     b.installArtifact(exe);
+    b.getInstallStep().dependOn(&b.addRunArtifact(exe).step);
 }`);
+  await copyFile(join(root, "examples/zig/consumer/src/policies.zig"), join(consumer, "src/policies.zig"));
   await writeFile(join(consumer, "src/main.zig"), `const std = @import("std");
 const caudex = @import("caudex");
 const tracking = @import("caudex_tracking");
 const sqlite = @import("caudex_sqlite");
 const catalog = @import("caudex_exercise_catalog");
-pub fn main() void { std.debug.print("{d} {d} {d} {d}\\n", .{ caudex.engine.schema_version, tracking.contract_version, sqlite.schema_version, catalog.schema_version }); }
+pub fn main() !void {
+    try @import("policies.zig").run(std.heap.page_allocator);
+    std.debug.print("{d} {d} {d} {d}\\n", .{ caudex.engine.schema_version, tracking.contract_version, sqlite.schema_version, catalog.schema_version }); }
 `);
   runZigBuild(consumer, ["build"], cache, globalCache);
   console.log("caudex clean Zig package consumers passed");

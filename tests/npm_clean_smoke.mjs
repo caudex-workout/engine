@@ -242,7 +242,9 @@ if (invalid.ok || invalid.issues?.[0]?.code !== "protocol.unsupported_version") 
 if (canonicalSchema.$id !== "https://caudex.dev/schemas/v0/canonical.schema.json") {
   throw new Error("npm clean-consumer packaging: schema subpath export failed");
 }
-if (discoverySchema.$id !== "https://caudex.dev/schemas/discovery/v1/discovery.schema.json" || discovered.methodologies.length !== 2) {
+if (discoverySchema.$id !== "https://caudex.dev/schemas/discovery/v1/discovery.schema.json" ||
+    discovered.methodologies.length !== 2 || !discoverySchema.$defs.sessionRankingPolicy ||
+    !discovered.rankingPolicies.some(policy => policy.id === "caudex.session-preference" && policy.version === 1)) {
   throw new Error("npm clean-consumer packaging: discovery schema or runtime metadata export failed");
 }
 `,

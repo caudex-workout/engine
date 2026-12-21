@@ -1171,6 +1171,62 @@ if (!completeComposition || completeComposition.recommendation.exercises.length 
     !completeComposition.plan.selectionMetadata?.some((slot) => (slot.alternatives?.length ?? 0) > 0)) {
   throw new Error("complete composition did not retain mixed prescriptions and bounded alternatives");
 }
+const capabilities = caudex.listCapabilities();
+const sessionRanker = capabilities.rankingPolicies.find(({ id }) => id === "caudex.session-preference");
+if (!sessionRanker || sessionRanker.version !== 1 || sessionRanker.config !== 0 ||
+    !capabilities.supportedOperations.includes("composeSession")) {
+  throw new Error("session ranking policy was missing from portable discovery");
+}
+const explicitRanking = caudex.composeSession({ ...compositionRequest, ranker: sessionRanker });
+if (!("successful" in explicitRanking) ||
+    JSON.stringify(explicitRanking.successful.metadata.ranker) !== JSON.stringify(sessionRanker) ||
+    completeComposition.metadata.ranker !== undefined ||
+    JSON.stringify(explicitRanking.successful.recommendation) !== JSON.stringify(completeComposition.recommendation)) {
+  throw new Error("explicit built-in ranking changed prescriptions or lost its configuration");
+}
+const preferredPress: CompositionRequest = {
+  ...compositionRequest,
+  preferences: [{ targetKind: "exercise", targetId: "machine-press", level: "preferred" }],
+};
+const weighted = caudex.composeSession({ ...preferredPress, ranker: sessionRanker });
+const neutral = caudex.composeSession({ ...preferredPress, ranker: { ...sessionRanker, config: 1 } });
+if (!("successful" in weighted) || !("successful" in neutral) ||
+    weighted.successful.plan.selectionMetadata?.find(slot => slot.slotId === "press")?.exerciseId !== "machine-press" ||
+    neutral.successful.plan.selectionMetadata?.find(slot => slot.slotId === "press")?.score.preference !== 0 ||
+    neutral.successful.metadata.ranker?.config !== 1) {
+  throw new Error("session ranking configuration did not control local preference scoring");
+}
+const persistedRanking = JSON.parse(JSON.stringify(neutral.successful.metadata.ranker));
+if (JSON.stringify(caudex.runtime.composeSession({ ...preferredPress, ranker: persistedRanking })) !==
+    JSON.stringify(neutral)) {
+  throw new Error("serialized ranker configuration did not reproduce the composition");
+}
+for (const [ranker, code] of [
+  [{ ...sessionRanker, id: "example.native" }, "UnknownRanker"],
+  [{ ...sessionRanker, version: 2 }, "UnavailableVersion"],
+  [{ ...sessionRanker, config: 2 }, "InvalidConfiguration"],
+  [{ ...sessionRanker, id: "" }, "InvalidIdentity"],
+] as const) {
+  const rejected = caudex.composeSession({ ...compositionRequest, ranker });
+  if (!("invalid" in rejected) || rejected.invalid.code !== code) {
+    throw new Error("session ranker did not fail closed with " + code);
+  }
+}
+const adaptiveRanker = { ...sessionRanker, config: 1, id: { bytes: sessionRanker.id } };
+const rankAdaptive = (ranker: typeof adaptiveRanker) => caudex.adaptVolume({
+  version: 1, operation: { compose: {
+    ...adaptive.compose, options: { ...adaptive.compose.options, ranker },
+  } },
+}).result;
+const rankedAdaptive = rankAdaptive(adaptiveRanker);
+const unavailableRanker = rankAdaptive({ ...adaptiveRanker, id: { bytes: "example.native" } });
+if (!("session" in rankedAdaptive) ||
+    rankedAdaptive.session.plan.planner.ranker?.id.bytes !== sessionRanker.id ||
+    rankedAdaptive.session.plan.planner.ranker?.version !== sessionRanker.version ||
+    rankedAdaptive.session.plan.planner.ranker?.config !== adaptiveRanker.config ||
+    !("invalid" in unavailableRanker) || unavailableRanker.invalid !== "UnknownRanker") {
+  throw new Error("adaptive composition lost ranker provenance or substituted an unavailable policy");
+}
 const activeComposition = await caudex.startComposedWorkout(composed, {
   catalog: compositionRequest.catalog,
   scope: { hostScopeKey: "scope-composition" },

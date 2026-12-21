@@ -78,6 +78,7 @@ pub fn observe(arena: std.mem.Allocator, input: ObservationRequest) !Observed {
 /// using time arithmetic or accepting an unvalidated JSON representation.
 pub fn validate(value: anytype) error{InvalidInput}!void {
     const T = @TypeOf(value);
+    if (T == planning.RankerBinding) return validate(value.reference);
     if (T == training.Timestamp or T == training.Id) {
         _ = T.parse(value.bytes) catch return error.InvalidInput;
         return;

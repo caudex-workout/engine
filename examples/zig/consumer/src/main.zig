@@ -77,7 +77,8 @@ const simple_methodology = caudex.methodology.Methodology{
 
 pub fn main() !void {
     try verifyMultiExerciseRecommendation();
-    if (caudex_persistence.contract_version != 3)
+    try @import("policies.zig").run(std.heap.page_allocator);
+    if (caudex_persistence.contract_version != 5)
         return error.UnsupportedPersistenceContract;
     if (caudex_persistence.canonical != caudex.canonical)
         return error.PersistenceUsesDifferentCanonicalContract;

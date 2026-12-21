@@ -582,6 +582,14 @@ fn executeComposeSession(runtime: *Runtime, input: []const u8, out: *OwnedBuffer
     defer arena.deinit();
     const allocator = arena.allocator();
     const source = request.value;
+    const registry = comptime planning_model.RankerRegistry.init(&.{}) catch unreachable;
+    const ranker = if (source.ranker) |ref| registry.resolve(.{
+        .id = .{ .bytes = ref.id },
+        .version = ref.version,
+        .config = ref.config,
+    }) catch |err| return encodeOwned(runtime, canonical.CompositionResult{
+        .invalid = .{ .code = @errorName(err) },
+    }, out) else null;
     const intent = source.intent;
     const slots = allocator.alloc(program_intent.Slot, intent.slots.len) catch return error.OutOfMemory;
     for (intent.slots, slots) |input_slot, *slot| {
@@ -691,6 +699,7 @@ fn executeComposeSession(runtime: *Runtime, input: []const u8, out: *OwnedBuffer
     };
     problem.duration_estimates = estimates;
     const solve_options = planning.SolveOptions{
+        .ranker = ranker,
         .candidate_limit_per_slot = source.candidateLimitPerSlot,
         .beam_width = source.beamWidth,
     };
@@ -850,6 +859,7 @@ fn executeComposeSession(runtime: *Runtime, input: []const u8, out: *OwnedBuffer
                 .explanations = session.prescription.explanations,
                 .metadata = .{
                     .engineVersion = engine.engine_version,
+                    .ranker = source.ranker,
                     .composer = .{
                         .id = planning_model.planner_id,
                         .version = "1",

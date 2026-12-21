@@ -401,7 +401,9 @@ export interface CompositionConstraints {
   unknownDurationPolicy?: "allow" | "reject";
 }
 export interface CompositionDurationEstimate { slotId: string; exerciseId: string; minutes: number }
+export interface SessionRankingPolicy { id: string; version: number; config: number }
 export interface CompositionRequest {
+  ranker?: SessionRankingPolicy;
   schemaVersion?: 1;
   asOf: string;
   intent: CompositionIntent;
@@ -437,7 +439,7 @@ export interface CompositionPlan {
   decisionReasons?: CompositionDecisionReason[];
   intentOrigin: CompositionIntentOrigin;
 }
-export interface CompositionMetadata { engineVersion: string; schemaVersion: number; composer: ResolvedComponent; inputFingerprint: string; resultFingerprint: string }
+export interface CompositionMetadata { ranker?: SessionRankingPolicy; engineVersion: string; schemaVersion: number; composer: ResolvedComponent; inputFingerprint: string; resultFingerprint: string }
 export interface CompositionSuccess { plan: CompositionPlan; recommendation: SessionRecommendation; explanations?: Explanation[]; metadata: CompositionMetadata }
 export type CompositionResult =
   | { successful: CompositionSuccess }
@@ -1078,6 +1080,7 @@ export interface DiscoveryRegistry {
   methodologies: MethodologyDescriptor[];
   progressionMethods: MethodologyDescriptor[];
   programStrategies: ProgramStrategyDescriptor[];
+  rankingPolicies: SessionRankingPolicy[];
   supportedOperations: string[];
 }
 export interface ProgramStrategyDescriptor {
