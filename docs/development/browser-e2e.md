@@ -1,0 +1,120 @@
+# Browser qualification
+
+Use Node 24, Zig 0.16.0 and the repository's normal Zig dependencies. From the
+repository root, install locked tools and the browsers once. On Linux add
+`--with-deps` to the browser install if system libraries are missing.
+
+```sh
+npm ci --prefix packages/npm/workout-engine --ignore-scripts
+npm ci --prefix tests/e2e --ignore-scripts
+tests/e2e/node_modules/.bin/playwright install chromium webkit
+node tests/e2e/run.mjs pr
+```
+
+After setup the local profiles need no publication, credentials or remote
+artifact service. Run one build at a time in a checkout because package output
+and test results are shared with other runs. Each invocation builds, starts a
+loopback server on a free port, runs Playwright and closes the server.
+
+## Choose a profile
+
+Append the profile and options to `node tests/e2e/run.mjs`.
+
+| Arguments | Coverage |
+| --- | --- |
+| `local` | Fresh desktop Chromium. Accepts Playwright file, title, project and debugging options. |
+| `pr` | All categories on desktop Chromium and Pixel 7 emulation, as in Required CI. |
+| `deploy` | Same matrix against the exact directory uploaded to Pages. Locally this only verifies. |
+| `verify` | Fresh comprehensive local run on both Chromium configurations plus desktop WebKit and iPhone 13 emulation. |
+| `extended` | Same full matrix, scheduled weekly and available by manual dispatch. |
+| `release` | Full local candidate rehearsal. Pass `--tarball /path/to/candidate.tgz` to consume an existing pack unchanged. |
+| `post --url https://caudex-workout.github.io/engine/` | Desktop Chromium smoke only. Waits for published build metadata. Add `--revision SHA` to require a specific rollout. |
+
+```sh
+node tests/e2e/run.mjs local lifecycle --headed
+node tests/e2e/run.mjs local --reuse -g 'eligible substitutions' --debug
+node tests/e2e/run.mjs local --reuse persistence --project=mobile-webkit
+node tests/e2e/run.mjs local programming --project=webkit --project=mobile-chromium
+node tests/e2e/run.mjs verify
+```
+
+Project names are `chromium`, `mobile-chromium`, `webkit` and `mobile-webkit`.
+Mobile projects emulate devices. Only the local profile accepts filters and
+reuse so qualification cannot silently select a subset.
+
+## Artifact identity
+
+The runner builds the working tree with `zig build package-npm`, then packs
+the inspected package. A supplied release archive bypasses that build. The
+runner compiles and packs the optional persistence, IndexedDB and exercise
+catalog packages, installs all four archives offline in an isolated temporary
+consumer, then uses the same Rollup helper as `zig build test-npm-examples`.
+Only the static files, bundled entries, identity and packaged WASM are served
+under `/engine/`. No application code resolves from the checkout at runtime.
+
+Inspect `zig-out/e2e/provenance.json` and the run log for HEAD, dirty status,
+build time, tool versions, input SHA-256, engine version, archive origin and
+SHA-256 digests of the archive and site files. HEAD identifies the base of a
+dirty build. For supplied archives the checkout describes the browser sources,
+and the archive digest identifies the engine. Keep candidates outside
+`zig-out/e2e/`, which fresh runs replace. The public `site/build.json` omits
+local time and tool versions. Smoke compares the fetched WASM to its digest.
+
+`local --reuse` checks the last working-tree archive, build identity, static
+files, revision and input fingerprint. A supplied candidate cannot become a
+local cache hit. The fingerprint covers tracked and nonignored new files
+outside docs, workflow, release staging and test directories, plus the two
+artifact builders. Changes to specs or test data alone can reuse the bundle.
+Rebuild after changing installed tools. Run without `--reuse` on any mismatch.
+
+## CI, deployment and reproduction
+
+Required CI checks out the PR verification revision. Require **Browser
+integration (Chromium and mobile)** in branch protection. Configure Pages
+to use GitHub Actions. In **Browser qualification**, dispatch `deploy` to
+qualify and upload the static directory. Only `publish` on main deploys it.
+The separate deployment job consumes that upload without rebuilding. Smoke
+uses the deployment URL and expected revision. Dispatch `post` independently
+to check the public site. The release workflow runs the full suite against
+the same integrity-checked tarball staged for publication and retains the
+tested site and provenance as a separate browser candidate for 14 days.
+It does not deploy Pages or add files to the release asset manifest.
+
+For a failure, download the job's browser diagnostics within 14 days. Find
+the revision in provenance or the checkout log (a PR merge SHA may differ
+from the branch tip). Use a clean worktree at that revision, install the
+locked tools above, and rerun the job profile. For a focused replay use
+`local --reuse --project=chromium -g 'title fragment'` after a fresh build.
+Use the corresponding project and the recorded request in
+`browser-diagnostics.json` to investigate edits. Compare archive and WASM
+digests. A dirty local build also requires the original uncommitted changes.
+Inspect a retained trace with
+`tests/e2e/node_modules/.bin/playwright show-trace path/to/trace.zip`.
+Failures retain screenshots, traces, browser errors and the editor contents
+under `tests/e2e/test-results/` when a page was available. Copy evidence
+before the next run. Reproduce deployed domain failures locally with
+`local smoke` at the deployed revision. CDN and hosting faults require the live URL.
+
+## Capability matrix
+
+| Category or owner | Boundary and evidence |
+| --- | --- |
+| smoke | Pages-relative WASM response, MIME type, digest, methodology, selected exercise, working load and explanation |
+| lifecycle | Methodology change, downloaded fixture replay, time and equipment constraints, omitted slots and accepted substitution |
+| programming | Preview, acceptance, restart, weekday and deload planning, historical and projected credit, feedback acceptance, rejection and time limits |
+| persistence | Bundled IndexedDB example, legacy journal upgrade, real page reload, completed history and accepted methodology state |
+| adversarial | Malformed editor input, unsupported schema diagnostics and successful recovery |
+| regression | Catalog-backed recommendation, closing open sets and converting a valid evaluation request |
+| Browser dogfooding gaps | No interactive active-workout logger, set correction, pause or abandonment, durable program acceptance, profile management, template editing, portable import/export or multi-tab conflict recovery. Exercise these as host controls arrive. The IndexedDB example is a separate public module. |
+| Lower-level suites | Exhaustive programming arithmetic, optimizer permutations, protocol limits and fuzzing, ABI ownership, adapter transaction failures, migration permutations and cross-language conformance |
+
+Add a scenario when a change crosses a browser boundary. Import the shared
+test fixture, drive the actual controls or public example, and assert a public
+result, diagnostic or durable state transition. Keep regression cases small
+and describe the observed defect. Start with `tests/e2e/fixtures/athlete-v1.json`
+for explicit time, history, equipment, catalog and methodology policy. Version
+new scenarios when semantics change. The adaptation panel loads the shipped
+`adaptive.json` with its two illustrative workouts. Use synthetic records,
+fixed browser time for persistence and a fresh context per case. Keep
+expectations independent of the implementation. Never import engine source
+or inject a substitute runtime into the page.

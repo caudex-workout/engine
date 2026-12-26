@@ -30,3 +30,5 @@ and asset-manifest contract.
 See [`fuzzing.md`](fuzzing.md) and [`mutation-testing.md`](mutation-testing.md)
 for boundary invariants, resource limits, reproducer commands, mutation
 classification, and extension guidance.
+
+Run the [Playwright browser profiles](browser-e2e.md) alongside the Zig checks for packaged browser verification.

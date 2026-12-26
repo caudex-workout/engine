@@ -57,6 +57,33 @@ try {
 }
 
 const workflow = await fs.readFile(".github/workflows/release.yml", "utf8");
+const browserWorkflow = await fs.readFile(".github/workflows/browser.yml", "utf8");
+const ciWorkflow = await fs.readFile(".github/workflows/ci.yml", "utf8");
+if (!ciWorkflow.includes("node tests/e2e/run.mjs pr")) {
+  throw new Error("Required CI must exercise the production browser consumer");
+}
+const npmJob = workflow.slice(workflow.indexOf("\n  npm:"), workflow.indexOf("\n  c:"));
+const browserGate = npmJob.indexOf('node tests/e2e/run.mjs release --tarball "$PWD/$tarball"');
+if (
+  browserGate < 0 ||
+  npmJob.indexOf('node tests/npm_clean_smoke.mjs --tarball "$PWD/$tarball"') < 0 ||
+  npmJob.indexOf("name: release-npm-") < browserGate ||
+  npmJob.indexOf("name: browser-candidate-") < browserGate ||
+  !npmJob.includes("zig-out/e2e/site/") ||
+  !npmJob.includes("zig-out/e2e/provenance.json")
+) {
+  throw new Error("qualify the exact packed engine and retain the tested site before staging");
+}
+const deployGate = browserWorkflow.indexOf('node tests/e2e/run.mjs "$PROFILE"');
+if (
+  deployGate < 0 ||
+  browserWorkflow.indexOf("uses: actions/upload-pages-artifact@") < deployGate ||
+  !browserWorkflow.includes("path: zig-out/e2e/site/") ||
+  !browserWorkflow.includes("needs: qualify") ||
+  !browserWorkflow.includes('node tests/e2e/run.mjs post --url "${SITE_URL:?}" --revision "$GITHUB_SHA"')
+) {
+  throw new Error("Pages must deploy the tested site and smoke test the deployed revision");
+}
 const parsed = [
   ["v0.1.0", "0.1.0", false, "latest"],
   ["v0.1.1", "0.1.1", false, "latest"],

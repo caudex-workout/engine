@@ -1,0 +1,10 @@
+{
+  "name": "caudex-browser-tests",
+  "private": true,
+  "scripts": {
+    "test": "node run.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

@@ -86,6 +86,7 @@ jobs:
 
   npm:
     name: Build and rehearse npm package
+    timeout-minutes: 35
     needs: [validate, test]
     runs-on: ubuntu-latest
     permissions:
@@ -118,13 +119,37 @@ jobs:
           npm pack packages/npm/workout-engine --json --ignore-scripts --pack-destination release > release/pack.json
           npm_integrity="$(RELEASE_VERSION='${{ needs.validate.outputs.version }}' node -e 'const fs=require("fs"); const p=JSON.parse(fs.readFileSync("release/pack.json"))[0]; if (p.filename !== `caudex-workout-engine-${process.env.RELEASE_VERSION}.tgz`) throw new Error(`unexpected npm filename: ${p.filename}`); if (typeof p.integrity !== "string") throw new Error("npm pack did not report artifact integrity"); process.stdout.write(p.integrity)')"
           printf '%s\n' "$npm_integrity" > release/npm-integrity
-      - name: Verify exact npm artifact and clean consumer
+      - name: Install locked Playwright and browsers
+        run: |
+          npm ci --prefix tests/e2e --ignore-scripts --no-audit --no-fund
+          tests/e2e/node_modules/.bin/playwright install --with-deps chromium webkit
+      - name: Verify exact npm artifact in a clean consumer and all browsers
         shell: bash
         run: |
           set -euo pipefail
           tarball="release/caudex-workout-engine-${{ needs.validate.outputs.version }}.tgz"
           node tests/npm_clean_smoke.mjs --tarball "$PWD/$tarball" --integrity "$(cat release/npm-integrity)"
           npm publish "$PWD/$tarball" --dry-run --ignore-scripts --access public --tag '${{ needs.validate.outputs.npm_tag }}'
+          node tests/e2e/run.mjs release --tarball "$PWD/$tarball"
+      - name: Retain browser diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-diagnostics-${{ github.job }}-${{ github.run_attempt }}
+          path: |
+            tests/e2e/test-results/
+            zig-out/e2e/provenance.json
+          retention-days: 14
+      # Keep the reference site separate from the coordinated release-* asset manifest.
+      - name: Retain the qualified browser candidate and provenance
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-candidate-${{ needs.validate.outputs.version }}
+          path: |
+            zig-out/e2e/site/
+            zig-out/e2e/provenance.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload exact npm tarball
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

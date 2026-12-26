@@ -1,9 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
+import { bundleBrowser } from "./browser_bundle.mjs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 
 const packageRoot = resolve("packages/npm/workout-engine");
 const keep = process.argv.includes("--keep");
@@ -91,29 +90,7 @@ try {
       !rotation.every(session => session.exercises.length >= 2)) {
     throw new Error("The custom program did not compose a complete four-day rotation");
   }
-  await mkdir(join(browser, "dist"), { recursive: true });
-  await mkdir(join(browser, "wasm"), { recursive: true });
-  await cp(
-    join(
-      project,
-      "node_modules/@caudex-workout/engine/wasm/caudex.wasm",
-    ),
-    join(browser, "wasm/caudex.wasm"),
-  );
-  const require = createRequire(join(packageRoot, "package.json"));
-  const { rollup } = await import(pathToFileURL(require.resolve("rollup")));
-  const { nodeResolve } = await import(
-    pathToFileURL(require.resolve("@rollup/plugin-node-resolve"))
-  );
-  const bundle = await rollup({
-    input: join(browser, "app.js"),
-    plugins: [nodeResolve()],
-  });
-  await bundle.write({
-    file: join(browser, "dist/app.js"),
-    format: "esm",
-  });
-  await bundle.close();
+  await bundleBrowser(project);
 
   await writeFile(
     join(project, "browser-node-smoke.mjs"),

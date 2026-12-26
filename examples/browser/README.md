@@ -1,6 +1,6 @@
 # Browser playground
 
-This static playground imports only `@caudex-workout/engine`. It provides an
+The main playground imports only `@caudex-workout/engine`. It provides an
 editable canonical request, switches between the double-progression and RPE
 top-set/backoff methodology factories, and also composes a four-exercise
 session using fixed and mixed-progression slots. It renders the recommendation,
@@ -46,6 +46,9 @@ the earlier request. See
 [athlete profiles and training context](../../docs/athlete-profiles-and-training-context.md)
 for the resolution rules and non-goals.
 
+See [browser qualification](../../docs/development/browser-e2e.md) for local builds,
+Playwright profiles and the production Pages artifact.
+
 The repository test installs the packed npm artifact, bundles `app.js` with
 Rollup and its official node-resolution plugin, and places `caudex.wasm` beside
 the static output. Serve the resulting directory over HTTP; WebAssembly loading
@@ -56,8 +59,19 @@ For an IndexedDB-backed active-workout flow, see
 first-party catalog projection, starts a recommendation, persists tracking
 revisions, reloads the active workout after a page-style restart, converts
 completion for evaluation, and accepts proposed methodology state only through
-an explicit compare-and-set call. The engine package remains database-free; the
+an explicit compare-and-set call. The engine package remains database-free. The
 adapter is an optional browser dependency.
+
+The production bundle exposes this example at `./dist/indexeddb-workout.js`.
+With a fresh browser profile, pass the editor request to
+`startPersistedWorkout(request)` and save the returned workout ID. After a
+reload, call `finishPersistedWorkout(request, id)` with the same request. The
+example records the prescribed metrics for the first set before reload and
+the remaining sets afterward. `runPersistedWorkout(request)` runs both steps.
+The example uses one fixed profile and accepted recommendation ID. Clear
+the example database before replaying a new scenario. Hosts can supply
+`request.catalog` or omit it to use the first-party incline press projection
+with `caudex.equipment:dumbbell` available in the training context.
 
 ## Adaptive chest volume
 

@@ -11,7 +11,8 @@ before making architectural or public-contract changes.
    compiler/linker. CI uses Node 24.
 2. Run `./tools/dev/doctor` (use `--strict` to require the CI Node major).
 3. Run `zig build check-fast` for the short loop.
-4. Run `zig build check` before opening a pull request.
+4. Run `zig build check` and the [browser PR profile](docs/development/browser-e2e.md)
+   before opening a pull request.
 5. For release/deep validation, run `zig build check-release`; it includes the
    bounded fuzz and mutation smoke checks. Full sessions are manual:
    `zig build fuzz-json` (or another target) and `zig build mutation-test`.

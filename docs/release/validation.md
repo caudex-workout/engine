@@ -25,3 +25,5 @@ The current release line records the selected target triples and ReleaseSafe
 mode. SBOM files and code signatures are not currently part of the public
 artifact manifest; adding either requires a policy change and corresponding
 verification before publication.
+
+The npm job also runs [browser qualification](../development/browser-e2e.md) against the verified candidate tarball before staging. Rehearse locally with `node tests/e2e/run.mjs release`.

@@ -1,39 +1,76 @@
-// Browser-only workflow example. Install the optional packages before bundling:
-// npm install @caudex-workout/engine @caudex-workout/persistence-indexeddb @caudex-workout/exercise-catalog
+// Browser-only workflow example with a single accepted recommendation per profile.
 import { createCaudex } from "@caudex-workout/engine";
 import { IndexedDbPersistenceAdapter } from "@caudex-workout/persistence-indexeddb";
 import { records, project } from "@caudex-workout/exercise-catalog";
 
-export async function runPersistedWorkout(request) {
-  const scope = { hostScopeKey: "browser-profile" };
-  const catalog = records.map(project);
-  const persistence = new IndexedDbPersistenceAdapter({ databaseName: "caudex-browser-example" });
-  await persistence.replaceCatalog(scope, catalog);
-  const caudex = await createCaudex({ persistence });
-  const recommendation = caudex.workflows.recommend({ ...request, catalog });
-  if (!recommendation.ok) throw new Error(JSON.stringify(recommendation.issues));
-  const workout = await caudex.workflows.startRecommendation(recommendation, {
-    catalog, scope, acceptedRecommendationId: "accepted-browser-example-1",
-  });
-  const firstExercise = workout.workout.exercises[0];
-  const firstSet = firstExercise.sets[0];
-  await workout.completeSet({
-    membershipId: firstExercise.id,
-    setId: firstSet.id,
-    actual: [{ code: "repetitions", value: { amount: "8", unit: "count" } }],
-  });
+const scope = { hostScopeKey: "browser-profile" };
 
-  // A later page load can reconstruct the active workout from IndexedDB.
-  const resumed = await caudex.workflows.reloadActiveWorkout({ ...scope, workoutId: workout.workout.id, catalog });
-  if (!resumed) throw new Error("active workout was not durable");
-  const completion = await resumed.complete();
-  const evaluation = caudex.workflows.evaluateCompletion({
-    ...request, catalog, history: { workouts: [completion] }, completedWorkout: completion,
-  });
-  if (evaluation.ok && evaluation.nextMethodologyState) {
-    await caudex.workflows.acceptProposedState(evaluation, { hostScopeKey: scope.hostScopeKey, expectedRevision: null });
+function pressCatalog() {
+  // This recommendation needs only a small canonical projection of the source catalog.
+  const press = records.find((record) => record.id === "free-exercise-db:Incline_Dumbbell_Press");
+  const { id, name, equipmentIds, movementTags, muscleContributions } = project(press);
+  return [{ id, name, equipmentIds, movementTags, muscleContributions }];
+}
+
+async function withPersistence(operation) {
+  const persistence = new IndexedDbPersistenceAdapter({ databaseName: "caudex-browser-example" });
+  let caudex;
+  try {
+    caudex = await createCaudex({ persistence });
+    return await operation(caudex, persistence);
+  } finally {
+    caudex?.dispose();
+    persistence.close();
   }
-  caudex.dispose();
-  persistence.close();
-  return { completion, evaluation };
+}
+
+export function startPersistedWorkout(request) {
+  return withPersistence(async (caudex, persistence) => {
+    const catalog = request.catalog ?? pressCatalog();
+    await persistence.replaceCatalog(scope, catalog);
+    const recommendation = caudex.workflows.recommend({ ...request, catalog });
+    if (!recommendation.ok) throw new Error(JSON.stringify(recommendation.issues));
+    const active = await caudex.workflows.startRecommendation(recommendation, {
+      catalog, scope, acceptedRecommendationId: "accepted-browser-example-1",
+    });
+    const firstExercise = active.workout.exercises[0];
+    const firstSet = firstExercise.sets[0];
+    await active.completeSet({
+      membershipId: firstExercise.id, setId: firstSet.id, actual: firstSet.targetMetrics,
+    });
+    return active.workout;
+  });
+}
+
+export function finishPersistedWorkout(request, workoutId) {
+  return withPersistence(async (caudex, persistence) => {
+    const catalog = await persistence.loadCatalog(scope);
+    const resumed = await caudex.workflows.reloadActiveWorkout({ ...scope, workoutId, catalog });
+    if (!resumed) throw new Error("active workout was not durable");
+    // Simulate following the remaining prescription. Open sets cannot be evaluated.
+    for (const exercise of resumed.workout.exercises) {
+      for (const set of exercise.sets) {
+        if (set.status !== "open") continue;
+        await resumed.completeSet({
+          membershipId: exercise.id, setId: set.id, actual: set.targetMetrics,
+        });
+      }
+    }
+    const completion = await resumed.complete();
+    const { schemaVersion, methodology, methodologyState, athleteProfile } = request;
+    const evaluation = caudex.workflows.evaluateCompletion({
+      schemaVersion, methodology, methodologyState, athleteProfile,
+      asOf: completion.completedAt, catalog, history: { workouts: [completion] },
+      completedWorkout: completion,
+    });
+    if (evaluation.ok && evaluation.nextMethodologyState) {
+      await caudex.workflows.acceptProposedState(evaluation, { ...scope, expectedRevision: null });
+    }
+    return { completion, evaluation };
+  });
+}
+
+export async function runPersistedWorkout(request) {
+  const active = await startPersistedWorkout(request);
+  return finishPersistedWorkout(request, active.id);
 }
