@@ -4,6 +4,20 @@ import { athlete, openPlayground, output, run } from "./playground.mjs";
 
 test.beforeEach(async ({ page }) => openPlayground(page));
 
+test("rerunning confirms completion and shows edited loads alongside the session demo", async ({ page }) => {
+  const status = page.locator("#action-status");
+  const primary = page.locator("#result-summary .prescription").first();
+  await expect(primary).toContainText("65.0 lb");
+  await page.locator("#run-request").click();
+  await expect(status).toContainText("Run 1");
+  const request = JSON.parse(await page.locator("#request-editor").inputValue());
+  request.methodologyState.data.exercises["incline-dumbbell-press"].load.amount = "75";
+  await run(page, request);
+  await expect(status).toContainText("Run 2");
+  await expect(primary).toContainText("75.0 lb");
+  await expect(page.locator("#result-summary .session-exercise").first()).toHaveText("Bench Press");
+});
+
 test("changing methodology clears stale state and exports a replayable request", async ({ page }) => {
   await page.locator("#methodology").selectOption("rpe-top-set-backoff");
   await page.locator("#run-request").click();
@@ -39,7 +53,7 @@ test("temporary constraints change session slots and eligible substitutions", as
   expect((await output(page)).acceptedSwap).toEqual({
     fromExerciseId: "bench-press", toExerciseId: swaps.selected.exerciseId,
   });
-  await expect(page.locator("#result-summary .exercise-name").first())
+  await expect(page.locator("#result-summary .session-exercise").first())
     .toHaveText("Incline Dumbbell Press");
 
   const longer = await run(page, {

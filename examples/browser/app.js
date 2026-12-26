@@ -169,7 +169,11 @@ elements["request-editor"].value = formatJson(initialRequest);
 let caudex;
 let planning;
 
-elements["run-request"].addEventListener("click", runRecommendation);
+let runCount = 0;
+elements["run-request"].addEventListener("click", () => {
+  runCount += 1;
+  runRecommendation();
+});
 elements["program-start"].addEventListener("click", startProgramDemo);
 elements["program-advance"].addEventListener("click", advanceProgramDemo);
 elements["program-example"].addEventListener("change", startProgramDemo);
@@ -233,6 +237,7 @@ const programExamples = {
 
 try {
   caudex = await createCaudex();
+  elements["run-request"].disabled = false;
   runRecommendation();
   startProgramDemo();
 } catch (error) {
@@ -416,22 +421,23 @@ function renderProgramDemo(message, proposal) {
 }
 
 function runRecommendation() {
-  if (!caudex) return;
+  const label = runCount ? `Run ${runCount}` : "Initial preview";
   try {
     const request = JSON.parse(elements["request-editor"].value);
     const result = caudex.recommendSession(request);
     elements.output.textContent = formatJson(result);
     if (!result.ok) {
       renderIssues(result.issues ?? []);
+      setActionStatus(`${label} · Request rejected. See the engine result for details.`, true);
       document.body.dataset.status = "rejected";
       return;
     }
     renderRecommendation(result);
-    renderCompositionDemo();
+    const warning = renderCompositionDemo();
     document.body.dataset.status = "passed";
-    setActionStatus("Recommendation calculated locally.");
+    setActionStatus(`${label} · Recommendation calculated locally.${warning ? " " + warning : ""}`, Boolean(warning));
   } catch (error) {
-    renderFailure(error);
+    renderFailure(error, label);
   }
 }
 
@@ -457,8 +463,7 @@ function renderCompositionDemo() {
   const outcome = result.successful ?? result.constrained;
   if (!outcome) {
     elements.output.textContent = formatJson({ ...recommendation, composition: result });
-    setActionStatus(`Session composition returned ${Object.keys(result)[0]}.`, true);
-    return;
+    return `Session composition returned ${Object.keys(result)[0]}.`;
   }
   const exercises = outcome.recommendation.exercises ?? [];
   const swaps = exercises[0] ? caudex.findSubstitutes({
@@ -478,7 +483,7 @@ function renderCompositionDemo() {
   const omitted = (outcome.plan.omittedReasons ?? [])
     .map((item) => `${item.slotId}: ${item.reason}`);
   const exerciseNodes = exercises.map((exercise) =>
-    element("div", displayName(exercise.exerciseId), "exercise-name"));
+    element("div", displayName(exercise.exerciseId), "exercise-name session-exercise"));
   const swapButton = element("button", "Swap primary exercise", "secondary");
   swapButton.addEventListener("click", () => {
     const choices = [swaps?.selected, ...(swaps?.alternatives ?? [])].filter(Boolean);
@@ -496,8 +501,9 @@ function renderCompositionDemo() {
     });
     setActionStatus(`Applied swap: ${displayName(choices[0].exerciseId)} · ${choices[0].reasons.join(", ")}`);
   });
-  elements["result-summary"].replaceChildren(
-    element("p", `${Object.hasOwn(result, "constrained") ? "Constrained" : "Complete"} session · ${outcome.plan.estimatedDurationMinutes ?? "unknown"} min estimate`),
+  elements["result-summary"].append(
+    document.createElement("hr"),
+    element("p", `Session demo · ${Object.hasOwn(result, "constrained") ? "Constrained" : "Complete"} session · ${outcome.plan.estimatedDurationMinutes ?? "unknown"} min estimate`),
     ...exerciseNodes,
     element("p", `${alternativeCount} viable slot alternatives · ${outcome.plan.decisionReasons?.length ?? 0} structured planning reasons`),
     element("p", `${swaps?.selected ? 1 + swaps.alternatives.length : 0} role-preserving primary swaps under today's equipment`),
@@ -505,8 +511,7 @@ function renderCompositionDemo() {
     ...omitted.map((reason) => element("p", `Omitted ${reason}`)),
     metricList(exercises.flatMap((exercise) => exercise.sets.flatMap((set) => set.targetMetrics ?? []))),
   );
-  renderExplanations(outcome.explanations ?? []);
-  setActionStatus("Complete multi-exercise session composed locally.");
+  renderExplanations([...(recommendation.explanations ?? []), ...(outcome.explanations ?? [])]);
 }
 
 function renderRecommendation(result) {
@@ -515,7 +520,7 @@ function renderRecommendation(result) {
   elements["result-status"].textContent = "Recommended";
   elements["result-status"].className = "result-status success";
   elements["result-summary"].replaceChildren(
-    element("p", "Primary exercise"),
+    element("p", "Request recommendation"),
     element("div", displayName(exercise?.exerciseId), "exercise-name"),
     metricList(metrics),
   );
@@ -551,7 +556,7 @@ function renderExplanations(explanations) {
     `${explanations.length} ${suffix}`;
 }
 
-function renderFailure(error) {
+function renderFailure(error, label = "Playground") {
   elements.output.textContent = String(error?.stack ?? error);
   elements["result-status"].textContent = "Error";
   elements["result-status"].className = "result-status error";
@@ -559,7 +564,7 @@ function renderFailure(error) {
     element("p", error?.message ?? String(error)),
   );
   renderExplanations([]);
-  setActionStatus("The playground could not calculate this request.", true);
+  setActionStatus(`${label} · Could not calculate this request.`, true);
   document.body.dataset.status = "failed";
 }
 

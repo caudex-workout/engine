@@ -11,6 +11,11 @@ session using fixed and mixed-progression slots. It renders the recommendation,
 structured explanation trace, duration estimate, and selected alternatives, and copies or downloads the current fixture. It
 requires no application backend or runtime network service.
 
+The editor runs once on load. **Run recommendation** recalculates the request
+and shows a run number beneath the button, even when the result is unchanged.
+The request recommendation appears first. The separate session demo below
+uses its own exercise slots and applies the edited training context.
+
 Both selectors execute their first-party methodology in the packaged runtime.
 The session composer uses the same public `caudex.composeSession` operation as
 other consumers: changing its temporary equipment or time constraints changes
