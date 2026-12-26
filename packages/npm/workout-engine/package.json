@@ -74,7 +74,7 @@
   "devDependencies": {
     "@rollup/plugin-node-resolve": "16.0.3",
     "rollup": "4.66.0",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "scripts": {
     "build": "node scripts/build-package.mjs"
