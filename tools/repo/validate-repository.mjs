@@ -75,6 +75,11 @@ for (const file of fs.readdirSync(path.join(root, ".github/workflows"))) {
   if (!file.endsWith(".yml") && !file.endsWith(".yaml")) continue;
   const source = fs.readFileSync(path.join(root, ".github/workflows", file), "utf8");
   for (const match of source.matchAll(/uses:\s*([^\s#]+)/g)) {
+    // Local reusable workflows run at the caller's commit and cannot specify a ref.
+    if (/^\.\/\.github\/workflows\/[\w-]+\.ya?ml$/.test(match[1])) {
+      if (!fs.existsSync(path.join(root, match[1]))) fail(`${file} references missing workflow: ${match[1]}`);
+      continue;
+    }
     const ref = match[1].split("@")[1] ?? "";
     if (!/^[0-9a-f]{40}$/.test(ref)) fail(`${file} uses an unpinned action: ${match[1]}`);
   }

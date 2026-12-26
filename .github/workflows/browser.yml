@@ -1,8 +1,12 @@
 name: Browser qualification
 
 on:
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      site_url:
+        description: Smoke test the site just deployed by Required CI
+        required: true
+        type: string
   schedule:
     - cron: "23 5 * * 1"
   workflow_dispatch:
@@ -12,26 +16,21 @@ on:
         type: choice
         required: true
         options: [extended, deploy, post]
-      publish:
-        description: Publish the tested deploy profile to GitHub Pages (main only)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  # Serialize publication through live smoke, including manual runs.
-  group: browser-${{ (github.event_name == 'push' || (inputs.profile == 'deploy' && inputs.publish)) && 'pages' || inputs.profile || 'extended' }}-${{ github.ref }}
+  group: browser-${{ inputs.site_url && 'live' || inputs.profile || 'extended' }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   qualify:
-    if: inputs.profile != 'post'
+    if: inputs.site_url == '' && inputs.profile != 'post'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      PROFILE: ${{ github.event_name == 'push' && 'deploy' || inputs.profile || 'extended' }}
+      PROFILE: ${{ inputs.profile || 'extended' }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,41 +70,8 @@ jobs:
         with:
           path: zig-out/e2e/site/
 
-  deploy:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (inputs.profile == 'deploy' && inputs.publish))
-    needs: qualify
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.pages.outputs.page_url }}
-    outputs:
-      url: ${{ steps.pages.outputs.page_url }}
-    steps:
-      - name: Check main again after qualification and environment approval
-        id: head
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
-          if [[ "$head_sha" == "$GITHUB_SHA" ]]; then
-            echo "current=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::Skipping superseded revision $GITHUB_SHA"
-          fi
-      - name: Deploy the verified artifact
-        if: steps.head.outputs.current == 'true'
-        id: pages
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-
   smoke:
-    needs: deploy
-    if: ${{ !cancelled() && (needs.deploy.outputs.url != '' || inputs.profile == 'post') }}
+    if: inputs.site_url != '' || inputs.profile == 'post'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -124,7 +90,7 @@ jobs:
           tests/e2e/node_modules/.bin/playwright install --with-deps chromium
       - name: Smoke test the public playground
         env:
-          SITE_URL: ${{ needs.deploy.outputs.url }}
+          SITE_URL: ${{ inputs.site_url }}
           PROFILE: ${{ inputs.profile }}
         run: |
           if [[ "$PROFILE" == post ]]; then

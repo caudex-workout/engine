@@ -74,21 +74,28 @@ if (
 ) {
   throw new Error("qualify the exact packed engine and retain the tested site before staging");
 }
-const deployGate = browserWorkflow.indexOf('node tests/e2e/run.mjs "$PROFILE"');
+const browserJob = ciWorkflow.slice(ciWorkflow.indexOf("\n  browser:"), ciWorkflow.indexOf("\n  deploy:"));
+const deployGate = browserJob.indexOf("node tests/e2e/run.mjs pr");
+const mainOnly = "github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')";
 if (
-  !browserWorkflow.includes("push:\n    branches: [main]") ||
-  !browserWorkflow.includes("github.event_name == 'push' && 'deploy'") ||
-  !browserWorkflow.includes("if: env.PROFILE == 'deploy'") ||
-  !browserWorkflow.includes('[[ "$head_sha" == "$GITHUB_SHA" ]]') ||
-  !browserWorkflow.includes("if: steps.head.outputs.current == 'true'") ||
-  !browserWorkflow.includes("uses: actions/deploy-pages@") ||
+  /^  push:/m.test(browserWorkflow) ||
+  browserWorkflow.includes("uses: actions/deploy-pages@") ||
+  !ciWorkflow.includes("push:\n    branches: [main]") ||
+  !ciWorkflow.includes("  workflow_dispatch:") ||
+  !browserJob.includes(mainOnly) ||
   deployGate < 0 ||
-  browserWorkflow.indexOf("uses: actions/upload-pages-artifact@") < deployGate ||
-  !browserWorkflow.includes("path: zig-out/e2e/site/") ||
-  !browserWorkflow.includes("needs: qualify") ||
+  browserJob.indexOf("uses: actions/upload-pages-artifact@") < deployGate ||
+  !browserJob.includes("path: zig-out/e2e/site/") ||
+  !ciWorkflow.includes(`  deploy:\n    if: ${mainOnly}`) ||
+  !ciWorkflow.includes("needs: [quality, canonical-check, native-compatibility, browser]") ||
+  !ciWorkflow.includes('[[ "$head_sha" == "$GITHUB_SHA" ]]') ||
+  !ciWorkflow.includes("if: steps.head.outputs.current == 'true'") ||
+  !ciWorkflow.includes("uses: actions/deploy-pages@") ||
+  !ciWorkflow.includes("uses: ./.github/workflows/browser.yml") ||
+  !ciWorkflow.includes("site_url: ${{ needs.deploy.outputs.url }}") ||
   !browserWorkflow.includes('node tests/e2e/run.mjs post --url "${SITE_URL:?}" --revision "$GITHUB_SHA"')
 ) {
-  throw new Error("Pages must deploy the tested site and smoke test the deployed revision");
+  throw new Error("Required CI must gate Pages publication and smoke test the deployed revision");
 }
 const parsed = [
   ["v0.1.0", "0.1.0", false, "latest"],

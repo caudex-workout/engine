@@ -70,20 +70,23 @@ Rebuild after changing installed tools. Run without `--reuse` on any mismatch.
 ## CI, deployment and reproduction
 
 Required CI checks out the PR verification revision. Require **Browser
-integration (Chromium and mobile)** in branch protection. Every push to `main` runs the `deploy` profile in
-**Browser qualification** and publishes the verified directory unchanged to
-[the playground](https://caudex-workout.github.io/engine/). The displayed
-version can match a release even when the source SHA includes new features.
-Publication runs serialize through live smoke. After any environment approval
-the deploy job skips revisions that no longer match the tip of `main`.
+integration (Chromium and mobile)** in branch protection. On pushes to
+`main`, **Required CI** uploads the exact directory tested by its `pr`
+profile. Once quality, canonical, native compatibility and browser checks
+pass, it publishes that artifact to [the playground](https://caudex-workout.github.io/engine/).
+It then calls the browser workflow for live smoke only, checking the deployed
+SHA. The displayed version can match a release even when the source SHA
+includes new features. Main runs serialize through live smoke. After any
+environment approval the deploy job skips superseded revisions.
 
 Maintainers must select **GitHub Actions** under **Settings → Pages → Build
 and deployment → Source** and allow `main` in the **github-pages** environment.
 Required reviewers will pause automatic deployment. Leave the custom domain
-unset for the project URL above. To republish manually, dispatch **Browser
-qualification** on `main` with profile `deploy` and `publish` checked. Leave
-it unchecked to qualify and upload only. Dispatch `post` independently to
-check the public site. Automatic live smoke requires the deployed revision.
+unset for the project URL above. To republish manually, run
+**Required CI** on `main`. The same checks gate manual publication.
+**Browser qualification** retains weekly extended checks and manual profiles.
+Choose `deploy` there to test and upload without publishing, or `post` to
+check the public site independently.
 
 The release workflow runs the full suite against
 the same integrity-checked tarball staged for publication and retains the
