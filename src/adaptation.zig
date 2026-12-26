@@ -896,7 +896,7 @@ test "bounded policy remains stable over six independent 24-opportunity historie
             if (proposal.effective_delta != 0) changes += 1;
             const accepted = try resolve(input, proposal, .{ .action = .accept });
             try std.testing.expect(volume.validTarget(accepted.target));
-            const preferred = accepted.target.preferred_minimum.?;
+            const preferred = accepted.target.preferred_minimum orelse return error.TestExpectedNonNull;
             try std.testing.expect(preferred >= input.config.floor and preferred <= input.config.ceiling);
             try std.testing.expect(accepted.window_spent <= input.config.window_limit);
             try std.testing.expectEqual(input.target.hard_cap, accepted.target.hard_cap);

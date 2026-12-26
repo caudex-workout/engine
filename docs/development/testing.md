@@ -1,11 +1,12 @@
 # Testing and checks
 
 The build graph is the source of truth. Do not duplicate its subsystem list in
-scripts or workflows.
+scripts or workflows. See [static analysis and supply-chain checks](analysis.md)
+for the independent security jobs, baseline and repository settings.
 
 | Command | Purpose |
 | --- | --- |
-| `zig build check-fast` | Formatting, Git hygiene, repository metadata/schema checks, and core tests. |
+| `zig build check-fast` | Formatting, Git hygiene, Zig architecture rules, repository metadata/schema checks, and core tests. |
 | `zig build check` | Canonical pull-request/pre-merge suite, including adapters, methodologies, schemas/fixtures, C/WASM/npm consumers, CLI, catalog, and executable docs. |
 | `zig build check-release` | Canonical suite plus release metadata and release-workflow validation. Cross-target packaging and publication remain release-only. |
 | `zig build fuzz-smoke` | Fixed-seed bounded smoke cases for all six parsing and public-boundary fuzz drivers. |

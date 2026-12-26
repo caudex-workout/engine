@@ -6,6 +6,23 @@ const c = @cImport({
     @cInclude("sqlite3.h");
 });
 
+test "bundled SQLite guards API arguments and starts with defensive schema settings" {
+    try std.testing.expectEqual(c.SQLITE_VERSION_NUMBER, c.sqlite3_libversion_number());
+    try std.testing.expectEqual(@as(c_int, 1), c.sqlite3_compileoption_used("ENABLE_API_ARMOR"));
+    // Reassess the FTS5 advisories before enabling this optional extension.
+    try std.testing.expectEqual(@as(c_int, 0), c.sqlite3_compileoption_used("ENABLE_FTS5"));
+    var db: ?*c.sqlite3 = null;
+    try std.testing.expectEqual(c.SQLITE_OK, c.sqlite3_open(":memory:", &db));
+    defer _ = c.sqlite3_close(db);
+
+    var enabled: c_int = -1;
+    const query: c_int = -1;
+    try std.testing.expectEqual(c.SQLITE_OK, c.sqlite3_db_config(db, c.SQLITE_DBCONFIG_DEFENSIVE, query, &enabled));
+    try std.testing.expectEqual(@as(c_int, 1), enabled);
+    try std.testing.expectEqual(c.SQLITE_OK, c.sqlite3_db_config(db, c.SQLITE_DBCONFIG_TRUSTED_SCHEMA, query, &enabled));
+    try std.testing.expectEqual(@as(c_int, 0), enabled);
+}
+
 const exercises = [_]persistence.canonical.Exercise{
     .{ .id = "squat" },
     .{ .id = "bench-press" },
@@ -159,7 +176,7 @@ test "athlete profiles compare-and-set independently from methodology state" {
     const loaded = (try adapter.athleteProfileStore().load(
         allocator,
         athlete_profile_key,
-    )).?;
+    )) orelse return error.MissingStoredRecord;
     try std.testing.expectEqual(@as(u64, 2), loaded.profile.revision);
     try std.testing.expectEqualStrings("athlete-profile-1", loaded.profile.id);
 }
@@ -259,7 +276,7 @@ test "file adapter persists state across connections" {
         const loaded = (try second.stateStore().load(
             arena.allocator(),
             key,
-        )).?;
+        )) orelse return error.MissingStoredRecord;
         try std.testing.expectEqualStrings("1", loaded.revision);
     }
 }
@@ -343,7 +360,7 @@ test "templates and workflow recovery persist through public capabilities" {
         .payload_json = "{\"workoutId\":\"workout-1\"}",
         .updated_at = "2026-08-04T12:00:00Z",
     });
-    const recovery = (try adapter.recoveryStore().load(allocator, .{ .host_scope_key = "scope-1", .workflow_id = "workflow-1" })).?;
+    const recovery = (try adapter.recoveryStore().load(allocator, .{ .host_scope_key = "scope-1", .workflow_id = "workflow-1" })) orelse return error.MissingStoredRecord;
     try std.testing.expectEqualStrings("completion-1", recovery.idempotency_key);
 }
 
@@ -357,7 +374,7 @@ test "program definitions instances and occurrence history use public capabiliti
     try std.testing.expect((try adapter.programDefinitionStore().load(allocator, program_definition_record.key)) == null);
     _ = try adapter.programDefinitionStore().put(allocator, program_definition_record);
     try std.testing.expectError(error.Conflict, adapter.programDefinitionStore().put(allocator, program_definition_record));
-    const definition = (try adapter.programDefinitionStore().load(allocator, program_definition_record.key)).?;
+    const definition = (try adapter.programDefinitionStore().load(allocator, program_definition_record.key)) orelse return error.MissingStoredRecord;
     try std.testing.expectEqualStrings(program_reference.configurationFingerprint, definition.definition.configurationFingerprint);
 
     _ = try adapter.programInstanceStore().compareAndSet(allocator, .{
@@ -372,12 +389,12 @@ test "program definitions instances and occurrence history use public capabiliti
         .record = program_next_instance,
         .expected_revision = 0,
     }));
-    const instance = (try adapter.programInstanceStore().load(allocator, program_initial_instance.key)).?;
+    const instance = (try adapter.programInstanceStore().load(allocator, program_initial_instance.key)) orelse return error.MissingStoredRecord;
     try std.testing.expectEqual(@as(u64, 1), instance.planning_state.?.revision);
 
     _ = try adapter.programOccurrenceStore().append(allocator, program_occurrence_record);
     try std.testing.expectError(error.Conflict, adapter.programOccurrenceStore().append(allocator, program_occurrence_record));
-    const occurrence = (try adapter.programOccurrenceStore().load(allocator, program_occurrence_record.key)).?;
+    const occurrence = (try adapter.programOccurrenceStore().load(allocator, program_occurrence_record.key)) orelse return error.MissingStoredRecord;
     try std.testing.expectEqual(@as(u64, 1), occurrence.occurrence.afterRevision);
 }
 
@@ -709,12 +726,12 @@ test "open-time lock contention is a distinct busy error" {
     const locking_database = try openRaw(database_path);
     defer _ = c.sqlite3_close(locking_database);
     try execRaw(locking_database, "BEGIN EXCLUSIVE");
-    defer execRaw(locking_database, "ROLLBACK") catch {};
 
     try std.testing.expectError(
         error.Busy,
         sqlite.open(database_path, .{ .busy_timeout_ms = 1 }),
     );
+    try execRaw(locking_database, "ROLLBACK");
 }
 
 test "public adapter handle and declarations expose no SQLite internals" {
@@ -756,4 +773,46 @@ fn execRaw(database: *c.sqlite3, sql: [*:0]const u8) !void {
         c.SQLITE_OK,
         c.sqlite3_exec(database, sql, null, null, null),
     );
+}
+
+test "state CAS rolls back every result allocation failure before retry" {
+    const adapter = try sqlite.openInMemory(.{});
+    defer adapter.close();
+    const store = adapter.stateStore();
+    for (0..32) |index| {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        var failing = std.testing.FailingAllocator.init(arena.allocator(), .{ .fail_index = index });
+        const result = store.compareAndSet(failing.allocator(), .{
+            .key = key,
+            .expected_revision = null,
+            .methodology_version = "0.1.0",
+            .next_state = state,
+            .updated_at = "2026-07-26T12:00:00Z",
+        }) catch |err| {
+            try std.testing.expectEqual(error.OutOfMemory, err);
+            try std.testing.expect(failing.has_induced_failure);
+            try std.testing.expect(try store.load(arena.allocator(), key) == null);
+            continue;
+        };
+        try std.testing.expect(index > 0);
+        try std.testing.expectEqualStrings("1", result.revision);
+        return;
+    }
+    return error.NoSuccessfulRetry;
+}
+
+test "SQLite rejects negative schema revisions and oversized timeouts without narrowing" {
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const path = try databasePath(temporary, "bounds.sqlite");
+    defer std.testing.allocator.free(path);
+    const database = try openRaw(path);
+    defer _ = c.sqlite3_close(database);
+    try execRaw(database, "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY)");
+    try execRaw(database, "INSERT INTO schema_migrations (version) VALUES (-1)");
+    try std.testing.expectError(error.Corrupt, sqlite.open(path, .{}));
+    try execRaw(database, "UPDATE schema_migrations SET version = 4294967296");
+    try std.testing.expectError(error.UnsupportedSchema, sqlite.open(path, .{}));
+    try std.testing.expectError(error.OpenFailed, sqlite.openInMemory(.{ .busy_timeout_ms = std.math.maxInt(u32) }));
 }

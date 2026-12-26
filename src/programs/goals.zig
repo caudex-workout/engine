@@ -90,7 +90,7 @@ fn defaultsFor(goals: profile.GoalSet) ?Prescription {
     if (votes == 0) return base;
     main = @max(main, votes);
     const total = main + votes;
-    var result = base.?;
+    var result = base orelse return null;
     result.reps = @intCast((main * result.reps + reps + total / 2) / total);
     result.sets = @intCast((main * result.sets + sets + total / 2) / total);
     return result;

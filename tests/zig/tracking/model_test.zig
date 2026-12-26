@@ -49,9 +49,9 @@ test "bounded reference model agrees with reducer for replay and revisions" {
     try std.testing.expectEqual(@as(u64, 1), replayed.accepted.workout.revision);
 
     const second = startCommand(1);
-    const secondResult = try tracking.startWorkout(.{ .workouts = workouts[0..count] }, second, &issues);
-    try std.testing.expectEqual(tracking.CommandDisposition.applied, secondResult.accepted.disposition);
+    const second_result = try tracking.startWorkout(.{ .workouts = workouts[0..count] }, second, &issues);
+    try std.testing.expectEqual(tracking.CommandDisposition.applied, second_result.accepted.disposition);
     reference.apply(false);
     try std.testing.expectEqual(@as(usize, 2), reference.applied_workouts);
-    try std.testing.expectEqual(@as(u64, 1), secondResult.accepted.workout.revision);
+    try std.testing.expectEqual(@as(u64, 1), second_result.accepted.workout.revision);
 }

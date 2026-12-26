@@ -9,7 +9,6 @@ test_diagnostics_init() {
   fi
   test_diagnostic_id=$1
   test_diagnostics_reproduce=${2:-}
-  test_diagnostics_last_label=
   test_diagnostics_last_command=
   test_diagnostics_last_status=
   test_diagnostics_last_stdout=
@@ -87,8 +86,8 @@ test_diagnostics_run_capture() {
   else
     status=$?
   fi
-  test_diagnostics_last_label=$label
   test_diagnostics_last_command=$(test_diagnostics_command_string "$@")
+  # shellcheck disable=SC2034 # Read by tests sourcing this helper.
   test_diagnostics_last_status=$status
   test_diagnostics_last_stdout=$(<"$stdout_file")
   test_diagnostics_last_stderr=$(<"$stderr_file")

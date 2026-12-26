@@ -144,10 +144,10 @@ pub fn carryLane(
     if (slot.selection == .fixed) {
         const exercise = slot.selection.fixed;
         switch (lane.method) {
-            .policy => |method| if (!std.mem.eql(u8, exercise.bytes, method.state.?.data.exerciseId))
+            .policy => |method| if (!std.mem.eql(u8, exercise.bytes, (method.state orelse return error.StateMismatch).data.exerciseId))
                 return error.StateMismatch,
             inline else => |method| {
-                const entries = method.state.?.data.exercises;
+                const entries = (method.state orelse return error.StateMismatch).data.exercises;
                 if (entries.len != 1 or !std.mem.eql(u8, exercise.bytes, entries[0].exerciseId))
                     return error.StateMismatch;
             },
@@ -345,7 +345,7 @@ pub fn proposeDeload(
     var next = state;
     next.revision = std.math.add(u64, state.revision, 1) catch return error.InvalidCursor;
     next.deload_decision = .{ .position = phase.index, .intervention = intervention };
-    const resolved = (try phaseAt(program.blocks[state.block_index], next)).?;
+    const resolved = (try phaseAt(program.blocks[state.block_index], next)) orelse return error.InvalidCursor;
     return .{
         .expected_revision = state.revision,
         .occurrence_id = planned.occurrence.id,
@@ -760,8 +760,8 @@ test "advancement and lifecycle changes remain explicit proposals" {
         .athlete_id = athlete_id,
         .definition = definition.reference(program),
     };
-    const start = proposeLifecycle(created, .active).?;
-    const active = acceptLifecycle(created, start).?;
+    const start = proposeLifecycle(created, .active) orelse return error.TestExpectedNonNull;
+    const active = acceptLifecycle(created, start) orelse return error.TestExpectedNonNull;
     try std.testing.expectEqual(Lifecycle.active, active.lifecycle);
     try std.testing.expect(proposeLifecycle(active, .created) == null);
 
@@ -777,7 +777,7 @@ test "advancement and lifecycle changes remain explicit proposals" {
         null,
     );
     const proposal = try proposeAdvancement(program, state, resolved, .completed);
-    const accepted = acceptAdvancement(state, proposal).?;
+    const accepted = acceptAdvancement(state, proposal) orelse return error.TestExpectedNonNull;
 
     try std.testing.expectEqual(@as(u64, 1), accepted.revision);
     try std.testing.expect(accepted.complete);

@@ -14,6 +14,8 @@ comptime {
 }
 
 /// Allocates host-visible linear memory. Zero is returned on failure.
+// Export spelling is part of the host ABI.
+// zwanzig-disable-next-line: identifier-style
 pub export fn caudex_wasm_alloc(len: usize) usize {
     if (len == 0 or len > max_allocation_bytes) return 0;
     const bytes = std.heap.wasm_allocator.alloc(u8, len) catch return 0;
@@ -21,6 +23,7 @@ pub export fn caudex_wasm_alloc(len: usize) usize {
 }
 
 /// Releases memory allocated by `caudex_wasm_alloc`.
+// zwanzig-disable-next-line: identifier-style
 pub export fn caudex_wasm_free(pointer: usize, len: usize) void {
     if (pointer == 0 or len == 0) return;
     const data: [*]u8 = @ptrFromInt(pointer);
@@ -28,13 +31,15 @@ pub export fn caudex_wasm_free(pointer: usize, len: usize) void {
 }
 
 /// Creates a runtime and returns its linear-memory address, or zero on failure.
+// zwanzig-disable-next-line: identifier-style
 pub export fn caudex_wasm_runtime_create() usize {
     var runtime: ?*c_api.Runtime = null;
     if (c_api.caudex_runtime_create(&runtime) != .ok) return 0;
-    return @intFromPtr(runtime.?);
+    return @intFromPtr(runtime orelse return 0);
 }
 
 /// Destroys a runtime created by `caudex_wasm_runtime_create`.
+// zwanzig-disable-next-line: identifier-style
 pub export fn caudex_wasm_runtime_destroy(runtime: usize) void {
     if (runtime == 0) return;
     c_api.caudex_runtime_destroy(@ptrFromInt(runtime));

@@ -14,7 +14,12 @@ fn addBundledSqlite(b: *std.Build, module: *std.Build.Module) void {
     module.addIncludePath(b.path("vendor/sqlite"));
     module.addCSourceFile(.{
         .file = b.path("vendor/sqlite/sqlite3.c"),
-        .flags = &.{"-DSQLITE_THREADSAFE=1"},
+        .flags = &.{
+            "-DSQLITE_THREADSAFE=1",
+            "-DSQLITE_ENABLE_API_ARMOR",
+            "-DSQLITE_DEFAULT_DEFENSIVE",
+            "-DSQLITE_TRUSTED_SCHEMA=0",
+        },
     });
     module.link_libc = true;
 }
@@ -1559,6 +1564,8 @@ pub fn build(b: *std.Build) void {
         "check-fast",
         "Run fast local checks: formatting, repository metadata, and core tests",
     );
+    const architecture = namedSystemCommand(b, "Zig architecture and rule tests", &.{ "zig", "test", "tools/analysis/zig.zig" });
+    fast_check.dependOn(&architecture.step);
     fast_check.dependOn(&format_check.step);
     fast_check.dependOn(&diff_check.step);
     fast_check.dependOn(&repository_validation.step);

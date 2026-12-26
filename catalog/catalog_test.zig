@@ -68,9 +68,9 @@ test "localized content round trips independently of the catalog" {
     @memset(&out, 0);
     try std.testing.expectEqualDeep(manifest, restored.value);
     for ([_][]const u8{ cue.exerciseId, custom.exerciseId }) |id| {
-        const french = (try restored.value.resolve(id, .cues, "FR-Latn-CA")).?;
+        const french = (try restored.value.resolve(id, .cues, "FR-Latn-CA")) orelse return error.MissingCatalogResource;
         try std.testing.expectEqualStrings("squat-fr", french.resourceId);
-        const fallback = (try restored.value.resolve(id, .cues, "de")).?;
+        const fallback = (try restored.value.resolve(id, .cues, "de")) orelse return error.MissingCatalogResource;
         try std.testing.expectEqualStrings(cue.resourceId, fallback.resourceId);
         try std.testing.expect(try restored.value.resolve(id, .video, "fr") == null);
     }

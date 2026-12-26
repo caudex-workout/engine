@@ -19,7 +19,7 @@ for the matching `vX.Y.Z` tag. The release matrix verifies x86_64 and aarch64 Li
 macOS, and x86_64 Windows GNU. Prebuilt macOS releases target Apple Silicon.
 Intel Macs can build Caudex from source. The initial archives are not
 platform-code-signed. Every release binary statically includes the pinned
-official SQLite 3.49.1 amalgamation.
+official SQLite 3.55.0 amalgamation.
 
 Building from the tagged source is also supported. Use Zig 0.16.0 and the
 safe release profile:
@@ -196,6 +196,9 @@ caudex config show
 caudex config set color never
 caudex config set table wide
 ```
+
+Missing preferences use defaults. If the file cannot be read or exceeds 4096
+bytes, both `config show` and `config set` fail and leave it untouched.
 
 For bounded automation, `caudex batch FILE` accepts at most 100 JSON Lines
 records (64 KiB total). Each record has an `args` array containing ordinary CLI

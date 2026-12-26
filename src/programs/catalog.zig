@@ -401,7 +401,7 @@ test "all recipes reference unique movements with runnable examples for each dec
         var issues: [1]training.ValidationIssue = undefined;
         try t.expectEqual(0, (try training.validate(catalog, history, &issues)).len);
         for (std.enums.values(Movement)) |movement| {
-            const exercise = catalog.find(try .parse(exerciseId(kit, movement))).?;
+            const exercise = catalog.find(try .parse(exerciseId(kit, movement))) orelse return error.TestExpectedNonNull;
             try t.expect(@import("../exercise_knowledge.zig").requiredEquipmentSatisfied(exercise.*, equipmentIds(kit)));
         }
     }

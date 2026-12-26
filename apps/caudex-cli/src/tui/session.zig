@@ -51,7 +51,10 @@ pub fn update(state: State, event: Event) Transition {
 
 pub fn interruptAndRestore(terminal: *terminal_lifecycle.Terminal, state: State) State {
     terminal.restore();
-    return update(state, .interrupt).state;
+    var interrupted = update(state, .interrupt).state;
+    if (terminal.cleanup_error != null)
+        interrupted.recovery_message = "Session interrupted. Terminal restoration failed. Reset your terminal before reloading.";
+    return interrupted;
 }
 
 pub fn render(state: State, writer: *std.Io.Writer) !void {

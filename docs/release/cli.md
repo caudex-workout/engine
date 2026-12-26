@@ -11,10 +11,10 @@ The support claim is limited to this native release smoke-test baseline:
 
 | Target | GitHub-hosted runner | SQLite/runtime baseline |
 | --- | --- | --- |
-| `x86_64-linux-gnu` | `ubuntu-latest` (x86_64) | GNU libc; bundled official SQLite `3.49.1` |
-| `aarch64-linux-gnu` | `ubuntu-24.04-arm` | GNU libc; bundled official SQLite `3.49.1` |
-| `aarch64-macos` | `macos-14` (Apple silicon) | bundled official SQLite `3.49.1` |
-| `x86_64-windows-gnu` | `windows-latest` (x86_64) | bundled official SQLite `3.49.1` |
+| `x86_64-linux-gnu` | `ubuntu-latest` (x86_64) | GNU libc; bundled official SQLite `3.55.0` |
+| `aarch64-linux-gnu` | `ubuntu-24.04-arm` | GNU libc; bundled official SQLite `3.55.0` |
+| `aarch64-macos` | `macos-14` (Apple silicon) | bundled official SQLite `3.55.0` |
+| `x86_64-windows-gnu` | `windows-latest` (x86_64) | bundled official SQLite `3.55.0` |
 
 Other operating systems, libc variants, architectures, and runtime versions
 are not claimed to be supported by the initial binary release.

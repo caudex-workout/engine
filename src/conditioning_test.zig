@@ -56,7 +56,7 @@ test "steady ride resolves without a strength lane and protects priority work un
     const steady = try c.scheduleRole(resolved, .{ .hard_maximum_minutes = 20 }, null, &buf);
     try t.expect(steady.conflict == null);
     try t.expect(steady.occurrence_id.?.eql(resolved.occurrence.id));
-    roles[0].conditioning.?.prescription.work.seconds = 0;
+    if (roles[0].conditioning) |*value| value.prescription.work.seconds = 0 else return error.TestExpectedNonNull;
     var issues: [4]d.Issue = undefined;
     try t.expectEqualStrings("program.role.invalid_conditioning", (try d.validate(program, &issues))[0].code);
     roles[0].conditioning = null;

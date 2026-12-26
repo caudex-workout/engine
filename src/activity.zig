@@ -149,7 +149,7 @@ pub fn project(input: Input, window: Window, storage: []Decision) !Projection {
     }
     for (rows, 0..) |*row, i| {
         if (row.reason != .included) continue;
-        const event = row.report.event.?;
+        const event = row.report.event orelse continue;
         if (try linked(rows, event)) |owner| {
             row.reason = .linked_workout;
             row.related = owner;
@@ -157,7 +157,8 @@ pub fn project(input: Input, window: Window, storage: []Decision) !Projection {
         }
         for (rows[0..i]) |prior| {
             if (prior.reason == .superseded or prior.reason == .retracted) continue;
-            if (event.activity_id.eql(prior.report.event.?.activity_id)) {
+            const prior_event = prior.report.event orelse continue;
+            if (event.activity_id.eql(prior_event.activity_id)) {
                 row.reason = .duplicate;
                 row.related = prior.report;
                 break;
@@ -184,7 +185,7 @@ fn linked(rows: []const Decision, event: Event) !?*const Report {
     var owner: ?*const Report = null;
     for (rows) |row| {
         if (row.reason == .superseded or row.reason == .retracted) continue;
-        const other = row.report.event.?;
+        const other = row.report.event orelse continue;
         const workout = other.workout_id orelse continue;
         if (!event.activity_id.eql(other.activity_id)) continue;
         if (owner) |first| {
@@ -195,12 +196,12 @@ fn linked(rows: []const Decision, event: Event) !?*const Report {
 }
 
 fn resolveOverlap(row: *Decision, earlier: []const Decision, all: []const Decision) void {
-    const event = row.report.event.?;
+    const event = row.report.event orelse return;
     const span = Window{ .start = event.start.unixSeconds(), .end = event.end.unixSeconds() };
     // Explicit links take priority even when their source sorts later.
     for (all) |candidate| {
         if (candidate.reason == .superseded or candidate.reason == .retracted) continue;
-        const other = candidate.report.event.?;
+        const other = candidate.report.event orelse continue;
         if (other.workout_id != null and other.overlaps(span)) {
             row.reason = .ambiguous_overlap;
             row.related = candidate.report;
@@ -208,7 +209,8 @@ fn resolveOverlap(row: *Decision, earlier: []const Decision, all: []const Decisi
         }
     }
     for (earlier) |candidate| {
-        if (candidate.reason == .included and candidate.report.event.?.overlaps(span)) {
+        const other = candidate.report.event orelse continue;
+        if (candidate.reason == .included and other.overlaps(span)) {
             row.reason = .ambiguous_overlap;
             row.related = candidate.report;
             return;
@@ -217,7 +219,7 @@ fn resolveOverlap(row: *Decision, earlier: []const Decision, all: []const Decisi
 }
 
 fn applyPolicy(row: *Decision, input: Input, window: Window) void {
-    const event = row.report.event.?;
+    const event = row.report.event orelse return;
     if (!input.conditioning and !input.scheduling and input.systemic == null) {
         row.reason = .disabled;
         return;

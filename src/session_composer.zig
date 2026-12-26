@@ -5,6 +5,7 @@
 //! plan and progression recommendation, while preserving the program intent
 //! and planner provenance supplied by the caller.
 
+const primitives = @import("primitives.zig");
 const std = @import("std");
 pub const execution = @import("execution.zig");
 pub const conditioning = @import("conditioning.zig");
@@ -143,7 +144,7 @@ pub const RecoveryCompositionPolicy = struct {
 
 pub const VolumeConflict = struct {
     conflict: volume.CapConflict,
-    policy_id: @import("primitives.zig").Id,
+    policy_id: primitives.Id,
     policy_version: u32,
 };
 
@@ -151,9 +152,9 @@ pub const VolumeAwareResult = union(enum) {
     composition: Result,
     volume_conflict: VolumeConflict,
     volume_policy_mismatch: struct {
-        state_policy_id: @import("primitives.zig").Id,
+        state_policy_id: primitives.Id,
         state_policy_version: u32,
-        requested_policy_id: @import("primitives.zig").Id,
+        requested_policy_id: primitives.Id,
         requested_policy_version: u32,
     },
 
@@ -698,15 +699,18 @@ pub fn composeWithEvidence(
             if (gap == 0) break;
         } else trial.deinit();
     }
-    if (sessionOf(&best.?)) |session| {
+    const chosen = if (best) |*value| value else return invalid("InvalidVolumeGoal");
+    if (sessionOf(chosen)) |session| {
         var effective = evidence;
-        effective.budget.?.maximum_sets = trials.maximum;
+        var effective_budget = budget;
+        effective_budget.maximum_sets = trials.maximum;
+        effective.budget = effective_budget;
         explainLimit(allocator, session, adjusted, policy, effective, limited, exhausted) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
             return invalid(@errorName(err));
         };
     }
-    const result = best.?;
+    const result = chosen.*;
     best = null;
     return result;
 }
@@ -825,8 +829,8 @@ fn measure(session: *OwnedSession, budget: SetBudget, original: u8, requested: u
 }
 
 fn explainLimit(allocator: std.mem.Allocator, session: *OwnedSession, context: problem_builder.SessionContext, policy: hypertrophy.SessionPolicy, evidence: CompositionEvidence, limited: bool, exhausted: bool) !void {
-    const result = &session.realization.?;
-    const budget = evidence.budget.?;
+    const result = if (session.realization) |*value| value else return error.InvalidVolumeGoal;
+    const budget = evidence.budget orelse return error.InvalidVolumeGoal;
     if (result.residual_credit == 0) return;
     if (result.actual_sets == 0) {
         result.binding = .slot_omitted;
@@ -1057,8 +1061,8 @@ test "composer reports an unavailable required exercise as unsatisfiable" {
 }
 
 test "volume-aware planner avoids indirect caps and prioritizes remaining targets" {
-    const chest = try @import("primitives.zig").Id.parse("chest");
-    const triceps = try @import("primitives.zig").Id.parse("triceps");
+    const chest = try primitives.Id.parse("chest");
+    const triceps = try primitives.Id.parse("triceps");
     const bench = training.Exercise{ .id = try .parse("bench"), .muscle_contributions = &.{
         .{ .muscle_id = chest, .role = .primary },
         .{ .muscle_id = triceps, .role = .secondary },
@@ -1212,7 +1216,7 @@ test "composer realizes mixed prescriptions under time, indirect caps and tempor
         });
         defer result.deinit();
         const session = sessionOf(&result) orelse return error.TestUnexpectedResult;
-        const realized = session.realization.?;
+        const realized = session.realization orelse return error.TestExpectedNonNull;
         try std.testing.expectEqual(case.binding, realized.binding);
         if (case.binding == .time_limit) {
             const trace = @import("trace.zig");
@@ -1482,7 +1486,7 @@ test "continuation respects travel inventory, lost equipment, and a shortened fi
         .as_of = try .parse("2026-08-10T12:00:00Z"),
     });
     defer readiness.deinit();
-    request.evidence.?.readiness = readiness.state;
+    if (request.evidence) |*value| value.readiness = readiness.state else return error.TestExpectedNonNull;
     var stale = try composeContinuation(allocator, intent, request);
     defer stale.deinit();
     try std.testing.expectEqualStrings("RecoveryContextMismatch", stale.composition.invalid.code);

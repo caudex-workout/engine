@@ -235,7 +235,7 @@ test "catalog supports optional names and host taxonomies" {
     }};
     const catalog = ExerciseCatalog{ .exercises = &exercises };
 
-    const found = catalog.find(try Id.parse("incline-dumbbell-press")).?;
+    const found = catalog.find(try Id.parse("incline-dumbbell-press")) orelse return error.TestExpectedNonNull;
     try std.testing.expect(found.name == null);
     try std.testing.expectEqualStrings("dumbbell", found.equipment_ids[0].bytes);
     try std.testing.expectEqualStrings("horizontal-push", found.movement_tags[0].bytes);

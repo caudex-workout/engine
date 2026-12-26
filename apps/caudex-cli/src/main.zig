@@ -185,7 +185,8 @@ pub fn main(init: std.process.Init) !void {
         output.writeFailure(stderr, requested_format, failure) catch |err| {
             if (security.isClosedOutput(err)) return;
         };
-        stderr_writer.flush() catch {};
+        // A diagnostic stream failure must not replace the command's exit class.
+        stderr_writer.flush() catch std.process.exit(@intFromEnum(failure.exit_class));
         std.process.exit(@intFromEnum(failure.exit_class));
     }
     stdout_writer.flush() catch |err| switch (err) {
@@ -211,7 +212,8 @@ fn run(
     }
 
     if (args.len == 2 and std.mem.eql(u8, args[1], "version")) {
-        try stdout.print("caudex {s}\nengine: {s} (schema {d})\npersistence contract: {d}\ntracking contract: {d}\nsqlite adapter: {s} (schema {d}-{d})\n", .{ version, caudex.engine.engine_version, caudex.engine.schema_version, persistence.contract_version, tracking.contract_version, sqlite.adapter_version, sqlite.minimum_schema_version, sqlite.schema_version });
+        try output.writeVersion(stdout, version);
+        try stdout.print("engine: {s} (schema {d})\npersistence contract: {d}\ntracking contract: {d}\nsqlite adapter: {s} (schema {d}-{d})\n", .{ caudex.engine.engine_version, caudex.engine.schema_version, persistence.contract_version, tracking.contract_version, sqlite.adapter_version, sqlite.minimum_schema_version, sqlite.schema_version });
         return null;
     }
     if (args.len == 3 and std.mem.eql(u8, args[1], "batch")) {
@@ -246,7 +248,7 @@ fn run(
         .local_app_data = nonEmpty(environ.get("LOCALAPPDATA")),
     };
     const no_color = environ.get("NO_COLOR") != null;
-    const is_terminal = std.Io.File.stdout().isTty(io) catch false;
+    const is_terminal = try std.Io.File.stdout().isTty(io);
     const settings = output.Settings{
         .format = global.format,
         .color = global.color,
@@ -439,7 +441,7 @@ fn configCommand(io: std.Io, allocator: std.mem.Allocator, environment: PathEnvi
         return null;
     }
     if (args.len == 1 and std.mem.eql(u8, args[0], "show")) {
-        const value = readConfig(allocator, io, path) catch "color=auto\ntable=compact\n";
+        const value = try readConfig(allocator, io, path);
         if (settings.format == .json) try std.json.Stringify.value(.{ .schemaVersion = 1, .kind = "caudex.config.show", .data = .{ .path = path, .preferences = value } }, .{}, stdout) else try stdout.writeAll(value);
         if (settings.format == .json) try stdout.writeByte('\n');
         return null;
@@ -447,7 +449,7 @@ fn configCommand(io: std.Io, allocator: std.mem.Allocator, environment: PathEnvi
     if (args.len != 3 or !std.mem.eql(u8, args[0], "set") or (!std.mem.eql(u8, args[1], "color") and !std.mem.eql(u8, args[1], "table"))) return error.InvalidArguments;
     if (std.mem.eql(u8, args[1], "color") and !std.mem.eql(u8, args[2], "auto") and !std.mem.eql(u8, args[2], "always") and !std.mem.eql(u8, args[2], "never")) return error.InvalidArguments;
     if (std.mem.eql(u8, args[1], "table") and !std.mem.eql(u8, args[2], "compact") and !std.mem.eql(u8, args[2], "wide")) return error.InvalidArguments;
-    const existing = readConfig(allocator, io, path) catch "color=auto\ntable=compact\n";
+    const existing = try readConfig(allocator, io, path);
     const updated = if (std.mem.eql(u8, args[1], "color")) try std.fmt.allocPrint(allocator, "color={s}\ntable={s}\n", .{ args[2], configValue(existing, "table") orelse "compact" }) else try std.fmt.allocPrint(allocator, "color={s}\ntable={s}\n", .{ configValue(existing, "color") orelse "auto", args[2] });
     try writeConfigAtomically(io, path, updated);
     if (settings.format == .json) {
@@ -461,13 +463,13 @@ fn historyCommand(io: std.Io, allocator: std.mem.Allocator, adapter: *sqlite.Ada
     const scope = try trackingScope(global);
     if (std.mem.eql(u8, verb, "list")) {
         const options = try parseHistoryOptions(args, false, false);
-        const page = try adapter.listHistory(allocator, .{ .scope = scope, .from = if (options.from) |value| try tracking.Timestamp.parse(value) else null, .through = if (options.through) |value| try tracking.Timestamp.parse(value) else null, .max_results = options.limit });
+        const page = try use_cases.loadHistory(adapter, allocator, .{ .scope = scope, .from = if (options.from) |value| try tracking.Timestamp.parse(value) else null, .through = if (options.through) |value| try tracking.Timestamp.parse(value) else null, .max_results = options.limit });
         try writeHistoryPage(allocator, stdout, settings, "caudex.history.list", page);
         return null;
     }
     if (std.mem.eql(u8, verb, "show")) {
         const options = try parseHistoryOptions(args, true, false);
-        const result = try adapter.readWorkout(allocator, .{ .scope = scope, .workout_id = try tracking.Id.parse(options.reference.?) });
+        const result = try adapter.readWorkout(allocator, .{ .scope = scope, .workout_id = try tracking.Id.parse(options.reference orelse return error.InvalidArguments) });
         const workout = switch (result) {
             .found => |value| value,
             .not_found => return errors.workoutNotFound(),
@@ -478,13 +480,13 @@ fn historyCommand(io: std.Io, allocator: std.mem.Allocator, adapter: *sqlite.Ada
     }
     if (std.mem.eql(u8, verb, "exercise") or std.mem.eql(u8, verb, "last")) {
         const options = try parseHistoryOptions(args, true, false);
-        const exercise = switch (try use_cases.resolveManagedExercise(adapter, allocator, scope.host_scope_key, options.reference.?)) {
+        const exercise = switch (try use_cases.resolveManagedExercise(adapter, allocator, scope.host_scope_key, options.reference orelse return error.InvalidArguments)) {
             .found => |value| value,
             .not_found => return errors.managedExerciseNotFound(),
             .ambiguous => |values| return errors.ambiguousExercise(try managedExerciseIds(allocator, values)),
         };
         if (std.mem.eql(u8, verb, "last")) {
-            const result = try adapter.lastPerformance(allocator, .{ .scope = scope, .exercise_id = .{ .bytes = exercise.exercise.id } });
+            const result = try use_cases.loadLastPerformance(adapter, allocator, scope, .{ .bytes = exercise.exercise.id });
             const workout = switch (result) {
                 .found => |value| value,
                 .not_found => return errors.workoutNotFound(),
@@ -492,7 +494,7 @@ fn historyCommand(io: std.Io, allocator: std.mem.Allocator, adapter: *sqlite.Ada
             try writeHistoryPage(allocator, stdout, settings, "caudex.history.last", .{ .workouts = &.{workout} });
             return null;
         }
-        const page = try adapter.listHistory(allocator, .{ .scope = scope, .exercise_id = .{ .bytes = exercise.exercise.id }, .max_results = options.limit });
+        const page = try use_cases.loadHistory(adapter, allocator, .{ .scope = scope, .exercise_id = .{ .bytes = exercise.exercise.id }, .max_results = options.limit });
         try writeHistoryPage(allocator, stdout, settings, "caudex.history.exercise", page);
         return null;
     }
@@ -507,11 +509,23 @@ fn historyCommand(io: std.Io, allocator: std.mem.Allocator, adapter: *sqlite.Ada
         const answer = (try reader.interface.takeDelimiter('\n')) orelse return errors.cancelledByUser();
         if (!std.ascii.eqlIgnoreCase(std.mem.trim(u8, answer, " \r\t"), "y") and !std.ascii.eqlIgnoreCase(std.mem.trim(u8, answer, " \r\t"), "yes")) return errors.cancelledByUser();
     }
-    const current = switch (try adapter.readWorkout(allocator, .{ .scope = scope, .workout_id = try tracking.Id.parse(options.workout_id.?) })) {
+    const current = switch (try adapter.readWorkout(allocator, .{ .scope = scope, .workout_id = try tracking.Id.parse(options.workout_id orelse return error.InvalidArguments) })) {
         .found => |value| value,
         .not_found => return errors.workoutNotFound(),
     };
-    const result = try adapter.correctSet(allocator, .{ .metadata = .{ .command_id = try tracking.Id.parse(options.command_id orelse try generateId(io, allocator, "command")), .occurred_at = try tracking.Timestamp.parse(options.occurred_at orelse try currentTimestamp(io, allocator)) }, .scope = scope, .workout_id = current.id, .expected_revision = current.revision, .membership_id = try tracking.Id.parse(options.exercise_id.?), .set_id = try tracking.Id.parse(options.set_id.?), .actual_metrics = options.metrics[0..options.metric_count], .completed_at = try tracking.Timestamp.parse(options.occurred_at orelse try currentTimestamp(io, allocator)) });
+    const result = try adapter.correctSet(allocator, .{
+        .metadata = .{
+            .command_id = try tracking.Id.parse(options.command_id orelse try generateId(io, allocator, "command")),
+            .occurred_at = try tracking.Timestamp.parse(options.occurred_at orelse try currentTimestamp(io, allocator)),
+        },
+        .scope = scope,
+        .workout_id = current.id,
+        .expected_revision = current.revision,
+        .membership_id = try tracking.Id.parse(options.exercise_id orelse return error.InvalidArguments),
+        .set_id = try tracking.Id.parse(options.set_id orelse return error.InvalidArguments),
+        .actual_metrics = options.metrics[0..options.metric_count],
+        .completed_at = try tracking.Timestamp.parse(options.occurred_at orelse try currentTimestamp(io, allocator)),
+    });
     switch (result) {
         .accepted => |accepted| {
             try writeWorkoutState(allocator, stdout, settings, "caudex.history.set_corrected", accepted.command_id.bytes, @tagName(accepted.disposition), accepted.workout);
@@ -523,7 +537,7 @@ fn historyCommand(io: std.Io, allocator: std.mem.Allocator, adapter: *sqlite.Ada
 
 fn writeHistoryPage(allocator: std.mem.Allocator, stdout: *std.Io.Writer, settings: output.Settings, kind: []const u8, page: tracking.HistoryPage) !void {
     const values = try allocator.alloc(output.HistoryInfo, page.workouts.len);
-    for (page.workouts, 0..) |workout, index| values[index] = .{ .workoutId = workout.id.bytes, .revision = workout.revision, .completedAt = workout.completed_at.?.bytes, .exerciseCount = workout.exercises.len };
+    for (page.workouts, 0..) |workout, index| values[index] = .{ .workoutId = workout.id.bytes, .revision = workout.revision, .completedAt = (workout.completed_at orelse return error.Corrupt).bytes, .exerciseCount = workout.exercises.len };
     try output.writeHistory(stdout, settings, kind, values);
 }
 
@@ -577,12 +591,13 @@ fn catalogCommand(io: std.Io, allocator: std.mem.Allocator, adapter: *sqlite.Ada
     }
     if (std.mem.eql(u8, verb, "search")) {
         const options = try parseCatalogQueryOptions(args, true);
-        return writeCatalogQuery(allocator, stdout, settings, "caudex.exercise.search", try adapter.searchExercises(allocator, .{ .host_scope_key = scope, .text = options.reference.?, .max_results = options.limit, .include_archived = options.include_archived }));
+        return writeCatalogQuery(allocator, stdout, settings, "caudex.exercise.search", try adapter.searchExercises(allocator, .{ .host_scope_key = scope, .text = options.reference orelse return error.InvalidArguments, .max_results = options.limit, .include_archived = options.include_archived }));
     }
     if (!std.mem.eql(u8, verb, "create") and !std.mem.eql(u8, verb, "edit") and !std.mem.eql(u8, verb, "show") and !std.mem.eql(u8, verb, "archive") and !std.mem.eql(u8, verb, "restore")) return error.InvalidArguments;
     const options = try parseCatalogMutationOptions(args, verb);
+    const reference = options.reference orelse return error.InvalidArguments;
     if (std.mem.eql(u8, verb, "show")) {
-        const managed = switch (try use_cases.resolveManagedExercise(adapter, allocator, scope, options.reference.?)) {
+        const managed = switch (try use_cases.resolveManagedExercise(adapter, allocator, scope, reference)) {
             .found => |value| value,
             .not_found => return errors.managedExerciseNotFound(),
             .ambiguous => |values| return errors.ambiguousExercise(try managedExerciseIds(allocator, values)),
@@ -593,9 +608,9 @@ fn catalogCommand(io: std.Io, allocator: std.mem.Allocator, adapter: *sqlite.Ada
     const occurred_at = options.occurred_at orelse try currentTimestamp(io, allocator);
     const metadata: tracking.CommandMetadata = .{ .command_id = try tracking.Id.parse(options.command_id orelse try generateId(io, allocator, "command")), .occurred_at = try tracking.Timestamp.parse(occurred_at) };
     const result: tracking.CatalogCommandResult = if (std.mem.eql(u8, verb, "create"))
-        try adapter.createExercise(allocator, .{ .metadata = metadata, .host_scope_key = scope, .exercise = .{ .id = options.reference.?, .name = options.name, .aliases = options.aliases[0..options.alias_count], .equipmentIds = options.equipment[0..options.equipment_count], .movementTags = options.movements[0..options.movement_count], .unilateral = options.unilateral } })
+        try adapter.createExercise(allocator, .{ .metadata = metadata, .host_scope_key = scope, .exercise = .{ .id = reference, .name = options.name, .aliases = options.aliases[0..options.alias_count], .equipmentIds = options.equipment[0..options.equipment_count], .movementTags = options.movements[0..options.movement_count], .unilateral = options.unilateral } })
     else blk: {
-        const current = switch (try use_cases.resolveManagedExercise(adapter, allocator, scope, options.reference.?)) {
+        const current = switch (try use_cases.resolveManagedExercise(adapter, allocator, scope, reference)) {
             .found => |value| value,
             .not_found => return errors.managedExerciseNotFound(),
             .ambiguous => |values| return errors.ambiguousExercise(try managedExerciseIds(allocator, values)),
@@ -1397,7 +1412,10 @@ fn resolveConfigPath(allocator: std.mem.Allocator, environment: PathEnvironment,
 }
 
 fn readConfig(allocator: std.mem.Allocator, io: std.Io, path: []const u8) ![]const u8 {
-    return std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(4096));
+    return std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(4096)) catch |err| switch (err) {
+        error.FileNotFound => "color=auto\ntable=compact\n",
+        else => return err,
+    };
 }
 
 fn writeConfigAtomically(io: std.Io, path: []const u8, value: []const u8) !void {

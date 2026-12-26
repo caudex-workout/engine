@@ -119,8 +119,10 @@ const Check = struct {
                     if (assisted != rule.assistance) return try self.issue(.invalid_metric, "targetMetrics", m.code, if (rule.assistance) "assistance" else "load");
                     if (!eq(v.unit, rule.baseline.unit))
                         return try self.issue(.invalid_metric, "targetMetrics", v.unit, rule.baseline.unit);
-                    const base = amount(rule.baseline).?;
-                    const delta = amount(rule.maximum_increase).?;
+                    const base = amount(rule.baseline) orelse
+                        return try self.issue(.invalid_policy, "/policy/jumps", "invalid mass", "same-unit nonnegative masses");
+                    const delta = amount(rule.maximum_increase) orelse
+                        return try self.issue(.invalid_policy, "/policy/jumps", "invalid mass", "same-unit nonnegative masses");
                     const limit = if (assisted) @max(0, base - delta) else base + delta;
                     if (if (assisted) n < limit else n > limit)
                         return try self.issue(.load_jump, m.code, v.amount, try self.decimal(limit));

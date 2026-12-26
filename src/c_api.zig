@@ -63,10 +63,13 @@ pub const Runtime = struct {
     }
 };
 
+// Export spelling is part of the host ABI.
+// zwanzig-disable-next-line: identifier-style
 pub export fn caudex_abi_version() callconv(.c) u32 {
     return abi_version;
 }
 
+// zwanzig-disable-next-line: identifier-style
 pub export fn caudex_runtime_create(
     out_runtime: ?*?*Runtime,
 ) callconv(.c) Status {
@@ -78,6 +81,7 @@ pub export fn caudex_runtime_create(
     return .ok;
 }
 
+// zwanzig-disable-next-line: identifier-style
 pub export fn caudex_runtime_destroy(runtime: ?*Runtime) callconv(.c) void {
     if (runtime) |value| {
         _ = value.debug_allocator.deinit();
@@ -85,6 +89,7 @@ pub export fn caudex_runtime_destroy(runtime: ?*Runtime) callconv(.c) void {
     }
 }
 
+// zwanzig-disable-next-line: identifier-style
 pub export fn caudex_runtime_execute(
     runtime: ?*Runtime,
     request_data: ?[*]const u8,
@@ -688,7 +693,7 @@ fn executeComposeSession(runtime: *Runtime, input: []const u8, out: *OwnedBuffer
         }, out);
     const volume_context: ?planning_model.VolumeContext = if (source.volumeState) |state| .{
         .state = try translateVolumeState(allocator, state),
-        .policy = try translateVolumePolicy(allocator, source.volumePolicy.?),
+        .policy = try translateVolumePolicy(allocator, source.volumePolicy orelse return error.InvalidRequest),
     } else null;
     const objective_storage = allocator.alloc(planning_model.Objective, planning.solver.max_objectives) catch return error.OutOfMemory;
     const duration_storage = allocator.alloc(planning_model.DurationEstimate, planning.solver.max_duration_estimates) catch return error.OutOfMemory;
@@ -1831,7 +1836,11 @@ fn executeRecommendation(
     const request = try translateRequest(arena.allocator(), document.value, effective_equipment, if (resolved_context) |owned| owned.value else null);
     var engine_output: engine.Output = .{};
     var result = try engine.recommendSession(request, &engine_output);
-    if (resolved_context) |owned| result.recommendation.?.resolvedTrainingContext = try resolvedToCanonical(arena.allocator(), owned.value);
+    if (resolved_context) |owned| {
+        if (result.recommendation) |*recommendation| {
+            recommendation.resolvedTrainingContext = try resolvedToCanonical(arena.allocator(), owned.value);
+        }
+    }
     var input_fingerprint: [64]u8 = undefined;
     var result_fingerprint: [64]u8 = undefined;
     fingerprintBytes("caudex:recommendation-request:v1\x00", input, &input_fingerprint);
@@ -2078,7 +2087,9 @@ fn executeProgramRecommendation(runtime: *Runtime, input: []const u8, out: *Owne
     defer recommendation.deinit();
     if (resolved_context) |owned| {
         const resolved_wire = try resolvedToCanonical(allocator, owned.value);
-        recommendation.recommendation.programming.?.resolvedTrainingContext = resolved_wire;
+        if (recommendation.recommendation.programming) |*programming_metadata| {
+            programming_metadata.resolvedTrainingContext = resolved_wire;
+        }
         recommendation.recommendation.resolvedTrainingContext = resolved_wire;
     }
 
@@ -3532,7 +3543,7 @@ test "declarative program validation localizes invalid schedules and pins normal
             try t.expect(result.normalizedDefinition == null);
         } else {
             try t.expect(result.valid);
-            const document = result.normalizedDefinition.?;
+            const document = result.normalizedDefinition orelse return error.TestExpectedNonNull;
             try t.expect(!std.mem.eql(u8, "auto", document.configurationFingerprint));
             try t.expectError(error.InvalidRequest, translateProgramDefinition(t.allocator, document));
         }

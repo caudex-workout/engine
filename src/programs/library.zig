@@ -191,7 +191,7 @@ fn specialization(arena: std.mem.Allocator, roles: []const definition.Role, at: 
     const assignments = try arena.alloc(mesocycle.Assignment, count);
     var i: usize = 0;
     for (roles) |role| for (role.items) |item| {
-        assignments[i] = .{ .lane_id = item.progression.?.state_id, .set_ceiling = 1, .rir = 5 };
+        assignments[i] = .{ .lane_id = (item.progression orelse return error.InvalidDefinition).state_id, .set_ceiling = 1, .rir = 5 };
         i += 1;
     };
     return .{

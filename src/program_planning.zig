@@ -764,8 +764,8 @@ test "lifecycle and compatibility changes are explicit proposals" {
         .athlete_id = "athlete",
         .definition = definitionRef(definition),
     };
-    const start = proposeLifecycle(instance, .active).?;
-    const active = acceptLifecycle(instance, start).?;
+    const start = proposeLifecycle(instance, .active) orelse return error.TestExpectedNonNull;
+    const active = acceptLifecycle(instance, start) orelse return error.TestExpectedNonNull;
     try std.testing.expectEqual(Lifecycle.active, active.lifecycle);
     try std.testing.expect(proposeLifecycle(active, .created) == null);
 

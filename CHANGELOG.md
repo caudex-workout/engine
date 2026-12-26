@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Update bundled SQLite from 3.49.1 to 3.55.0. Existing migrations are unchanged.
+
+- Protect existing CLI preferences from replacement after a failed read.
+  Only a missing configuration file now selects defaults.
+
 - Add an [offline host handoff](docs/host-handoff.md) that resumes a tracked
   workout in a fresh process and verifies progression, retry handling and
   the next prescription with its explanations.

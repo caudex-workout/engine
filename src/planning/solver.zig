@@ -848,11 +848,6 @@ fn hasAnyMovement(exercise: training.Exercise, ids: []const primitives.Id) bool 
     return false;
 }
 
-fn hasAnyRestriction(exercise: training.Exercise, ids: []const primitives.Id) bool {
-    for (ids) |id| if (exercise_knowledge.hasRestriction(exercise, id.bytes)) return true;
-    return false;
-}
-
 fn hasAnyEquipment(exercise: training.Exercise, ids: []const primitives.Id) bool {
     for (ids) |id| if (hasEquipment(exercise, id)) return true;
     return false;
@@ -1087,7 +1082,7 @@ fn assignmentScore(
             try addScore(&score.training, @as(u64, unique) * value.weight);
         },
         .minimize_equipment_transitions => |value| {
-            const transitions = equipmentTransitions(problem, candidates, assignment, order_storage[0..count]);
+            const transitions = try equipmentTransitions(problem, candidates, assignment, order_storage[0..count]);
             try addSignedScore(&score.preference, @as(u64, transitions) * value.weight, false);
         },
         .target_duration => |value| if (unknown_duration_count == 0) {
@@ -1120,11 +1115,11 @@ fn orderingFeasible(
     for (problem.slots, 0..) |slot, from| {
         if (assignment[from] == null) continue;
         for (slot.ordering.before_slot_ids) |target_id| {
-            const target = findSlotIndex(problem.slots, target_id).?;
+            const target = findSlotIndex(problem.slots, target_id) orelse return false;
             if (assignment[target] != null) degree_storage[target] += 1;
         }
         for (slot.ordering.after_slot_ids) |source_id| {
-            const source = findSlotIndex(problem.slots, source_id).?;
+            const source = findSlotIndex(problem.slots, source_id) orelse return false;
             if (assignment[source] != null) degree_storage[from] += 1;
         }
     }
@@ -1146,7 +1141,7 @@ fn orderingFeasible(
         output_count += 1;
         const slot = problem.slots[next];
         for (slot.ordering.before_slot_ids) |target_id| {
-            const target = findSlotIndex(problem.slots, target_id).?;
+            const target = findSlotIndex(problem.slots, target_id) orelse return false;
             if (assignment[target] != null) degree_storage[target] -= 1;
         }
         for (problem.slots, 0..) |other, other_index| {
@@ -1217,13 +1212,13 @@ fn equipmentTransitions(
     candidates: []const Candidate,
     assignment: []const ?usize,
     order: []const usize,
-) usize {
+) SolveError!usize {
     var transitions: usize = 0;
     if (order.len < 2) return 0;
     for (order[1..], 1..) |slot_index, position| {
         const prior_slot = order[position - 1];
-        const left = candidates[assignment[prior_slot].?];
-        const right = candidates[assignment[slot_index].?];
+        const left = candidates[assignment[prior_slot] orelse return error.InvalidProblem];
+        const right = candidates[assignment[slot_index] orelse return error.InvalidProblem];
         if (!sameEquipment(
             problem.catalog.exercises[left.exercise_index],
             problem.catalog.exercises[right.exercise_index],
@@ -1278,7 +1273,7 @@ fn buildResolvedPlan(
     var alternative_count: usize = 0;
     for (workspace.order_indices[0..selected_count], 0..) |slot_index, position| {
         const slot = problem.slots[slot_index];
-        const selected_candidate_index = workspace.best[slot_index].?;
+        const selected_candidate_index = workspace.best[slot_index] orelse return error.InvalidProblem;
         const candidate = workspace.candidates[selected_candidate_index];
         const exercise = problem.catalog.exercises[candidate.exercise_index];
         workspace.reasons[reason_count] = .{
@@ -1351,7 +1346,7 @@ fn buildResolvedPlan(
     }
     workspace.reasons[reason_count] = .{ .code = .session_constraints_satisfied, .subject = .session };
     reason_count += 1;
-    const metrics = planMetrics(
+    const metrics = try planMetrics(
         problem,
         workspace.candidates,
         best,
@@ -1385,7 +1380,7 @@ fn planMetrics(
     candidates: []const Candidate,
     assignment: []const ?usize,
     order: []const usize,
-) model.PlanMetrics {
+) SolveError!model.PlanMetrics {
     var duration: u32 = 0;
     var known = true;
     for (assignment, 0..) |absolute, slot_index| {
@@ -1399,7 +1394,7 @@ fn planMetrics(
     return .{
         .exercise_count = @intCast(order.len),
         .estimated_duration_minutes = if (known) @intCast(duration) else null,
-        .equipment_transition_count = @intCast(equipmentTransitions(problem, candidates, assignment, order)),
+        .equipment_transition_count = @intCast(try equipmentTransitions(problem, candidates, assignment, order)),
     };
 }
 
@@ -2141,7 +2136,7 @@ test "invalid credit and conflicting targets cannot silently disable a candidate
     contributions[0].weight = .{ .mantissa = 1_000_001, .scale = 6 };
     try std.testing.expectError(error.InvalidProblem, solve(problem, .{}, &workspace));
     contributions[0].weight = null;
-    muscles[0].target.?.minimum = 3 * volume.units_per_set + 1;
+    if (muscles[0].target) |*value| value.minimum = 3 * volume.units_per_set + 1 else return error.TestExpectedNonNull;
     try std.testing.expectError(error.InvalidProblem, solve(problem, .{}, &workspace));
 }
 
@@ -2229,14 +2224,15 @@ test "native ranking only sees eligible adaptive candidates and cannot alter fix
     const plan = (try solve(problem, options, &workspace)).resolved;
     try validateResolvedPlan(problem, plan);
     try std.testing.expectEqualStrings("b", findResolved(plan.slots, testId("flex")).?.exercise_id.bytes);
-    const fixed = findResolved(plan.slots, testId("fixed")).?;
+    const fixed = findResolved(plan.slots, testId("fixed")) orelse return error.TestExpectedNonNull;
     try std.testing.expectEqualStrings("a", fixed.exercise_id.bytes);
     try std.testing.expectEqualStrings("fixed-lane", fixed.progression.state_id.bytes);
     try std.testing.expectEqualDeep(options.ranker.?.reference, plan.planner.ranker.?);
-    options.ranker.?.reference.config = std.math.minInt(i16);
+    const ranker = if (options.ranker) |*value| value else return error.TestExpectedNonNull;
+    ranker.reference.config = std.math.minInt(i16);
     _ = try solve(problem, options, &workspace);
     for ([_]i32{ -32769, 32768 }) |invalid| {
-        options.ranker.?.reference.config = invalid;
+        ranker.reference.config = invalid;
         try std.testing.expectError(error.InvalidPolicyOutput, solve(problem, options, &workspace));
     }
 }

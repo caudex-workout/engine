@@ -1,5 +1,6 @@
 //! Portable, stateless facade for the same operations available to Zig hosts.
 //! A request owns no history cursor. The host supplies the window membership.
+const trace_volume = @import("trace_volume.zig");
 const goals_policy = @import("programs/goals.zig");
 const library = @import("programs/library.zig");
 const std = @import("std");
@@ -328,10 +329,10 @@ pub fn explain(arena: *std.heap.ArenaAllocator, request: Request) !Response {
             .after = b.number(failure.explored_state_count),
             .unit = "assignments",
         }),
-        .proposal => |p| @import("trace_volume.zig").record(&b, request.operation.evaluate, p, null),
+        .proposal => |p| trace_volume.record(&b, request.operation.evaluate, p, null),
         .accepted => |state| {
             const r = request.operation.resolve;
-            @import("trace_volume.zig").record(&b, r.inputs, r.proposal, state);
+            trace_volume.record(&b, r.inputs, r.proposal, state);
         },
         else => {},
     }
@@ -427,14 +428,14 @@ test "unprescribed extra workout contributes once to the accepted window on repl
     for (0..2) |_| {
         const result = try execute(&arena, .{ .version = 1, .operation = .{ .observe = snapshot } });
         const facts = result.observed;
-        const totals = facts.volume.find(back).?;
+        const totals = facts.volume.find(back) orelse return error.TestExpectedNonNull;
         try testing.expectEqual(volume.units_per_set, totals.completed_credit);
         try testing.expectEqual(0, totals.prescribed_credit);
         try testing.expectEqual(1, totals.exposure_count);
         try testing.expectEqual(1, facts.volume.contributions.len);
         try testing.expect(facts.volume.contributions[0].workout_id.eql(extra.id));
         try testing.expectEqual(2, facts.volume.scope.program_window.microcycle_index);
-        const local = facts.recovery.find(back).?;
+        const local = facts.recovery.find(back) orelse return error.TestExpectedNonNull;
         try testing.expectEqualStrings(extra.completed_at.bytes, local.last_meaningful_exposure.?.bytes);
         try testing.expect(local.recent_training_stress > 0);
     }
@@ -512,5 +513,5 @@ test "same athlete receives different goal prescriptions and retains practice an
 }
 
 test {
-    _ = @import("trace_volume.zig");
+    _ = trace_volume;
 }

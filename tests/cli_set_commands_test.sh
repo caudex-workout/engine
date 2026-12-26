@@ -27,7 +27,8 @@ grep -q '"revision":4' <<<"$logged"
 
 "$cli" "${common[@]}" --quiet set reopen --workout workout-sets \
   --exercise membership-bench --set set-1 --command-id reopen-set-test \
-  --occurred-at 2026-07-26T12:03:00Z | test ! -s /dev/stdin
+  --occurred-at 2026-07-26T12:03:00Z >"$temporary_directory/reopen.stdout"
+test ! -s "$temporary_directory/reopen.stdout"
 
 skipped=$("$cli" "${common[@]}" --format json set skip --workout workout-sets \
   --exercise membership-bench --set set-1 --command-id skip-set-test \

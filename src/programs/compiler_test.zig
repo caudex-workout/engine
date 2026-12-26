@@ -63,12 +63,12 @@ test "compiled adaptive policy yields to scheduled deload and transitions into t
     const first = try compiler.prepare(a, input);
     try t.expectEqual(.accumulation, first.compose.origin.phase.?.phase);
     try t.expectEqual(4, first.compose.budget.?.maximum_sets);
-    input.saved.state = lifecycle.acceptAdvancement(input.saved.state, first.on_completion).?;
+    input.saved.state = lifecycle.acceptAdvancement(input.saved.state, first.on_completion) orelse return error.TestExpectedNonNull;
     const lighter = try compiler.prepare(a, input);
     try t.expectEqual(.deload, lighter.compose.origin.phase.?.phase);
     try t.expect(lighter.compose.budget == null);
     try t.expectEqual(1, lighter.compose.slots[0].progression.method.policy.config.setBudget.?);
-    input.saved.state = lifecycle.acceptAdvancement(input.saved.state, lighter.on_completion).?;
+    input.saved.state = lifecycle.acceptAdvancement(input.saved.state, lighter.on_completion) orelse return error.TestExpectedNonNull;
     const peak = try compiler.prepare(a, input);
     try t.expectEqual(.realization, peak.compose.origin.phase.?.phase);
     try t.expectEqualStrings("peak", peak.compose.origin.block_id.bytes);

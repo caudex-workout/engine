@@ -1,4 +1,5 @@
 const std = @import("std");
+const Metric = @import("caudex").canonical.Metric;
 const protocol = @import("caudex_tracking_protocol");
 const tracking = @import("caudex_tracking");
 const assets = @import("repository_test_assets");
@@ -101,7 +102,7 @@ test "batch and snapshot limits fail before domain execution" {
 }
 
 test "command metric collections are bounded during canonical decoding" {
-    var metrics: [protocol.max_metrics_per_set + 1]@import("caudex").canonical.Metric = undefined;
+    var metrics: [protocol.max_metrics_per_set + 1]Metric = undefined;
     for (&metrics) |*metric| metric.* = .{
         .code = "repetitions",
         .value = .{ .amount = "8", .unit = "count" },
@@ -227,7 +228,7 @@ test "command conversion preserves exact target metrics and explicit anchors" {
     try std.testing.expectEqual(@as(i64, 18500), typed.add_set.target_metrics[0].value.value.mantissa);
     try std.testing.expectEqual(@as(u8, 2), typed.add_set.target_metrics[0].value.value.scale);
     try std.testing.expectEqual(tracking.SetAnchor.end, typed.add_set.anchor);
-    var wire_metrics: [1]@import("caudex").canonical.Metric = undefined;
+    var wire_metrics: [1]Metric = undefined;
     var amounts: [1][64]u8 = undefined;
     const round_trip = try protocol.commandFromDomain(typed, .{ .metrics = &wire_metrics, .amountBytes = &amounts });
     try std.testing.expectEqualStrings("185.00", round_trip.addSet.targetMetrics[0].value.amount);
@@ -310,7 +311,7 @@ test "canonical snapshots preserve exact metrics and replay receipts" {
     var wire_receipts: [1]protocol.StartReceipt = undefined;
     var wire_exercises: [1]protocol.ExerciseMembership = undefined;
     var wire_sets: [1]protocol.TrackedSet = undefined;
-    var wire_metrics: [2]@import("caudex").canonical.Metric = undefined;
+    var wire_metrics: [2]Metric = undefined;
     var amounts: [2][64]u8 = undefined;
     var wire_prescribed_exercises: [1]protocol.PrescribedExercise = undefined;
     var wire_prescribed_sets: [1]protocol.PrescribedSet = undefined;
@@ -373,7 +374,7 @@ test "canonical atomic batch executes through the typed reducer" {
     var wire_receipts: [2]protocol.StartReceipt = undefined;
     var wire_exercises: [8]protocol.ExerciseMembership = undefined;
     var wire_sets: [8]protocol.TrackedSet = undefined;
-    var wire_metrics: [8]@import("caudex").canonical.Metric = undefined;
+    var wire_metrics: [8]Metric = undefined;
     var amounts: [8][64]u8 = undefined;
     var wire_prescribed_exercises: [8]protocol.PrescribedExercise = undefined;
     var wire_prescribed_sets: [8]protocol.PrescribedSet = undefined;
@@ -452,7 +453,7 @@ test "canonical rejected batch returns original snapshot and structured issue" {
     var wire_receipts: [1]protocol.StartReceipt = undefined;
     var wire_exercises: [1]protocol.ExerciseMembership = undefined;
     var wire_sets: [1]protocol.TrackedSet = undefined;
-    var wire_metrics: [1]@import("caudex").canonical.Metric = undefined;
+    var wire_metrics: [1]Metric = undefined;
     var amounts: [1][64]u8 = undefined;
     var wire_prescribed_exercises: [1]protocol.PrescribedExercise = undefined;
     var wire_prescribed_sets: [1]protocol.PrescribedSet = undefined;
@@ -502,7 +503,7 @@ test "session edits round-trip through JSON and a bounded atomic batch" {
         &metrics,
         &segments,
     );
-    var wire_metrics: [12]@import("caudex").canonical.Metric = undefined;
+    var wire_metrics: [12]Metric = undefined;
     var amounts: [12][64]u8 = undefined;
     var wire_segments: [2]protocol.Segment = undefined;
     var expected: [8192]u8 = undefined;

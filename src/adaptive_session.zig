@@ -48,8 +48,11 @@ pub fn observe(arena: std.mem.Allocator, input: ObservationRequest) !Observed {
     if (input.catalog.exercises.len > 512 or input.history.workouts.len > 256 or input.prescribed.len > 256 or input.targets.len > volume.max_muscles) return error.InvalidSnapshot;
     var issues: [1]training.ValidationIssue = undefined;
     if ((try training.validate(input.catalog, input.history, &issues)).len != 0) return error.InvalidSnapshot;
+    const as_of = training.Timestamp.parse(input.as_of.bytes) catch return error.InvalidSnapshot;
     for (input.history.workouts, 0..) |workout, index| {
-        if (workout.started_at.unixSeconds() > workout.completed_at.unixSeconds() or workout.completed_at.unixSeconds() > input.as_of.unixSeconds()) return error.InvalidSnapshot;
+        const start = training.Timestamp.parse(workout.started_at.bytes) catch return error.InvalidSnapshot;
+        const end = training.Timestamp.parse(workout.completed_at.bytes) catch return error.InvalidSnapshot;
+        if (start.unixSeconds() > end.unixSeconds() or end.unixSeconds() > as_of.unixSeconds()) return error.InvalidSnapshot;
         for (input.history.workouts[0..index]) |prior| if (prior.id.eql(workout.id)) return error.DuplicateWorkout;
     }
     for (input.prescribed, 0..) |workout, index| {

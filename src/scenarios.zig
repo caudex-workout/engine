@@ -267,7 +267,10 @@ pub fn compare(a: Allocator, request: Request, builder: ?*trace.Builder, comptim
     var count: u8 = 0;
     for (ordered, previews) |scenario, *preview| {
         preview.* = .{ .id = scenario.id, .delta = scenario.delta, .outcome = .{ .invalid = "InvalidInput" } };
-        inputs.validate(scenario) catch continue;
+        inputs.validate(scenario) catch |err| {
+            preview.outcome = failure(@errorName(err));
+            continue;
+        };
         if (builder) |b| _ = b.add(.{ .stage = .inference, .code = "scenario.begin", .reason = @tagName(scenario.delta), .policy = trace.policy("caudex.scenarios", 1), .source = b.source("scenario", scenario.id.bytes) });
         const input = adjusted(a, request.baseline, scenario, builder) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;

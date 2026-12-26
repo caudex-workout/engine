@@ -556,7 +556,7 @@ test "first-party policy separates prescribed completed direct and indirect volu
     const prescribed = [_]PrescribedWorkout{.{ .id = try .parse("w1"), .scheduled_at = try .parse("2026-08-01T10:00:00Z"), .exercises = &prescribed_exercises }};
     var owned = try calculate(std.testing.allocator, .{ .catalog = .{ .exercises = &.{exercise} }, .history = .{ .workouts = &workouts }, .prescribed_workouts = &prescribed });
     defer owned.deinit();
-    const chest_volume = owned.state.find(chest).?;
+    const chest_volume = owned.state.find(chest) orelse return error.TestExpectedNonNull;
     try std.testing.expectEqual(@as(u32, 2), chest_volume.prescribed_raw_sets);
     try std.testing.expectEqual(@as(u32, 1), chest_volume.completed_raw_sets);
     try std.testing.expectEqual(units_per_set, chest_volume.completed_credit);
@@ -576,7 +576,7 @@ test "targets derive remaining status and prospective compound cap conflict" {
     try std.testing.expectEqual(@as(?u64, 2 * units_per_set), state.state.find(chest).?.remaining.required);
     var impact = try estimate(std.testing.allocator, .{ .exercises = &.{bench} }, &.{.{ .exercise_id = bench.id, .set_count = 3 }}, .firstParty());
     defer impact.deinit();
-    const conflict = firstCapConflict(state.state, impact.muscles).?;
+    const conflict = firstCapConflict(state.state, impact.muscles) orelse return error.TestExpectedNonNull;
     try std.testing.expect(conflict.muscle_id.eql(triceps));
 }
 

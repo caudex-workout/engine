@@ -4,13 +4,17 @@
 //! neither reads nor searches a catalog; the shared planning kernel turns this
 //! result into a bounded planning problem and resolves exercises later.
 
+const std = @import("std");
 const primitives = @import("../primitives.zig");
 const progression = @import("../progression/root.zig");
 const intent = @import("intent.zig");
 const volume = @import("../volume.zig");
 const adaptation = @import("../adaptation.zig");
 
+// Public identifiers for external Zig strategy consumers.
+// zwanzig-disable-next-line: unused-decl
 pub const strategy_id = "caudex.adaptive-hypertrophy";
+// zwanzig-disable-next-line: unused-decl
 pub const strategy_version: u32 = 1;
 
 /// These limits bound the strategy boundary before a caller builds a planning
@@ -380,16 +384,16 @@ test "adaptive hypertrophy preserves required work, optional accessories, and pl
         },
     }, &slots);
 
-    try @import("std").testing.expectEqual(intent.Strategy.adaptive_hypertrophy, result.intent.strategy);
-    try @import("std").testing.expectEqual(@as(usize, 2), result.intent.slots.len);
-    try @import("std").testing.expectEqual(intent.Presence.required, result.intent.slots[0].presence);
-    try @import("std").testing.expectEqual(intent.Presence.optional, result.intent.slots[1].presence);
-    try @import("std").testing.expectEqual(@as(usize, 2), result.policy.muscle_priorities.len);
-    try @import("std").testing.expectEqual(@as(?u16, 45), result.policy.hard_maximum_minutes);
-    try @import("std").testing.expect(result.intent.slots[0].selection == .adaptive);
-    try @import("std").testing.expect(result.intent.slots[1].selection.adaptive.universe == .allowlist);
-    try @import("std").testing.expect(result.intent.slots[0].progression.method == .double_progression);
-    try @import("std").testing.expect(result.intent.slots[1].progression.method == .rpe_top_set_backoff);
+    try std.testing.expectEqual(intent.Strategy.adaptive_hypertrophy, result.intent.strategy);
+    try std.testing.expectEqual(@as(usize, 2), result.intent.slots.len);
+    try std.testing.expectEqual(intent.Presence.required, result.intent.slots[0].presence);
+    try std.testing.expectEqual(intent.Presence.optional, result.intent.slots[1].presence);
+    try std.testing.expectEqual(@as(usize, 2), result.policy.muscle_priorities.len);
+    try std.testing.expectEqual(@as(?u16, 45), result.policy.hard_maximum_minutes);
+    try std.testing.expect(result.intent.slots[0].selection == .adaptive);
+    try std.testing.expect(result.intent.slots[1].selection.adaptive.universe == .allowlist);
+    try std.testing.expect(result.intent.slots[0].progression.method == .double_progression);
+    try std.testing.expect(result.intent.slots[1].progression.method == .rpe_top_set_backoff);
 }
 
 test "adaptive hypertrophy rejects ambiguous lane routing" {
@@ -402,14 +406,14 @@ test "adaptive hypertrophy rejects ambiguous lane routing" {
     };
     var slots: [2]intent.Slot = undefined;
 
-    try @import("std").testing.expectError(error.DuplicateProgressionLane, build(.{
+    try std.testing.expectError(error.DuplicateProgressionLane, build(.{
         .origin = undefined,
         .primary_work = &work,
     }, &slots));
 }
 
 test "adaptive overlays bind the authored target, instance, time and evidence policies" {
-    const testing = @import("std").testing;
+    const testing = std.testing;
     const recovery_policy = @import("../recovery.zig").Policy.firstParty();
     const instance: primitives.Id = .{ .bytes = "rotation" };
     const now = try primitives.Timestamp.parse("2026-12-02T12:00:00Z");

@@ -52,6 +52,7 @@ jobs:
           set -euo pipefail
           mkdir -p release
           node tools/release/validate-release.mjs "$RELEASE_TAG" --output release/release.json
+          # shellcheck disable=SC2016 # JavaScript template strings belong to Node.
           node -e 'const m=require("./release/release.json"); console.log(`version=${m.version}\nprerelease=${m.prerelease}\nnpm_tag=${m.npmTag}`)' >> "$GITHUB_OUTPUT"
 
   test:
@@ -69,12 +70,12 @@ jobs:
         uses: mlugg/setup-zig@272b55e6c4fcef353f6d923050ff32f018636378 # node24 runtime update
         with:
           version: 0.16.0
+          use-cache: false
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: packages/npm/workout-engine/package-lock.json
+          package-manager-cache: false
       - name: Install locked JavaScript test tools
         run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: packages/npm/workout-engine
@@ -91,6 +92,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+      NPM_TAG: ${{ needs.validate.outputs.npm_tag }}
     steps:
       - name: Check out release source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -101,6 +105,7 @@ jobs:
         uses: mlugg/setup-zig@272b55e6c4fcef353f6d923050ff32f018636378 # node24 runtime update
         with:
           version: 0.16.0
+          use-cache: false
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -117,7 +122,8 @@ jobs:
           mkdir -p release
           zig build package-npm
           npm pack packages/npm/workout-engine --json --ignore-scripts --pack-destination release > release/pack.json
-          npm_integrity="$(RELEASE_VERSION='${{ needs.validate.outputs.version }}' node -e 'const fs=require("fs"); const p=JSON.parse(fs.readFileSync("release/pack.json"))[0]; if (p.filename !== `caudex-workout-engine-${process.env.RELEASE_VERSION}.tgz`) throw new Error(`unexpected npm filename: ${p.filename}`); if (typeof p.integrity !== "string") throw new Error("npm pack did not report artifact integrity"); process.stdout.write(p.integrity)')"
+          # shellcheck disable=SC2016 # JavaScript template strings belong to Node.
+          npm_integrity="$(node -e 'const fs=require("fs"); const p=JSON.parse(fs.readFileSync("release/pack.json"))[0]; if (p.filename !== `caudex-workout-engine-${process.env.RELEASE_VERSION}.tgz`) throw new Error(`unexpected npm filename: ${p.filename}`); if (typeof p.integrity !== "string") throw new Error("npm pack did not report artifact integrity"); process.stdout.write(p.integrity)')"
           printf '%s\n' "$npm_integrity" > release/npm-integrity
       - name: Install locked Playwright and browsers
         run: |
@@ -127,9 +133,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tarball="release/caudex-workout-engine-${{ needs.validate.outputs.version }}.tgz"
+          tarball="release/caudex-workout-engine-$RELEASE_VERSION.tgz"
           node tests/npm_clean_smoke.mjs --tarball "$PWD/$tarball" --integrity "$(cat release/npm-integrity)"
-          npm publish "$PWD/$tarball" --dry-run --ignore-scripts --access public --tag '${{ needs.validate.outputs.npm_tag }}'
+          npm publish "$PWD/$tarball" --dry-run --ignore-scripts --access public --tag "$NPM_TAG"
           node tests/e2e/run.mjs release --tarball "$PWD/$tarball"
       - name: Retain browser diagnostics
         if: failure()
@@ -161,6 +167,8 @@ jobs:
     name: Build and package C artifacts
     needs: [validate, test]
     runs-on: ubuntu-latest
+    env:
+      RELEASE_VERSION: ${{ needs.validate.outputs.version }}
     steps:
       - name: Check out release source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -171,6 +179,7 @@ jobs:
         uses: mlugg/setup-zig@272b55e6c4fcef353f6d923050ff32f018636378 # node24 runtime update
         with:
           version: 0.16.0
+          use-cache: false
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -179,7 +188,7 @@ jobs:
       - name: Build complete C matrix and archive it
         run: |
           node tools/release/build-c-artifacts.mjs release/c
-          node tools/release/package_release_sources.mjs --version '${{ needs.validate.outputs.version }}' --kind c --source release/c --output release/assets
+          node tools/release/package_release_sources.mjs --version "$RELEASE_VERSION" --kind c --source release/c --output release/assets
       - name: Upload C archives
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -191,6 +200,8 @@ jobs:
     name: Build and package Zig source artifacts
     needs: [validate, test]
     runs-on: ubuntu-latest
+    env:
+      RELEASE_VERSION: ${{ needs.validate.outputs.version }}
     steps:
       - name: Check out release source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -205,7 +216,7 @@ jobs:
       - name: Build and archive Zig source packages
         run: |
           node tools/release/build-zig-packages.mjs release/zig
-          node tools/release/package_release_sources.mjs --version '${{ needs.validate.outputs.version }}' --kind zig --source release/zig --output release/assets
+          node tools/release/package_release_sources.mjs --version "$RELEASE_VERSION" --kind zig --source release/zig --output release/assets
       - name: Upload Zig archives
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -229,6 +240,8 @@ jobs:
       contents: read
       attestations: write
       id-token: write
+    env:
+      RELEASE_VERSION: ${{ needs.validate.outputs.version }}
     steps:
       - name: Check out release source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -239,6 +252,7 @@ jobs:
         uses: mlugg/setup-zig@272b55e6c4fcef353f6d923050ff32f018636378 # node24 runtime update
         with:
           version: 0.16.0
+          use-cache: false
       - name: Build and test CLI
         run: |
           zig build -Dtarget=${{ matrix.target }} -Doptimize=ReleaseSafe caudex-cli
@@ -250,23 +264,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node tools/release/package_cli.mjs --version '${{ needs.validate.outputs.version }}' \
+          node tools/release/package_cli.mjs --version "$RELEASE_VERSION" \
             --target '${{ matrix.target }}' --archive tar.gz --binary zig-out/bin/caudex \
-            --output "release/caudex-workout-cli-${{ needs.validate.outputs.version }}-${{ matrix.target }}.tar.gz" \
-            --sqlite-version '3.49.1' \
+            --output "release/caudex-workout-cli-$RELEASE_VERSION-${{ matrix.target }}.tar.gz" \
+            --sqlite-version '3.55.0' \
             --sqlite-linkage 'bundled official SQLite amalgamation' \
-            --sqlite-source 'https://www.sqlite.org/2025/sqlite-amalgamation-3490100.zip' \
+            --sqlite-source 'https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip' \
             --sqlite-source-file vendor/sqlite/sqlite3.c
       - name: Package Windows CLI archive
         if: ${{ matrix.windows }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          node tools/release/package_cli.mjs --version '${{ needs.validate.outputs.version }}' `
+          node tools/release/package_cli.mjs --version "$env:RELEASE_VERSION" `
             --target '${{ matrix.target }}' --archive zip --binary zig-out/bin/caudex.exe `
-            --output "release/caudex-workout-cli-${{ needs.validate.outputs.version }}-${{ matrix.target }}.zip" `
-            --sqlite-version '3.49.1' --sqlite-linkage 'bundled official SQLite amalgamation' `
-            --sqlite-source 'https://www.sqlite.org/2025/sqlite-amalgamation-3490100.zip' `
+            --output "release/caudex-workout-cli-$env:RELEASE_VERSION-${{ matrix.target }}.zip" `
+            --sqlite-version '3.55.0' --sqlite-linkage 'bundled official SQLite amalgamation' `
+            --sqlite-source 'https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip' `
             --sqlite-source-file 'vendor/sqlite/sqlite3.c'
       - name: Upload CLI archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -282,8 +296,11 @@ jobs:
 
   verify:
     name: Verify complete release asset set
+    timeout-minutes: 20
     needs: [validate, npm, c, zig, cli]
     runs-on: ubuntu-latest
+    env:
+      RELEASE_VERSION: ${{ needs.validate.outputs.version }}
     steps:
       - name: Check out release source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -297,7 +314,18 @@ jobs:
           path: release/assets
           merge-multiple: true
       - name: Verify archive contents, versions, and asset manifest
-        run: node tools/release/verify-release.mjs --version '${{ needs.validate.outputs.version }}' release/assets
+        run: node tools/release/verify-release.mjs --version "$RELEASE_VERSION" release/assets
+      - name: Install inventory and vulnerability tools
+        run: bash tools/analysis/install.sh syft osv-scanner
+      - name: Check dependency advisories and bundled SQLite integrity
+        run: bash tools/analysis/dependencies.sh
+      - name: Inventory each verified archive
+        run: node tools/analysis/inventory.mjs release/assets release/inventory
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: inventory-${{ needs.validate.outputs.version }}
+          path: release/inventory
+          if-no-files-found: error
       - name: Upload one verified release staging bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -315,6 +343,9 @@ jobs:
       contents: write
       id-token: write
     env:
+      RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+      NPM_TAG: ${{ needs.validate.outputs.npm_tag }}
+      PRERELEASE: ${{ needs.validate.outputs.prerelease }}
       CAUDEX_NPM_AUTH_MODE: ${{ vars.CAUDEX_NPM_AUTH_MODE || 'trusted-publishing' }}
     steps:
       - name: Check out release source
@@ -346,21 +377,22 @@ jobs:
             cat release/gh-view.err >&2
             exit 1
           fi
-          if npm view "@caudex-workout/engine@${{ needs.validate.outputs.version }}" version >/dev/null 2>release/npm-view.err; then
-            echo "npm version ${{ needs.validate.outputs.version }} already exists; refusing to republish it" >&2
+          if npm view "@caudex-workout/engine@$RELEASE_VERSION" version >/dev/null 2>release/npm-view.err; then
+            echo "npm version $RELEASE_VERSION already exists; refusing to republish it" >&2
             exit 1
           elif ! grep -Eiq 'E404|404|not found' release/npm-view.err; then
             cat release/npm-view.err >&2
             exit 1
           fi
           node tools/release/validate-release.mjs "$RELEASE_TAG" --output release/release.json
+          # shellcheck disable=SC2016 # JavaScript template strings belong to Node.
           node -e 'const fs=require("fs"); const m=require("./release/release.json"); fs.writeFileSync("release/notes.md", `${m.notes}\n`);'
       - name: Create one draft GitHub Release with verified bytes
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$RELEASE_TAG" release/assets/* --draft --verify-tag \
-            --title "Caudex ${{ needs.validate.outputs.version }}" --notes-file release/notes.md \
+            --title "Caudex $RELEASE_VERSION" --notes-file release/notes.md \
             ${{ needs.validate.outputs.prerelease == 'true' && '--prerelease' || '' }}
       - name: Publish exact npm tarball with temporary bootstrap token
         if: vars.CAUDEX_NPM_AUTH_MODE == 'bootstrap'
@@ -369,17 +401,17 @@ jobs:
         run: |
           test -n "$NODE_AUTH_TOKEN"
           npm config set //registry.npmjs.org/:_authToken "$NODE_AUTH_TOKEN"
-          npm publish "$PWD/release/assets/caudex-workout-engine-${{ needs.validate.outputs.version }}.tgz" \
-            --provenance --access public --tag '${{ needs.validate.outputs.npm_tag }}'
+          npm publish "$PWD/release/assets/caudex-workout-engine-$RELEASE_VERSION.tgz" \
+            --provenance --access public --tag "$NPM_TAG"
       - name: Publish exact npm tarball with Trusted Publishing
         if: vars.CAUDEX_NPM_AUTH_MODE != 'bootstrap'
-        run: npm publish "$PWD/release/assets/caudex-workout-engine-${{ needs.validate.outputs.version }}.tgz" --provenance --access public --tag '${{ needs.validate.outputs.npm_tag }}'
+        run: npm publish "$PWD/release/assets/caudex-workout-engine-$RELEASE_VERSION.tgz" --provenance --access public --tag "$NPM_TAG"
       - name: Make the already-created GitHub Release public
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          if [[ '${{ needs.validate.outputs.prerelease }}' == 'true' ]]; then
+          if [[ "$PRERELEASE" == 'true' ]]; then
             gh release edit "$RELEASE_TAG" --draft=false --prerelease
           else
             gh release edit "$RELEASE_TAG" --draft=false --latest

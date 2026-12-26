@@ -430,11 +430,12 @@ fn validatePrograms(document: Document, storage: []Issue, count: *usize) error{I
             try appendIssue(storage, count, "portable.program_occurrence_version_unsupported", "/programOccurrences", "A program occurrence uses an unsupported schema version.");
         if (record.hostScopeKey.len == 0 or occurrence.instanceId.len == 0 or occurrence.blockId.len == 0 or occurrence.roleId.len == 0 or occurrence.occurrenceId.len == 0 or !validDefinitionReference(occurrence.definition))
             try appendIssue(storage, count, "portable.program_occurrence_identity_invalid", "/programOccurrences", "A program occurrence must carry complete scope, instance, definition, block, role, and occurrence identities.");
-        const expected_after = switch (occurrence.status) {
-            .completed, .skipped => std.math.add(u64, occurrence.beforeRevision, 1) catch null,
-            .upcoming, .due, .overdue, .partial, .abandoned => occurrence.beforeRevision,
+        const increment: u64 = switch (occurrence.status) {
+            .completed, .skipped => 1,
+            .upcoming, .due, .overdue, .partial, .abandoned => 0,
         };
-        if (expected_after == null or occurrence.afterRevision != expected_after.?)
+        const expected_after, const overflow = @addWithOverflow(occurrence.beforeRevision, increment);
+        if (overflow != 0 or occurrence.afterRevision != expected_after)
             try appendIssue(storage, count, "portable.program_occurrence_revision_invalid", "/programOccurrences", "A program occurrence revision must match its accepted status transition.");
         const instance_record = findProgramInstance(document, record.hostScopeKey, occurrence.instanceId);
         if (instance_record == null) {
@@ -577,10 +578,10 @@ fn optionalStringsEqual(left: ?[]const u8, right: ?[]const u8) bool {
     return std.mem.eql(u8, left.?, right.?);
 }
 
-fn validateUniqueAndSorted(comptime T: type, values: []const T, storage: []Issue, count: *usize, path: []const u8, orderFn: fn (T, T) std.math.Order) error{IssueBufferTooSmall}!void {
+fn validateUniqueAndSorted(comptime T: type, values: []const T, storage: []Issue, count: *usize, path: []const u8, order_fn: fn (T, T) std.math.Order) error{IssueBufferTooSmall}!void {
     if (values.len < 2) return;
-    for (values[1..], values[0..if (values.len == 0) 0 else values.len - 1]) |current, previous| {
-        const order = orderFn(previous, current);
+    for (values[1..], values[0 .. values.len - 1]) |current, previous| {
+        const order = order_fn(previous, current);
         if (order == .eq) try appendIssue(storage, count, "portable.duplicate_id", path, "Portable record IDs must be unique within each record kind.");
         if (order == .gt) try appendIssue(storage, count, "portable.order_invalid", path, "Portable records must be sorted by their stable key.");
     }

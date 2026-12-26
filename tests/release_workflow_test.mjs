@@ -57,6 +57,19 @@ try {
 }
 
 const workflow = await fs.readFile(".github/workflows/release.yml", "utf8");
+const verifyJob = workflow.slice(workflow.indexOf("\n  verify:"), workflow.indexOf("\n  publish:"));
+let previous = -1;
+for (const command of [
+  "node tools/release/verify-release.mjs",
+  "bash tools/analysis/dependencies.sh",
+  "node tools/analysis/inventory.mjs release/assets release/inventory",
+  "path: release/inventory",
+  "name: release-staged-",
+]) {
+  const index = verifyJob.indexOf(command);
+  if (index <= previous) throw new Error(`Missing or out-of-order release check: ${command}`);
+  previous = index;
+}
 const browserWorkflow = await fs.readFile(".github/workflows/browser.yml", "utf8");
 const ciWorkflow = await fs.readFile(".github/workflows/ci.yml", "utf8");
 if (!ciWorkflow.includes("node tests/e2e/run.mjs pr")) {

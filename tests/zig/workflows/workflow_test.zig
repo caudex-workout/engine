@@ -547,13 +547,14 @@ test "uneven circuit references execute each set once and match projected credit
     } };
     const group_id: tracking.Id = try .parse("rounds");
     const groups = [_]execution.Group{.{ .first = 0, .count = 3, .id = group_id, .kind = .circuit }};
-    var blocked = try execution.build(std.testing.allocator, result.recommendation.?, .{
+    const prescription = result.recommendation orelse return error.MissingRecommendation;
+    var blocked = try execution.build(std.testing.allocator, prescription, .{
         .exercises = &.{ .{}, .{ .availability = .unavailable }, .{} },
         .groups = &groups,
     });
     defer blocked.deinit();
-    try std.testing.expectEqual(1, blocked.plan.conflict.?.unavailable_station);
-    var owned = try execution.build(std.testing.allocator, result.recommendation.?, .{
+    try std.testing.expectEqual(1, (blocked.plan.conflict orelse return error.MissingConflict).unavailable_station);
+    var owned = try execution.build(std.testing.allocator, prescription, .{
         .exercises = &.{ .{}, .{}, .{} },
         .groups = &groups,
     });
@@ -647,7 +648,8 @@ test "uneven circuit references execute each set once and match projected credit
 }
 
 test "execution preserves generated ramp targets and host IDs around optional memberships" {
-    var owned = try caudex.session_composer.execution.build(std.testing.allocator, recommendation.recommendation.?, .{
+    const prescription = recommendation.recommendation orelse return error.MissingRecommendation;
+    var owned = try caudex.session_composer.execution.build(std.testing.allocator, prescription, .{
         .exercises = &.{.{ .demand = .moderate }},
         .mobility = .{ .exercise_id = try .parse("reach"), .seconds = 30 },
         .cooldown = .{ .exercise_id = try .parse("walk"), .seconds = 60 },

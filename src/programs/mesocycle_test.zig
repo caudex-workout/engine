@@ -137,7 +137,7 @@ test "six weeks prescribe fixed bench and variable accessories then maintain acc
         try testing.expect(again.intent.volume_targets[0].muscle_id.eql(chest));
         const proposal = try lifecycle.proposeAdvancement(program, state, again, .completed);
         if (week == 5) try testing.expectEqual(phase.Phase.maintenance, proposal.to_phase.?.phase);
-        state = lifecycle.acceptAdvancement(state, proposal).?;
+        state = lifecycle.acceptAdvancement(state, proposal) orelse return error.TestExpectedNonNull;
         try testing.expect(lifecycle.acceptAdvancement(state, proposal) == null);
         try testing.expectError(error.StateMismatch, lifecycle.proposeAdvancement(program, state, again, .completed));
     }
@@ -149,8 +149,9 @@ test "early decision is optional and replaces exactly one scheduled deload" {
     for (std.enums.values(enum { reject, accept, disabled, modified })) |scenario| {
         var authored = block;
         if (scenario == .disabled) {
-            authored.mesocycle.?.scheduled_at = null;
-            authored.mesocycle.?.modified = null;
+            const cycle = if (authored.mesocycle) |*value| value else return error.TestExpectedNonNull;
+            cycle.scheduled_at = null;
+            cycle.modified = null;
         }
         const program = programFor(&.{authored});
         var state = lifecycle.initialState(instanceFor(program));
@@ -163,7 +164,7 @@ test "early decision is optional and replaces exactly one scheduled deload" {
                 try testing.expectEqual(lifecycle.Advisory.none, try lifecycle.fatigueAdvisory(program, state, planned, .unknown));
                 const p = try lifecycle.proposeDeload(program, state, planned, if (week == 2) .early else .modified);
                 if ((scenario == .accept and week == 2) or week == 5) {
-                    state = lifecycle.acceptAdvancement(state, p).?;
+                    state = lifecycle.acceptAdvancement(state, p) orelse return error.TestExpectedNonNull;
                     try testing.expectEqual(week, state.completed_occurrences);
                     try testing.expectError(error.StateMismatch, lifecycle.proposeAdvancement(program, state, planned, .completed));
                     planned = try storage.preview(program, state);
@@ -184,7 +185,7 @@ test "early decision is optional and replaces exactly one scheduled deload" {
             const decoded = try std.json.parseFromSlice(lifecycle.ProgramStateProposal, testing.allocator, json, .{});
             defer decoded.deinit();
             try testing.expectEqualDeep(proposal, decoded.value);
-            state = lifecycle.acceptAdvancement(state, proposal).?;
+            state = lifecycle.acceptAdvancement(state, proposal) orelse return error.TestExpectedNonNull;
         }
         try testing.expect(state.complete);
     }
@@ -253,7 +254,7 @@ test "occurrence steps support rolling transitions and reject incompatible carry
     const proposal = try lifecycle.proposeAdvancement(program, state, first, .completed);
     try testing.expectEqual(phase.Phase.transition, proposal.from_phase.?.phase);
     try testing.expectEqual(phase.Phase.recovery, proposal.to_phase.?.phase);
-    state = lifecycle.acceptAdvancement(state, proposal).?;
+    state = lifecycle.acceptAdvancement(state, proposal) orelse return error.TestExpectedNonNull;
     const second = try storage.preview(program, state);
     try testing.expectEqual(0, state.microcycle_index);
     try testing.expectEqualStrings("fresh", second.intent.slots[0].progression.state_id.bytes);
@@ -290,7 +291,7 @@ test "phase bounds, ordering, invalid policy targets and duplicate assignments" 
             const name = try Id.parse(try std.fmt.bufPrint(&names[n], "s{d}", .{n}));
             item.* = items[1];
             item.id = name;
-            item.progression.?.state_id = name;
+            if (item.progression) |*value| value.state_id = name else return error.TestExpectedNonNull;
             if (n < assignments.len) assignments[n] = .{ .lane_id = name, .rir = 1 };
         }
         role.* = .{ .name = "role", .id = lanes[i][0].id, .items = &lanes[i] };
@@ -322,7 +323,7 @@ test "plateau deload remains subject to program policy and revision acceptance" 
     };
     report.options[0] = .consider_deload;
     const proposal = try report.proposeDeload(program, state, planned);
-    const next = lifecycle.acceptAdvancement(state, proposal).?;
+    const next = lifecycle.acceptAdvancement(state, proposal) orelse return error.TestExpectedNonNull;
     try testing.expectEqual(phase.Intervention.early, next.deload_decision.?.intervention);
     try testing.expectEqual(state.session_cursor, next.session_cursor);
     try testing.expectError(error.StaleProposal, report.proposeDeload(program, next, planned));

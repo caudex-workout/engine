@@ -34,8 +34,8 @@ static int load_file(
         fclose(file);
         return 0;
     }
-    data = (uint8_t *)malloc((size_t)length);
-    if (data == NULL && length != 0) {
+    data = (uint8_t *)malloc(length == 0 ? 1 : (size_t)length);
+    if (data == NULL) {
         fclose(file);
         return 0;
     }

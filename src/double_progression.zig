@@ -929,19 +929,19 @@ fn metricMeasurement(
 }
 
 fn metricRepetitions(metrics: []const training.Metric) RecommendationError!u16 {
-    const measurement = try metricMeasurement(metrics, "repetitions");
+    return targetRepetitions(metrics) orelse error.InvalidHistory;
+}
+
+fn targetRepetitions(metrics: []const training.Metric) ?u16 {
+    const measurement = metricMeasurement(metrics, "repetitions") catch return null;
     if (measurement.unit != .count or
         measurement.value.scale != 0 or
         measurement.value.mantissa < 0 or
         measurement.value.mantissa > std.math.maxInt(u16))
     {
-        return error.InvalidHistory;
+        return null;
     }
     return @intCast(measurement.value.mantissa);
-}
-
-fn targetRepetitions(metrics: []const training.Metric) ?u16 {
-    return metricRepetitions(metrics) catch null;
 }
 
 fn parseBoundaryMeasurement(

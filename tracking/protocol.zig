@@ -1107,8 +1107,6 @@ pub fn commandToDomainWithSegments(
     segments: []tracking.Segment,
 ) CommandConversionError!tracking.Command {
     try validateCommand(value);
-    var segment_offset: usize = 0;
-    var metric_offset: usize = 0;
     return switch (value) {
         .startWorkout => |command| .{ .start_workout = try startWorkoutToDomain(command) },
         .addExercise => |command| .{ .add_exercise = .{
@@ -1141,22 +1139,7 @@ pub fn commandToDomainWithSegments(
             .group = try groupToDomain(command.group),
             .anchor = try setAnchorToDomain(command.anchor),
         } },
-        .completeSet => |command| blk: {
-            const actuals = try metricsToDomain(command.actualMetrics, metric_storage);
-            metric_offset = actuals.len;
-            break :blk .{ .complete_set = .{
-                .metadata = try metadataToDomain(command.metadata),
-                .scope = try scopeToDomain(command.scope),
-                .workout_id = try tracking.Id.parse(command.workoutId),
-                .expected_revision = command.expectedRevision,
-                .membership_id = try tracking.Id.parse(command.membershipId),
-                .set_id = try tracking.Id.parse(command.setId),
-                .actual_metrics = actuals,
-                .effort = try effortToDomain(command.effort, metric_storage, segments, &metric_offset, &segment_offset),
-                .status = try completedSetStatusToDomain(command.status),
-                .completed_at = try tracking.Timestamp.parse(command.completedAt),
-            } };
-        },
+        .completeSet => |command| try completeSetToDomain(command, metric_storage, segments),
         .skipSet => |command| .{ .skip_set = .{
             .metadata = try metadataToDomain(command.metadata),
             .scope = try scopeToDomain(command.scope),
@@ -1232,6 +1215,28 @@ pub fn commandToDomainWithSegments(
             .completed_at = try tracking.Timestamp.parse(command.completedAt),
         } },
     };
+}
+
+fn completeSetToDomain(
+    command: CompleteSet,
+    metric_storage: []tracking.Metric,
+    segments: []tracking.Segment,
+) CommandConversionError!tracking.Command {
+    const actuals = try metricsToDomain(command.actualMetrics, metric_storage);
+    var metric_offset = actuals.len;
+    var segment_offset: usize = 0;
+    return .{ .complete_set = .{
+        .metadata = try metadataToDomain(command.metadata),
+        .scope = try scopeToDomain(command.scope),
+        .workout_id = try tracking.Id.parse(command.workoutId),
+        .expected_revision = command.expectedRevision,
+        .membership_id = try tracking.Id.parse(command.membershipId),
+        .set_id = try tracking.Id.parse(command.setId),
+        .actual_metrics = actuals,
+        .effort = try effortToDomain(command.effort, metric_storage, segments, &metric_offset, &segment_offset),
+        .status = try completedSetStatusToDomain(command.status),
+        .completed_at = try tracking.Timestamp.parse(command.completedAt),
+    } };
 }
 
 pub fn batchCommandsToDomain(values: []const Command, command_storage: []tracking.Command, metric_storage: []tracking.Metric) CommandConversionError![]const tracking.Command {

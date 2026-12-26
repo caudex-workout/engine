@@ -1,0 +1,61 @@
+rules:
+  - id: caudex-dynamic-code
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Avoid runtime code compilation. Use a native module import or parse data.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+      - pattern: Function(...)
+
+  - id: caudex-shell
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Pass a program and argument vector directly without shell expansion.
+    pattern-either:
+      - pattern: '$CALL(..., { ..., shell: true, ... }, ...)'
+      - pattern: require("node:child_process").execSync(...)
+      - pattern: require("node:child_process").exec(...)
+
+  - id: caudex-dynamic-html
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Render imported fixtures, athlete data and engine output with textContent.
+    patterns:
+      - pattern-either:
+          - pattern: $EL.innerHTML = $HTML
+          - pattern: $EL.outerHTML = $HTML
+          - pattern: $EL.insertAdjacentHTML($WHERE, $HTML)
+      - pattern-not: $EL.innerHTML = "..."
+      - pattern-not: $EL.outerHTML = "..."
+      - pattern-not: $EL.insertAdjacentHTML($WHERE, "...")
+
+  # ADR-0002. Host-provided clocks and IDs are resolved by the outer facade.
+  - id: caudex-ambient-input
+    languages: [typescript]
+    severity: ERROR
+    message: Use explicit host input in deterministic conversion and planning code.
+    paths:
+      include:
+        - "**/packages/npm/workout-engine/src/canonical.ts"
+        - "**/packages/npm/workout-engine/src/measurements.ts"
+        - "**/packages/npm/workout-engine/src/methodologies.ts"
+        - "**/packages/npm/workout-engine/src/programs.ts"
+    pattern-either:
+      - pattern: Date.now()
+      - pattern: new Date()
+      - pattern: Math.random()
+      - pattern: $CRYPTO.randomUUID()
+      - pattern: performance.now()
+
+  - id: caudex-lossy-decimal
+    languages: [typescript]
+    severity: ERROR
+    message: Preserve exact decimal magnitudes and scales across the engine boundary.
+    paths:
+      include:
+        - "**/packages/npm/workout-engine/src/**"
+    pattern-either:
+      - pattern: parseFloat(...)
+      - pattern: Number.parseFloat(...)
+      - pattern: $VALUE.toFixed(...)

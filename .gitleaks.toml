@@ -1,0 +1,10 @@
+[extend]
+useDefault = true
+
+# Exact SQLite API macros and an FTS5 row-id comparison, never credentials.
+[[allowlists]]
+description = "SQLite amalgamation identifiers"
+condition = "AND"
+paths = ['''^vendor/sqlite/sqlite3\.c$''']
+regexTarget = "secret"
+regexes = ['^(column_bytes16|soft_heap_limit64|hard_heap_limit64|FTS5_AVERAGES_ROWID)$']

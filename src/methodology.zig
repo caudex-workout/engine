@@ -1,3 +1,4 @@
+const canonical = @import("canonical.zig");
 const std = @import("std");
 const diagnostics = @import("diagnostics.zig");
 const primitives = @import("primitives.zig");
@@ -100,9 +101,13 @@ pub const Methodology = struct {
 ///
 /// `config`, optional `state`, and `payload` are values owned by the caller.
 /// The methodology receives borrowed views only for the duration of dispatch.
+/// Zwanzig 0.18 does not track generic arguments used as returned struct fields.
 pub fn TypedRecommendationRequest(
+    // zwanzig-disable-next-line: unused-parameter
     comptime Config: type,
+    // zwanzig-disable-next-line: unused-parameter
     comptime State: type,
+    // zwanzig-disable-next-line: unused-parameter
     comptime Payload: type,
 ) type {
     return struct {
@@ -278,7 +283,7 @@ test "registry lookup is stable by ID and version" {
     const found = registry.find(
         try Id.parse("caudex.rpe-top-set-backoff"),
         .{ .major = 0, .minor = 2, .patch = 0 },
-    ).?;
+    ) orelse return error.TestExpectedNonNull;
     try std.testing.expectEqualStrings(
         "caudex.rpe-top-set-backoff",
         found.metadata.id.bytes,
@@ -311,7 +316,7 @@ test "methodology callbacks are explicit and callable" {
         .{ .major = 1, .minor = 0, .patch = 0 },
     );
     const invalid_config = TestConfig{ .valid = false };
-    var issue_storage: [2]@import("canonical.zig").ValidationIssue = undefined;
+    var issue_storage: [2]canonical.ValidationIssue = undefined;
     var issues: diagnostics.IssueWriter = .init(&issue_storage);
     try implementation.validate_config(
         .{ .context = &invalid_config },
@@ -358,7 +363,7 @@ test "typed recommendation dispatch validates and preserves caller ownership" {
         .{ .major = 1, .minor = 0, .patch = 0 },
     );
     const Request = TypedRecommendationRequest(TestConfig, TestConfig, u8);
-    var issue_storage: [2]@import("canonical.zig").ValidationIssue = undefined;
+    var issue_storage: [2]canonical.ValidationIssue = undefined;
     var issues: diagnostics.IssueWriter = .init(&issue_storage);
     var scratch_bytes: [16]u8 = undefined;
     var scratch = Scratch{ .bytes = &scratch_bytes };

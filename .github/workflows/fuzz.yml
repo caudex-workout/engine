@@ -34,10 +34,14 @@ jobs:
         with:
           version: 0.16.0
       - name: Run selected bounded target
+        env:
+          TARGET: ${{ inputs.target }}
+          ITERATIONS: ${{ inputs.iterations }}
+          SEED: ${{ inputs.seed }}
         shell: bash
         run: |
           set -euo pipefail
-          case '${{ inputs.target }}' in
+          case "$TARGET" in
             json) target=fuzz-json ;;
             decimal) target=fuzz-decimal ;;
             c-abi) target=fuzz-c-abi ;;
@@ -46,7 +50,7 @@ jobs:
             methodology-config) target=fuzz-methodology-config ;;
             *) exit 2 ;;
           esac
-          zig build "$target" -- --iterations='${{ inputs.iterations }}' --seed='${{ inputs.seed }}'
+          zig build "$target" -- --iterations="$ITERATIONS" --seed="$SEED"
       - name: Upload reproducers
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

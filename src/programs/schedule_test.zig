@@ -89,7 +89,7 @@ test "miss Monday, shorten Wednesday, accept once and resume next block after te
         try testing.expect(lifecycle.acceptAdvancement(initial, held) == null);
     }
     const proposal = try wednesday.propose(program, initial, .{ .fulfilled = id("workout") });
-    const accepted = lifecycle.acceptAdvancement(initial, proposal).?;
+    const accepted = lifecycle.acceptAdvancement(initial, proposal) orelse return error.TestExpectedNonNull;
     try testing.expectEqual(1, accepted.block_index);
     try testing.expect(lifecycle.acceptAdvancement(accepted, proposal) == null);
     try testing.expectError(error.StateMismatch, wednesday.propose(program, accepted, .{ .fulfilled = id("workout") }));
@@ -135,7 +135,7 @@ test "acceptance rechecks occupied dates, stale revisions and duplicate ledger i
     var next_version: [10]u8 = undefined;
     const first = try a.preview(initial, moved);
     try testing.expect(try schedule.accept(&version, program, initial, first, .extra, &.{}) == null);
-    const accepted = (try schedule.accept(&version, program, initial, first, .{ .substitute = id("extra") }, &.{})).?;
+    const accepted = (try schedule.accept(&version, program, initial, first, .{ .substitute = id("extra") }, &.{})) orelse return error.TestExpectedNonNull;
     try testing.expectEqual(.completed, accepted.entry.record.status);
     try testing.expectError(error.StateMismatch, schedule.accept(&next_version, program, accepted.state, first, .{ .fulfilled = id("workout") }, &.{accepted.entry}));
     const request = schedule.Request{ .original_date = moved.offered_date, .offered_date = moved.offered_date };
@@ -157,7 +157,7 @@ test "acceptance rechecks occupied dates, stale revisions and duplicate ledger i
         .offered_date = moved.offered_date,
         .history = with_history.history,
     }));
-    const skipped = (try schedule.accept(&next_version, program, initial, first, .skip, &.{})).?;
+    const skipped = (try schedule.accept(&next_version, program, initial, first, .skip, &.{})) orelse return error.TestExpectedNonNull;
     try testing.expectEqual(.skipped, skipped.entry.record.status);
     try testing.expect(skipped.entry.performed_on == null);
 }

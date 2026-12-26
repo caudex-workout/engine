@@ -310,8 +310,10 @@ pub fn recommendSession(
         &training_issue_storage,
     ) catch return error.OutputLimitReached;
     if (training_issues.len != 0) return error.InvalidRequest;
+    const as_of = primitives.Timestamp.parse(request.as_of.bytes) catch return error.InvalidRequest;
     for (request.history.workouts) |workout| {
-        if (workout.completed_at.unixSeconds() > request.as_of.unixSeconds()) {
+        const completed = primitives.Timestamp.parse(workout.completed_at.bytes) catch return error.InvalidRequest;
+        if (completed.unixSeconds() > as_of.unixSeconds()) {
             return error.InvalidRequest;
         }
     }
@@ -387,7 +389,9 @@ pub fn evaluatePerformance(
         &training_issue_storage,
     ) catch return error.OutputLimitReached;
     if (training_issues.len != 0) return error.InvalidRequest;
-    if (request.completed_workout.completed_at.unixSeconds() > request.as_of.unixSeconds()) {
+    const as_of = primitives.Timestamp.parse(request.as_of.bytes) catch return error.InvalidRequest;
+    const completed = primitives.Timestamp.parse(request.completed_workout.completed_at.bytes) catch return error.InvalidRequest;
+    if (completed.unixSeconds() > as_of.unixSeconds()) {
         return error.InvalidRequest;
     }
     var destination = MethodologyEvaluationOutput{
@@ -405,15 +409,6 @@ pub fn evaluatePerformance(
         error.OutputLimitReached => error.OutputLimitReached,
     };
     return output.result orelse error.InvalidRequest;
-}
-
-fn equipmentAvailable(required: []const primitives.Id, available: []const primitives.Id) bool {
-    for (required) |required_id| {
-        for (available) |available_id| {
-            if (required_id.eql(available_id)) break;
-        } else return false;
-    }
-    return true;
 }
 
 fn fingerprintRequest(request: RecommendationRequest, out: *[64]u8) void {
@@ -900,6 +895,29 @@ test "recommendation rejects history completed after as-of" {
             &output,
         ),
     );
+}
+
+test "direct recommendations reject invalid borrowed timestamps before comparing them" {
+    const catalog = [_]training.Exercise{.{ .id = try .parse("squat") }};
+    var output: Output = .{};
+    var request = RecommendationRequest{
+        .as_of = .{ .bytes = "bad" },
+        .methodology_id = try .parse("caudex.double-progression"),
+        .methodology_version = .{ .major = 0, .minor = 1, .patch = 0 },
+        .config = testConfig(),
+        .catalog = .{ .exercises = &catalog },
+        .history = .{},
+        .available_equipment_ids = &.{},
+    };
+    try std.testing.expectError(error.InvalidRequest, recommendSession(request, &output));
+    request.as_of = try .parse("2026-07-25T15:00:00Z");
+    request.history.workouts = &.{.{
+        .id = try .parse("invalid"),
+        .started_at = request.as_of,
+        .completed_at = .{ .bytes = "" },
+        .exercises = &.{},
+    }};
+    try std.testing.expectError(error.InvalidRequest, recommendSession(request, &output));
 }
 
 fn testConfig() DoubleProgressionConfig {

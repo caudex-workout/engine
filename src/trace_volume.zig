@@ -3,7 +3,8 @@ const adaptation = @import("adaptation.zig");
 const volume = @import("volume.zig");
 const trace = @import("trace.zig");
 
-fn anchor(b: *trace.Builder, target: volume.Target) ?[]const u8 {
+fn quantity(b: *trace.Builder, target: volume.Target, frequency: bool) ?[]const u8 {
+    if (frequency) return b.number(target.desired_exposures orelse return null);
     const value = target.preferred_minimum orelse target.preferred_maximum orelse return null;
     return b.number(value);
 }
@@ -27,8 +28,8 @@ pub fn record(
     const policy = policyFor(input.config);
     const trend = evidence(b, input, proposal, policy);
     const frequency = proposal.decision == .redistribute;
-    const before = if (frequency) b.number(proposal.current.desired_exposures.?) else anchor(b, proposal.current);
-    const after = if (frequency) b.number(proposal.proposed.desired_exposures.?) else anchor(b, proposal.proposed);
+    const before = quantity(b, proposal.current, frequency);
+    const after = quantity(b, proposal.proposed, frequency);
     const unit = if (frequency) "exposures" else "set_credit";
     const target = b.source("target", proposal.current.source.id.bytes);
     const decision = b.add(.{
@@ -55,7 +56,7 @@ pub fn record(
             .muscle_id = muscle,
             .policy = policy,
             .before = after,
-            .after = if (frequency) b.number(state.target.desired_exposures.?) else anchor(b, state.target),
+            .after = quantity(b, state.target, frequency),
             .unit = unit,
             .parent = decision,
         });

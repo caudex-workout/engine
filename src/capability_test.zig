@@ -66,7 +66,7 @@ test "capability contrasts latest-set Epley with effort and replicated exposures
         const baseline = try history.estimateOneRepMaxEpley(latest[0].value, 5);
         try equal(baseline_grams, baseline.value.value.mantissa);
         const result = try c.estimate(a, request(snapshot));
-        try equal(120_000, result.e1rm_grams.?);
+        try equal(120_000, result.e1rm_grams orelse return error.TestExpectedNonNull);
         try equal(.stable, result.trend);
         try expect(result.reference_load == null);
         var outliers: usize = 0;
@@ -91,7 +91,7 @@ test "capability ages confidence independently of strength and gates percentage 
     const prescription = try policy.recommend(a, .{
         .family = .percentage,
         .target = input.target_reps,
-        .referenceLoad = recent.reference_load.?,
+        .referenceLoad = recent.reference_load orelse return error.TestExpectedNonNull,
         .loadPercentage = 80,
         .loadIncrement = .{ .amount = "1", .unit = "kg" },
     }, null, bench);
@@ -120,7 +120,7 @@ test "capability requires explicit family transfer and keeps it qualified" {
     input.transfer = .{ .source_id = bench, .percent = 90 };
     input.accept_reference = true;
     const mapped = try c.estimate(a, input);
-    try equal(108_000, mapped.e1rm_grams.?);
+    try equal(108_000, mapped.e1rm_grams orelse return error.TestExpectedNonNull);
     try equal(.low, mapped.confidence);
     try expect(mapped.reference_load == null and mapped.calibration != null);
 }
@@ -160,7 +160,7 @@ test "capability uses scoped profile estimates and excludes unsupported observat
         .value = .{ .amount = "100", .unit = "lb" },
     }};
     const profile = try c.estimate(a, input);
-    try equal(45_359, profile.e1rm_grams.?);
+    try equal(45_359, profile.e1rm_grams orelse return error.TestExpectedNonNull);
 }
 
 test "capability separates effort quality from failure, assistance and unusual reps" {
@@ -188,7 +188,7 @@ test "capability separates effort quality from failure, assistance and unusual r
     const complete = try c.estimate(a, request(sessions[0..1]));
     try expect(result.evidence[3].weight < complete.evidence[0].weight);
     try expect(result.calibration.?.requires_acceptance);
-    try equal(1, result.calibration.?.sets);
+    try equal(1, (result.calibration orelse return error.TestExpectedNonNull).sets);
 }
 
 test "capability projects target reps and effort separately from the reference" {

@@ -258,10 +258,14 @@ const policy = @import("progression/policy.zig");
 
 fn choices(comptime T: type) []const []const u8 {
     const fields = @typeInfo(T).@"enum".fields;
-    var names: [fields.len][]const u8 = undefined;
-    for (fields, 0..) |field, i| names[i] = field.name;
-    const result = names;
-    return &result;
+    const Values = struct {
+        const names = blk: {
+            var result: [fields.len][]const u8 = undefined;
+            for (fields, 0..) |field, i| result[i] = field.name;
+            break :blk result;
+        };
+    };
+    return &Values.names;
 }
 
 const progression_descriptors = descriptors ++ [_]MethodologyDescriptor{.{
@@ -370,7 +374,7 @@ test "descriptors and typed validation share methodology sources" {
     try std.testing.expectEqual(@as(usize, 2), registry().methodologies.len);
     try std.testing.expectEqual(3, registry().progressionMethods.len);
     try std.testing.expectEqual(@typeInfo(policy.Family).@"enum".fields.len, find(policy.methodology_id).?.fields[0].enumChoices.len);
-    const descriptor = find(double_progression.methodology_id).?;
+    const descriptor = find(double_progression.methodology_id) orelse return error.TestExpectedNonNull;
     try std.testing.expectEqual(double_progression.config_version, descriptor.configurationSchemaVersion);
     try std.testing.expect(descriptor.fields.len >= 10);
     try std.testing.expect(find("missing") == null);
@@ -378,12 +382,12 @@ test "descriptors and typed validation share methodology sources" {
 
 test "program preset discovery exposes stable schedule and frequency metadata" {
     try std.testing.expectEqual(@as(usize, 4), registry().programPresets.len);
-    const asynchronous = findProgramPreset("caudex.asynchronous-upper-lower").?;
+    const asynchronous = findProgramPreset("caudex.asynchronous-upper-lower") orelse return error.TestExpectedNonNull;
     try std.testing.expectEqual(ProgramPresetScheduleKind.rotation, asynchronous.scheduleKind);
     try std.testing.expectEqual(@as(u8, 4), asynchronous.frequency.minimumSessionsPerWeek);
-    const fixed = findProgramPreset("caudex.fixed-weekday-upper-lower").?;
+    const fixed = findProgramPreset("caudex.fixed-weekday-upper-lower") orelse return error.TestExpectedNonNull;
     try std.testing.expectEqual(ProgramPresetScheduleKind.fixed_weekday, fixed.scheduleKind);
-    const ppl = findProgramPreset("caudex.ppl-rotation").?;
+    const ppl = findProgramPreset("caudex.ppl-rotation") orelse return error.TestExpectedNonNull;
     try std.testing.expectEqual(@as(u8, 3), ppl.frequency.minimumSessionsPerWeek);
     try std.testing.expectEqual(@as(u8, 6), ppl.frequency.maximumSessionsPerWeek);
     try std.testing.expectEqualStrings("hypertrophy", ppl.goals[0]);

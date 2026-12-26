@@ -188,7 +188,8 @@ fn collect(arena: std.mem.Allocator, r: Request) ![]Row {
                     !std.mem.eql(u8, kind, "backoff") and !std.mem.eql(u8, kind, "amrap") and
                     !std.mem.eql(u8, kind, "test")) continue;
                 const m = try Metrics.parse(set.actual_metrics);
-                if ((m.reps orelse 0) == 0 or m.assistance != r.assistance_grams) continue;
+                const reps = m.reps orelse continue;
+                if (reps == 0 or m.assistance != r.assistance_grams) continue;
                 const target = try Metrics.parse(set.target_metrics);
                 try rows.append(arena, .{
                     .source = .{
@@ -198,9 +199,9 @@ fn collect(arena: std.mem.Allocator, r: Request) ![]Row {
                         .set_index = @intCast(j),
                         .set_id = if (set.id) |id| (try t.Id.parse(id.bytes)).bytes else null,
                     },
-                    .reps = m.reps.?,
+                    .reps = reps,
                     .load_grams = m.load,
-                    .volume_gram_reps = if (m.load) |g| @as(u64, g) * m.reps.? else null,
+                    .volume_gram_reps = if (m.load) |g| @as(u64, g) * reps else null,
                     .e1rm_grams = capability.setEstimate(r.exercise, set),
                     .rpe_tenths = m.rpe,
                     .rir_tenths = m.rir,
@@ -220,27 +221,32 @@ fn summarize(r: Request, rows: []const Row) Summary {
         .benchmark_reps = r.benchmark_reps,
         .assistance_grams = r.assistance_grams,
     };
-    var first: ?Row = null;
+    const Peak = struct { row: Row, grams: u32 };
+    var first: ?Peak = null;
     var i: usize = 0;
     while (i < rows.len) {
         const id = rows[i].source.workout_id;
         result.exposures += 1;
-        var peak: ?Row = null;
+        var peak: ?Peak = null;
         while (i < rows.len and std.mem.eql(u8, rows[i].source.workout_id, id)) : (i += 1) {
             const row = rows[i];
             result.add(row);
             if (row.e1rm_grams) |mass| {
-                if (peak == null or mass > peak.?.e1rm_grams.?) peak = row;
+                if (peak) |previous| if (mass <= previous.grams) continue;
+                peak = .{ .row = row, .grams = mass };
             }
         }
         const last = peak orelse continue;
         result.estimate_exposures += 1;
-        if (first == null) first = last;
-        const elapsed = last.source.seconds - first.?.source.seconds;
+        const initial = first orelse {
+            first = last;
+            continue;
+        };
+        const elapsed = last.row.source.seconds - initial.row.source.seconds;
         if (elapsed > 0) result.velocity = .{
-            .first = first.?,
-            .last = last,
-            .delta_grams = @as(i64, last.e1rm_grams.?) - first.?.e1rm_grams.?,
+            .first = initial.row,
+            .last = last.row,
+            .delta_grams = @as(i64, last.grams) - initial.grams,
             .elapsed_seconds = @intCast(elapsed),
         };
     }

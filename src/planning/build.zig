@@ -1,6 +1,7 @@
 //! Normalizes program-strategy intent and explicit session facts into the
 //! immutable problem consumed by the planning solver.
 
+const volume = @import("../volume.zig");
 const std = @import("std");
 const primitives = @import("../primitives.zig");
 const training = @import("../training.zig");
@@ -273,12 +274,12 @@ fn requiredObjectiveCount(
     return count;
 }
 
-fn needsVolumePriority(observation: @import("../volume.zig").Observation) bool {
+fn needsVolumePriority(observation: volume.Observation) bool {
     return (observation.remaining.required orelse 0) != 0 or
         (observation.remaining.preferred orelse 0) != 0;
 }
 
-fn volumePriorityWeight(observation: @import("../volume.zig").Observation) u16 {
+fn volumePriorityWeight(observation: volume.Observation) u16 {
     const base = if ((observation.remaining.required orelse 0) != 0) @as(u16, 2) else 1;
     const configured = if (observation.target) |target| target.priority_weight orelse 1 else 1;
     return std.math.mul(u16, base, configured) catch std.math.maxInt(u16);
@@ -300,7 +301,6 @@ fn hasExplicitPriority(
 /// Never silently drop a phase cap when building a problem directly.
 fn validatePhaseVolume(intent: program_intent.PlannedSessionIntent, context: SessionContext) BuildError!void {
     const phase = intent.phase orelse return;
-    const volume = @import("../volume.zig");
     if (intent.volume_targets.len > volume.max_muscles) return error.InvalidConstraints;
     const facts = context.volume_context orelse {
         if (intent.volume_targets.len != 0) return error.InvalidConstraints;
@@ -343,7 +343,7 @@ fn validateContext(context: SessionContext) BuildError!void {
         return error.TooManyCatalogExercises;
     if (context.exercise_preferences.len > solver.max_objectives) return error.TooManyObjectives;
     if (context.volume_context) |facts| {
-        if (facts.state.muscles.len > @import("../volume.zig").max_muscles)
+        if (facts.state.muscles.len > volume.max_muscles)
             return error.InvalidConstraints;
     }
     try validateConstraints(context.constraints);

@@ -238,15 +238,13 @@ fn validateDecimalFields(value: std.json.Value) error{InvalidDecimal}!void {
     switch (value) {
         .array => |items| for (items.items) |item| try validateDecimalFields(item),
         .object => |object| {
-            if (object.get("amount") != null and object.get("unit") != null) {
-                try validateDecimalValue(object.get("amount").?);
+            if (object.get("amount")) |amount| {
+                if (object.contains("unit")) try validateDecimalValue(amount);
             }
             // Muscle contributions carry decimal weights. Program muscle
             // priorities instead use bounded integer weights.
-            if (object.get("muscleId") != null and object.get("weight") != null and
-                object.get("priority") == null)
-            {
-                try validateDecimalValue(object.get("weight").?);
+            if (object.contains("muscleId") and !object.contains("priority")) {
+                if (object.get("weight")) |weight| try validateDecimalValue(weight);
             }
             var iterator = object.iterator();
             while (iterator.next()) |entry| {

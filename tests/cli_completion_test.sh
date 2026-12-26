@@ -11,6 +11,7 @@ CAUDEX_DATABASE="$temporary_directory/missing/caudex.sqlite" "$cli" completion b
 CAUDEX_DATABASE="$temporary_directory/missing/caudex.sqlite" "$cli" completion zsh >"$temporary_directory/zsh"
 CAUDEX_DATABASE="$temporary_directory/missing/caudex.sqlite" "$cli" completion fish >"$temporary_directory/fish"
 
+# shellcheck disable=SC2016 # Match literal completion output.
 printf '%s\n' \
   '# bash completion for caudex' \
   '_caudex() {' \
@@ -40,5 +41,6 @@ diff -u "$temporary_directory/expected-fish" "$temporary_directory/fish"
 
 reference=$("$cli" command-reference)
 grep -Fq '# Caudex CLI command reference' <<<"$reference"
+# shellcheck disable=SC2016 # Match literal completion output.
 grep -Fq '## `completion`' <<<"$reference"
 test ! -e "$temporary_directory/missing/caudex.sqlite"

@@ -47,8 +47,9 @@ async function instantiate(options: CreateCaudexOptions, error: InitializationEr
   const url = options.wasmUrl ? new URL(options.wasmUrl, import.meta.url) : new URL("../wasm/caudex.wasm", import.meta.url);
   if (url.protocol === "file:" && isNode()) {
     try {
-      const dynamicImport = new Function("specifier", "return import(specifier)") as (specifier: string) => Promise<{ readFile(url: URL): Promise<Uint8Array> }>;
-      const { readFile } = await dynamicImport("node:fs/promises");
+      // Keep the Node-only import opaque to browser bundlers.
+      const specifier: string = "node:fs/promises";
+      const { readFile } = await import(specifier) as { readFile(url: URL): Promise<Uint8Array> };
       const module = await WebAssembly.compile(await readFile(url) as BufferSource);
       return await WebAssembly.instantiate(module, {});
     } catch (cause) {

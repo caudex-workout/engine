@@ -420,8 +420,9 @@ pub const Adapter = opaque {
         };
         try self.persistManagedExercise(allocator, accepted.exercise);
         try self.insertCatalogReceipt(scope, command_metadata.command_id, exercise_id, payload);
+        const owned = try ownAcceptedCatalog(allocator, accepted);
         try self.execute("COMMIT");
-        return .{ .accepted = try ownAcceptedCatalog(allocator, accepted) };
+        return .{ .accepted = owned };
     }
 
     fn loadManagedExercise(self: *Adapter, allocator: std.mem.Allocator, scope: tracking.Id, exercise_id: []const u8) TrackingError!?tracking.ManagedExercise {
@@ -523,7 +524,9 @@ pub const Adapter = opaque {
         while (try statement.row()) {
             const id = try dupeColumn(allocator, statement.raw, 0);
             defer allocator.free(id);
-            try values.append(allocator, (try self.loadManagedExercise(allocator, query.host_scope_key, id)).?);
+            const exercise = (try self.loadManagedExercise(allocator, query.host_scope_key, id)) orelse
+                return error.InvalidData;
+            try values.append(allocator, exercise);
         }
         return .{ .found = try values.toOwnedSlice(allocator) };
     }
@@ -545,7 +548,9 @@ pub const Adapter = opaque {
         while (try statement.row()) {
             const id = try dupeColumn(allocator, statement.raw, 0);
             defer allocator.free(id);
-            try values.append(allocator, (try self.loadManagedExercise(allocator, query.host_scope_key, id)).?);
+            const exercise = (try self.loadManagedExercise(allocator, query.host_scope_key, id)) orelse
+                return error.InvalidData;
+            try values.append(allocator, exercise);
         }
         return .{ .found = try values.toOwnedSlice(allocator) };
     }
@@ -584,7 +589,8 @@ pub const Adapter = opaque {
         );
         defer query.finalize();
         if (!try query.row()) return error.InvalidData;
-        const current: u32 = @intCast(c.sqlite3_column_int(query.raw, 0));
+        const current = c.sqlite3_column_int64(query.raw, 0);
+        if (current < 0) return error.InvalidData;
         if (current > schema_version) return error.UnsupportedVersion;
         if (current == schema_version) return;
 
@@ -702,23 +708,25 @@ pub const Adapter = opaque {
             &statement,
             null,
         );
-        if (status != c.SQLITE_OK or statement == null) return mapStatus(status);
-        return .{ .raw = statement.? };
+        if (status != c.SQLITE_OK) return mapStatus(status);
+        return .{ .raw = statement orelse return error.OperationFailed };
     }
 };
 
 pub fn open(path: [:0]const u8, options: Options) OpenError!*Adapter {
+    const timeout = std.math.cast(c_int, options.busy_timeout_ms) orelse return error.OpenFailed;
     var database: ?*c.sqlite3 = null;
     var flags = c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_FULLMUTEX;
     if (options.create_if_missing) flags |= c.SQLITE_OPEN_CREATE;
     const status = c.sqlite3_open_v2(path.ptr, &database, flags, null);
-    if (status != c.SQLITE_OK or database == null) {
-        if (database) |db| _ = c.sqlite3_close(db);
+    const db = database orelse return mapOpenStatus(status);
+    if (status != c.SQLITE_OK) {
+        _ = c.sqlite3_close(db);
         return mapOpenStatus(status);
     }
-    const adapter: *Adapter = @ptrCast(database.?);
+    const adapter: *Adapter = @ptrCast(db);
     errdefer adapter.close();
-    if (c.sqlite3_busy_timeout(raw(adapter), @intCast(options.busy_timeout_ms)) !=
+    if (c.sqlite3_busy_timeout(raw(adapter), timeout) !=
         c.SQLITE_OK) return error.OpenFailed;
     adapter.migrate() catch |err| return mapMigrationError(err);
     return adapter;
@@ -1006,13 +1014,9 @@ fn listTrackedActiveWorkouts(
         if (matches.items.len < query.max_results)
             try matches.append(allocator, workout);
     }
-    if (total == 0) {
+    if (total <= 1) {
         matches.deinit(allocator);
-        return .none;
-    }
-    if (total == 1) {
-        matches.deinit(allocator);
-        return .{ .one = first.? };
+        return if (first) |workout| .{ .one = workout } else .none;
     }
     return .{ .ambiguous = try matches.toOwnedSlice(allocator) };
 }
@@ -1049,11 +1053,18 @@ fn listTrackedHistory(self: *Adapter, allocator: std.mem.Allocator, query: track
     errdefer values.deinit(allocator);
     while (try statement.row()) {
         const id = tracking.Id{ .bytes = try dupeColumn(allocator, statement.raw, 0) };
-        try values.append(allocator, (try loadTrackedWorkout(self, allocator, query.scope, id)).?);
+        const workout = (try loadTrackedWorkout(self, allocator, query.scope, id)) orelse
+            return error.InvalidData;
+        try values.append(allocator, workout);
     }
-    const workouts = try values.toOwnedSlice(allocator);
-    const next: ?tracking.HistoryCursor = if (workouts.len == query.max_results) .{ .completed_at = workouts[workouts.len - 1].completed_at.?, .workout_id = workouts[workouts.len - 1].id } else null;
-    return .{ .workouts = workouts, .next = next };
+    const next: ?tracking.HistoryCursor = if (values.items.len == query.max_results) blk: {
+        const last = values.items[values.items.len - 1];
+        break :blk .{
+            .completed_at = last.completed_at orelse return error.InvalidData,
+            .workout_id = last.id,
+        };
+    } else null;
+    return .{ .workouts = try values.toOwnedSlice(allocator), .next = next };
 }
 
 fn lastTrackedPerformance(self: *Adapter, allocator: std.mem.Allocator, query: tracking.LastPerformanceQuery) TrackingError!tracking.LastPerformanceResult {
@@ -1070,7 +1081,9 @@ fn lastTrackedPerformance(self: *Adapter, allocator: std.mem.Allocator, query: t
     try statement.bindText(3, query.exercise_id.bytes);
     if (!try statement.row()) return .{ .not_found = .{ .code = tracking.issue_codes.workout_not_found, .category = .not_found, .severity = .@"error", .message = "No completed performance matched the exercise." } };
     const id = tracking.Id{ .bytes = try dupeColumn(allocator, statement.raw, 0) };
-    return .{ .found = (try loadTrackedWorkout(self, allocator, query.scope, id)).? };
+    const workout = (try loadTrackedWorkout(self, allocator, query.scope, id)) orelse
+        return error.InvalidData;
+    return .{ .found = workout };
 }
 
 fn correctTrackedSet(self: *Adapter, allocator: std.mem.Allocator, command: tracking.CorrectSetCommand) TrackingError!tracking.CorrectionResult {
@@ -1093,8 +1106,9 @@ fn correctTrackedSet(self: *Adapter, allocator: std.mem.Allocator, command: trac
             return .{ .rejected = rejected.rejected };
         }
         const current = (try loadTrackedWorkout(self, allocator, command.scope, command.workout_id)) orelse return error.InvalidData;
+        const owned_id = try ownId(allocator, command.metadata.command_id);
         try self.execute("COMMIT");
-        return .{ .accepted = .{ .command_id = try ownId(allocator, command.metadata.command_id), .disposition = .replayed, .workout = current } };
+        return .{ .accepted = .{ .command_id = owned_id, .disposition = .replayed, .workout = current } };
     }
     if (try conflictingReceipt(self, allocator, command.scope, command.metadata.command_id)) |rejected| {
         try self.execute("ROLLBACK");
@@ -1159,8 +1173,9 @@ fn correctTrackedSet(self: *Adapter, allocator: std.mem.Allocator, command: trac
     try insert.bindText(5, payload);
     try insert.done();
     const corrected = (try loadTrackedWorkout(self, allocator, command.scope, command.workout_id)) orelse return error.InvalidData;
+    const owned_id = try ownId(allocator, command.metadata.command_id);
     try self.execute("COMMIT");
-    return .{ .accepted = .{ .command_id = try ownId(allocator, command.metadata.command_id), .disposition = .applied, .workout = corrected } };
+    return .{ .accepted = .{ .command_id = owned_id, .disposition = .applied, .workout = corrected } };
 }
 
 const ExerciseChange = union(enum) {
@@ -1698,10 +1713,11 @@ fn loadTrackedWorkout(
     };
     _ = tracking.Timestamp.parse(started_at.bytes) catch return error.InvalidData;
     const completed_bytes = column(statement.raw, 3);
-    const completed_at: ?tracking.Timestamp = if (completed_bytes) |value|
-        .{ .bytes = try allocator.dupe(u8, value) }
-    else
-        null;
+    const completed_at: ?tracking.Timestamp = if (completed_bytes) |value| blk: {
+        _ = tracking.Timestamp.parse(value) catch return error.InvalidData;
+        break :blk .{ .bytes = try allocator.dupe(u8, value) };
+    } else null;
+    if (status == .completed and completed_at == null) return error.InvalidData;
     const exercises = try loadTrackedExercises(self, allocator, scope, workout_id);
     const origin = try parseWorkoutOrigin(column(statement.raw, 4) orelse return error.InvalidData);
     const provenance: ?tracking.Provenance = if (column(statement.raw, 5) != null)
@@ -2066,7 +2082,8 @@ const Statement = struct {
         index: c_int,
         value: anytype,
     ) persistence.AdapterError!void {
-        const status = c.sqlite3_bind_int64(self.raw, index, @intCast(value));
+        const signed = std.math.cast(i64, value) orelse return error.InvalidData;
+        const status = c.sqlite3_bind_int64(self.raw, index, signed);
         if (status != c.SQLITE_OK) return mapStatus(status);
     }
 
@@ -2118,10 +2135,16 @@ fn loadProgramDefinitionCallback(context: *anyopaque, allocator: std.mem.Allocat
 fn putProgramDefinitionCallback(context: *anyopaque, allocator: std.mem.Allocator, record: persistence.ProgramDefinitionRecord) persistence.StateStoreError!persistence.ProgramDefinitionRecord {
     const self: *Adapter = @ptrCast(@alignCast(context));
     if (!validProgramDefinitionKey(record.key, record.definition)) return error.InvalidData;
+    return storeTransaction(persistence.ProgramDefinitionRecord, self, allocator, record, putProgramDefinition);
+}
+
+fn putProgramDefinition(
+    self: *Adapter,
+    allocator: std.mem.Allocator,
+    record: persistence.ProgramDefinitionRecord,
+) persistence.StateStoreError!persistence.ProgramDefinitionRecord {
     const payload = try encodeAlloc(allocator, record.definition);
     defer allocator.free(payload);
-    try self.execute("BEGIN IMMEDIATE");
-    errdefer self.execute("ROLLBACK") catch {};
     var existing = try self.prepare(
         \\SELECT 1 FROM program_definitions
         \\WHERE host_scope_key = ?1 AND definition_id = ?2 AND definition_version = ?3
@@ -2131,7 +2154,6 @@ fn putProgramDefinitionCallback(context: *anyopaque, allocator: std.mem.Allocato
     try existing.bindText(2, record.key.definition_id);
     try existing.bindText(3, record.key.definition_version);
     if (try existing.row()) {
-        try self.execute("ROLLBACK");
         return error.Conflict;
     }
     var statement = try self.prepare(
@@ -2146,8 +2168,7 @@ fn putProgramDefinitionCallback(context: *anyopaque, allocator: std.mem.Allocato
     try statement.bindText(4, record.definition.configurationFingerprint);
     try statement.bindText(5, payload);
     try statement.done();
-    try self.execute("COMMIT");
-    return (try loadProgramDefinitionCallback(context, allocator, record.key)) orelse error.InvalidData;
+    return (try loadProgramDefinitionCallback(self, allocator, record.key)) orelse error.InvalidData;
 }
 
 fn loadProgramInstanceCallback(context: *anyopaque, allocator: std.mem.Allocator, key: persistence.ProgramInstanceKey) persistence.CapabilityError!?persistence.ProgramInstanceRecord {
@@ -2195,9 +2216,14 @@ fn compareAndSetProgramInstanceCallback(context: *anyopaque, allocator: std.mem.
     if (change.record.planning_state) |state| if (state.revision > std.math.maxInt(i64)) return error.InvalidData;
     if (change.expected_revision) |revision| if (revision > std.math.maxInt(i64)) return error.InvalidData;
 
-    try self.execute("BEGIN IMMEDIATE");
-    errdefer self.execute("ROLLBACK") catch {};
+    return storeTransaction(persistence.ProgramInstanceRecord, self, allocator, change, compareAndSetProgramInstance);
+}
 
+fn compareAndSetProgramInstance(
+    self: *Adapter,
+    allocator: std.mem.Allocator,
+    change: persistence.CompareAndSetProgramInstance,
+) persistence.StateStoreError!persistence.ProgramInstanceRecord {
     var definition_query = try self.prepare(
         \\SELECT configuration_fingerprint FROM program_definitions
         \\WHERE host_scope_key = ?1 AND definition_id = ?2 AND definition_version = ?3
@@ -2219,7 +2245,6 @@ fn compareAndSetProgramInstanceCallback(context: *anyopaque, allocator: std.mem.
     const exists = try current_query.row();
     if (!exists) {
         if (change.expected_revision != null) {
-            try self.execute("ROLLBACK");
             return error.Conflict;
         }
     } else {
@@ -2233,8 +2258,7 @@ fn compareAndSetProgramInstanceCallback(context: *anyopaque, allocator: std.mem.
             return error.InvalidData
         else
             @intCast(c.sqlite3_column_int64(current_query.raw, 0));
-        if (change.expected_revision == null or change.expected_revision.? != actual) {
-            try self.execute("ROLLBACK");
+        if (change.expected_revision != actual) {
             return error.Conflict;
         }
     }
@@ -2264,8 +2288,7 @@ fn compareAndSetProgramInstanceCallback(context: *anyopaque, allocator: std.mem.
     try statement.bindText(7, instance_json);
     if (state_json) |payload| try statement.bindText(8, payload) else try statement.bindNull(8);
     try statement.done();
-    try self.execute("COMMIT");
-    return (try loadProgramInstanceCallback(context, allocator, change.record.key)) orelse error.InvalidData;
+    return (try loadProgramInstanceCallback(self, allocator, change.record.key)) orelse error.InvalidData;
 }
 
 fn loadProgramOccurrenceCallback(context: *anyopaque, allocator: std.mem.Allocator, key: persistence.ProgramOccurrenceKey) persistence.CapabilityError!?persistence.ProgramOccurrenceRecord {
@@ -2302,10 +2325,16 @@ fn appendProgramOccurrenceCallback(context: *anyopaque, allocator: std.mem.Alloc
     if (!validProgramOccurrenceRecord(record) or
         record.occurrence.beforeRevision > std.math.maxInt(i64) or
         record.occurrence.afterRevision > std.math.maxInt(i64)) return error.InvalidData;
+    return storeTransaction(persistence.ProgramOccurrenceRecord, self, allocator, record, appendProgramOccurrence);
+}
+
+fn appendProgramOccurrence(
+    self: *Adapter,
+    allocator: std.mem.Allocator,
+    record: persistence.ProgramOccurrenceRecord,
+) persistence.StateStoreError!persistence.ProgramOccurrenceRecord {
     const payload = try encodeAlloc(allocator, record.occurrence);
     defer allocator.free(payload);
-    try self.execute("BEGIN IMMEDIATE");
-    errdefer self.execute("ROLLBACK") catch {};
 
     var instance_query = try self.prepare(
         \\SELECT definition_id, definition_version, configuration_fingerprint
@@ -2331,7 +2360,6 @@ fn appendProgramOccurrenceCallback(context: *anyopaque, allocator: std.mem.Alloc
     try existing.bindText(2, record.key.instance_id);
     try existing.bindText(3, record.key.occurrence_id);
     if (try existing.row()) {
-        try self.execute("ROLLBACK");
         return error.Conflict;
     }
 
@@ -2348,8 +2376,7 @@ fn appendProgramOccurrenceCallback(context: *anyopaque, allocator: std.mem.Alloc
     try statement.bindInt(5, record.occurrence.afterRevision);
     try statement.bindText(6, payload);
     try statement.done();
-    try self.execute("COMMIT");
-    return (try loadProgramOccurrenceCallback(context, allocator, record.key)) orelse error.InvalidData;
+    return (try loadProgramOccurrenceCallback(self, allocator, record.key)) orelse error.InvalidData;
 }
 
 fn validProgramDefinitionKey(key: persistence.ProgramDefinitionKey, definition: persistence.canonical.ProgramDefinitionDocument) bool {
@@ -2410,18 +2437,52 @@ fn loadTemplateCallback(context: *anyopaque, allocator: std.mem.Allocator, key: 
     };
 }
 
+// Construct the caller-owned result before commit so allocation or decoding
+// failures cannot turn an accepted write into an apparent failure.
+fn storeTransaction(
+    comptime Record: type,
+    self: *Adapter,
+    allocator: std.mem.Allocator,
+    change: anytype,
+    comptime write: fn (*Adapter, std.mem.Allocator, @TypeOf(change)) persistence.StateStoreError!Record,
+) persistence.StateStoreError!Record {
+    try self.execute("BEGIN IMMEDIATE");
+    const result = write(self, allocator, change) catch |err| {
+        try rollbackIfActive(self);
+        return err;
+    };
+    self.execute("COMMIT") catch |err| {
+        try rollbackIfActive(self);
+        return err;
+    };
+    return result;
+}
+
+fn rollbackIfActive(self: *Adapter) persistence.AdapterError!void {
+    // SQLite can already have rolled back the transaction on a fatal error.
+    if (c.sqlite3_get_autocommit(raw(self)) == 0) try self.execute("ROLLBACK");
+}
+
 fn putTemplateCallback(context: *anyopaque, allocator: std.mem.Allocator, change: persistence.PutTemplate) persistence.StateStoreError!persistence.TemplateRecord {
     const self: *Adapter = @ptrCast(@alignCast(context));
-    try self.execute("BEGIN IMMEDIATE");
-    errdefer self.execute("ROLLBACK") catch {};
+    return storeTransaction(persistence.TemplateRecord, self, allocator, change, putTemplate);
+}
+
+fn putTemplate(
+    self: *Adapter,
+    allocator: std.mem.Allocator,
+    change: persistence.PutTemplate,
+) persistence.StateStoreError!persistence.TemplateRecord {
     var query = try self.prepare("SELECT revision FROM workout_templates WHERE host_scope_key = ?1 AND template_id = ?2");
     defer query.finalize();
     try query.bindText(1, change.record.host_scope_key);
     try query.bindText(2, change.record.template.id);
     const exists = try query.row();
-    const actual: ?u64 = if (exists) @intCast(c.sqlite3_column_int64(query.raw, 0)) else null;
+    const actual: ?u64 = if (exists)
+        std.math.cast(u64, c.sqlite3_column_int64(query.raw, 0)) orelse return error.InvalidData
+    else
+        null;
     if (actual != change.expected_revision) {
-        try self.execute("ROLLBACK");
         return error.Conflict;
     }
     const payload = try encodeAlloc(allocator, change.record.template);
@@ -2438,8 +2499,7 @@ fn putTemplateCallback(context: *anyopaque, allocator: std.mem.Allocator, change
     try statement.bindInt(3, change.record.template.revision);
     try statement.bindText(4, payload);
     try statement.done();
-    try self.execute("COMMIT");
-    return (try loadTemplateCallback(context, allocator, .{ .host_scope_key = change.record.host_scope_key, .template_id = change.record.template.id })).?;
+    return (try loadTemplateCallback(self, allocator, .{ .host_scope_key = change.record.host_scope_key, .template_id = change.record.template.id })) orelse return error.OperationFailed;
 }
 
 fn loadRecoveryCallback(context: *anyopaque, allocator: std.mem.Allocator, key: persistence.WorkflowRecoveryKey) persistence.CapabilityError!?persistence.WorkflowRecoveryRecord {
@@ -3547,13 +3607,17 @@ fn compareAndSetAthleteProfileCallback(
         !std.mem.eql(u8, change.next_profile.id, change.key.athlete_profile_id))
         return error.InvalidData;
 
-    try self.execute("BEGIN IMMEDIATE");
-    errdefer self.execute("ROLLBACK") catch {};
+    return storeTransaction(persistence.AthleteProfileRecord, self, allocator, change, compareAndSetAthleteProfile);
+}
 
-    const current = try loadAthleteProfileCallback(context, allocator, change.key);
+fn compareAndSetAthleteProfile(
+    self: *Adapter,
+    allocator: std.mem.Allocator,
+    change: persistence.CompareAndSetAthleteProfile,
+) persistence.StateStoreError!persistence.AthleteProfileRecord {
+    const current = try loadAthleteProfileCallback(self, allocator, change.key);
     const actual_revision = if (current) |record| record.profile.revision else null;
     if (actual_revision != change.expected_revision) {
-        self.execute("ROLLBACK") catch {};
         return error.Conflict;
     }
     const next_revision = nextAthleteProfileRevision(actual_revision) catch return error.InvalidData;
@@ -3580,9 +3644,8 @@ fn compareAndSetAthleteProfileCallback(
     try statement.bindInt(4, next_revision);
     try statement.bindText(5, &fingerprint);
     try statement.done();
-    try self.execute("COMMIT");
 
-    return (try loadAthleteProfileCallback(context, allocator, change.key)) orelse
+    return (try loadAthleteProfileCallback(self, allocator, change.key)) orelse
         return error.OperationFailed;
 }
 
@@ -3592,13 +3655,17 @@ fn compareAndSetStateCallback(
     change: persistence.CompareAndSetMethodologyState,
 ) persistence.StateStoreError!persistence.MethodologyStateRecord {
     const self: *Adapter = @ptrCast(@alignCast(context));
-    try self.execute("BEGIN IMMEDIATE");
-    errdefer self.execute("ROLLBACK") catch {};
+    return storeTransaction(persistence.MethodologyStateRecord, self, allocator, change, compareAndSetState);
+}
 
-    const current = try loadStateCallback(context, allocator, change.key);
+fn compareAndSetState(
+    self: *Adapter,
+    allocator: std.mem.Allocator,
+    change: persistence.CompareAndSetMethodologyState,
+) persistence.StateStoreError!persistence.MethodologyStateRecord {
+    const current = try loadStateCallback(self, allocator, change.key);
     const actual_revision = if (current) |record| record.revision else null;
     if (!optionalStringsEqual(actual_revision, change.expected_revision)) {
-        self.execute("ROLLBACK") catch {};
         return error.Conflict;
     }
     const next_revision = nextMethodologyStateRevision(actual_revision) catch
@@ -3626,7 +3693,6 @@ fn compareAndSetStateCallback(
     try statement.bindInt(6, next_revision);
     try statement.bindText(7, change.updated_at);
     try statement.done();
-    try self.execute("COMMIT");
 
     const revision = try std.fmt.allocPrint(allocator, "{d}", .{next_revision});
     return .{
@@ -3658,7 +3724,7 @@ fn nextMethodologyStateRevision(
     const revision_text = current_revision orelse return 1;
     const revision = std.fmt.parseInt(u64, revision_text, 10) catch
         return error.InvalidRevision;
-    return std.math.add(u64, revision, 1) catch error.RevisionOverflow;
+    return std.math.add(u64, revision, 1) catch return error.RevisionOverflow;
 }
 
 fn nextAthleteProfileRevision(current_revision: ?u64) error{RevisionOverflow}!u64 {
@@ -3701,7 +3767,7 @@ fn readStateRecord(
     key: persistence.MethodologyStateKey,
 ) persistence.CapabilityError!persistence.MethodologyStateRecord {
     const methodology_version = try dupeColumn(allocator, statement, 0);
-    const schema: u32 = @intCast(c.sqlite3_column_int(statement, 1));
+    const schema = std.math.cast(u32, c.sqlite3_column_int64(statement, 1)) orelse return error.InvalidData;
     const json = column(statement, 2) orelse return error.InvalidData;
     const state = std.json.parseFromSliceLeaky(
         persistence.canonical.MethodologyState,
@@ -3898,12 +3964,13 @@ fn requireExistingRegularPath(io: std.Io, path: []const u8) TransferError!void {
 fn copyToPath(source: *Adapter, io: std.Io, destination: [:0]const u8) TransferError!void {
     var target_raw: ?*c.sqlite3 = null;
     const status = c.sqlite3_open_v2(destination.ptr, &target_raw, c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_CREATE | c.SQLITE_OPEN_FULLMUTEX, null);
-    if (status != c.SQLITE_OK or target_raw == null) return mapTransferStatus(status);
-    defer _ = c.sqlite3_close(target_raw.?);
+    const target = target_raw orelse return mapTransferStatus(status);
+    defer _ = c.sqlite3_close(target);
+    if (status != c.SQLITE_OK) return mapTransferStatus(status);
     if (builtin.os.tag != .windows) {
         std.Io.Dir.cwd().setFilePermissions(io, destination, std.Io.File.Permissions.fromMode(0o600), .{ .follow_symlinks = false }) catch return error.OperationFailed;
     }
-    try copyRaw(target_raw.?, raw(source));
+    try copyRaw(target, raw(source));
 }
 
 fn copyDatabase(destination: *Adapter, source: *Adapter) TransferError!void {

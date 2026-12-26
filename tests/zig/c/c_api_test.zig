@@ -2,6 +2,13 @@ const std = @import("std");
 const caudex = @import("caudex");
 const c = @import("caudex_c_api");
 
+fn field(object: std.json.ObjectMap, name: []const u8) !std.json.Value {
+    return object.get(name) orelse {
+        std.debug.print("Missing result field '{s}'\n", .{name});
+        return error.MissingField;
+    };
+}
+
 fn compareAdaptive(runtime: *c.Runtime, allocator: std.mem.Allocator, operation: anytype) !std.json.Value {
     const payload = .{ .version = 1, .operation = operation };
     const bytes = try std.json.Stringify.valueAlloc(allocator, payload, .{});
@@ -32,7 +39,7 @@ fn compareAdaptive(runtime: *c.Runtime, allocator: std.mem.Allocator, operation:
     ));
     try std.testing.expectEqualStrings(direct, response);
     const decoded = try std.json.parseFromSliceLeaky(std.json.Value, allocator, response, .{});
-    return decoded.object.get("result").?;
+    return field(decoded.object, "result");
 }
 
 test "programming limits and warnings agree across direct execution and C ABI" {
@@ -41,9 +48,10 @@ test "programming limits and warnings agree across direct execution and C ABI" {
     var runtime: ?*c.Runtime = null;
     try std.testing.expectEqual(c.Status.ok, c.caudex_runtime_create(&runtime));
     defer c.caudex_runtime_destroy(runtime);
+    const handle = runtime orelse return error.MissingRuntime;
 
     for ([_][]const u8{ "9", "10", "11" }, 0..) |amount, index| {
-        const result = try compareAdaptive(runtime.?, arena.allocator(), .{ .check_bounds = .{
+        const result = try compareAdaptive(handle, arena.allocator(), .{ .check_bounds = .{
             .policy = .{ .max_repetitions = 10, .warn_repetitions = 9 },
             .exercises = .{.{
                 .exercise_id = "row",
@@ -56,17 +64,18 @@ test "programming limits and warnings agree across direct execution and C ABI" {
                 }},
             }},
         } });
-        const report = result.object.get("bounds").?.object;
-        try std.testing.expectEqual(index < 2, report.get("valid").?.bool);
-        const issues = report.get("diagnostics").?.array.items;
+        const report = (try field(result.object, "bounds")).object;
+        try std.testing.expectEqual(index < 2, (try field(report, "valid")).bool);
+        const issues = (try field(report, "diagnostics")).array.items;
         if (index == 0) {
             try std.testing.expectEqual(0, issues.len);
             continue;
         }
+        try std.testing.expect(issues.len > 0);
         const issue = issues[0].object;
-        try std.testing.expectEqualStrings(if (index == 1) "warning" else "hard", issue.get("severity").?.string);
-        try std.testing.expectEqualStrings(amount, issue.get("requested").?.string);
-        try std.testing.expectEqualStrings(if (index == 1) "9" else "10", issue.get("allowed").?.string);
+        try std.testing.expectEqualStrings(if (index == 1) "warning" else "hard", (try field(issue, "severity")).string);
+        try std.testing.expectEqualStrings(amount, (try field(issue, "requested")).string);
+        try std.testing.expectEqualStrings(if (index == 1) "9" else "10", (try field(issue, "allowed")).string);
     }
 }
 
@@ -77,6 +86,7 @@ test "adaptive volume agrees byte for byte across direct execution and C ABI" {
     var runtime: ?*c.Runtime = null;
     try std.testing.expectEqual(c.Status.ok, c.caudex_runtime_create(&runtime));
     defer c.caudex_runtime_destroy(runtime);
+    const handle = runtime orelse return error.MissingRuntime;
     const bytes = try std.Io.Dir.cwd().readFileAlloc(
         std.testing.io,
         "examples/browser/adaptive.json",
@@ -84,23 +94,24 @@ test "adaptive volume agrees byte for byte across direct execution and C ABI" {
         .limited(1024 * 1024),
     );
     const sample = try std.json.parseFromSliceLeaky(std.json.Value, allocator, bytes, .{});
-    const inputs = sample.object.get("evaluate").?;
-    const evaluation = try compareAdaptive(runtime.?, allocator, .{ .evaluate = inputs });
-    const proposal = evaluation.object.get("proposal").?;
-    try std.testing.expectEqualStrings("increase", proposal.object.get("decision").?.string);
-    try std.testing.expectEqual(@as(i64, 1_000_000), proposal.object.get("effective_delta").?.integer);
-    const evidence = proposal.object.get("evidence").?.object;
-    const masks = evidence.get("active_reports").?.array.items;
+    const inputs = try field(sample.object, "evaluate");
+    const evaluation = try compareAdaptive(handle, allocator, .{ .evaluate = inputs });
+    const proposal = try field(evaluation.object, "proposal");
+    try std.testing.expectEqualStrings("increase", (try field(proposal.object, "decision")).string);
+    try std.testing.expectEqual(@as(i64, 1_000_000), (try field(proposal.object, "effective_delta")).integer);
+    const evidence = (try field(proposal.object, "evidence")).object;
+    const masks = (try field(evidence, "active_reports")).array.items;
+    try std.testing.expect(masks.len >= 2);
     try std.testing.expectEqual(@as(i64, 3), masks[0].integer);
     try std.testing.expectEqual(@as(i64, 3), masks[1].integer);
-    try std.testing.expectEqual(@as(i64, 2), evidence.get("favorable_run").?.integer);
-    const accepted = try compareAdaptive(runtime.?, allocator, .{ .resolve = .{
+    try std.testing.expectEqual(@as(i64, 2), (try field(evidence, "favorable_run")).integer);
+    const accepted = try compareAdaptive(handle, allocator, .{ .resolve = .{
         .inputs = inputs,
         .proposal = proposal,
         .choice = .{ .action = "accept" },
     } });
-    const state = accepted.object.get("accepted").?;
-    const rejected = try compareAdaptive(runtime.?, allocator, .{ .resolve = .{
+    const state = try field(accepted.object, "accepted");
+    const rejected = try compareAdaptive(handle, allocator, .{ .resolve = .{
         .inputs = inputs,
         .proposal = proposal,
         .choice = .{ .action = "reject" },
@@ -108,28 +119,29 @@ test "adaptive volume agrees byte for byte across direct execution and C ABI" {
     try std.testing.expect(rejected.object.contains("accepted"));
     var current = inputs;
     try current.object.put(allocator, "state", state);
-    const stale = try compareAdaptive(runtime.?, allocator, .{ .resolve = .{
+    const stale = try compareAdaptive(handle, allocator, .{ .resolve = .{
         .inputs = current,
         .proposal = proposal,
         .choice = .{ .action = "accept" },
     } });
-    try std.testing.expectEqualStrings("StaleProposal", stale.object.get("invalid").?.string);
-    var compose = sample.object.get("compose").?;
-    const observed = try compareAdaptive(runtime.?, allocator, .{ .observe = compose.object.get("snapshot").? });
+    try std.testing.expectEqualStrings("StaleProposal", (try field(stale.object, "invalid")).string);
+    var compose = try field(sample.object, "compose");
+    const observed = try compareAdaptive(handle, allocator, .{ .observe = try field(compose.object, "snapshot") });
     try std.testing.expect(observed.object.contains("observed"));
-    const choices = [_]std.json.Value{ state, rejected.object.get("accepted").? };
+    const choices = [_]std.json.Value{ state, try field(rejected.object, "accepted") };
     for (choices, [_]i64{ 4, 3 }) |choice, expected| {
         var states = std.json.Array.init(allocator);
         try states.append(choice);
         try compose.object.put(allocator, "accepted", .{ .array = states });
-        const result = try compareAdaptive(runtime.?, allocator, .{ .compose = compose });
-        const session = result.object.get("session").?.object;
-        const realization = session.get("realization").?.object;
-        try std.testing.expectEqual((expected + 3) * 1_000_000, realization.get("achieved_credit").?.integer);
-        const exercises = session.get("prescription").?.object.get("exercises").?.array.items;
+        const result = try compareAdaptive(handle, allocator, .{ .compose = compose });
+        const session = (try field(result.object, "session")).object;
+        const realization = (try field(session, "realization")).object;
+        try std.testing.expectEqual((expected + 3) * 1_000_000, (try field(realization, "achieved_credit")).integer);
+        const prescription = (try field(session, "prescription")).object;
+        const exercises = (try field(prescription, "exercises")).array.items;
         for (exercises) |exercise| {
-            if (!std.mem.eql(u8, exercise.object.get("exerciseId").?.string, "fly")) continue;
-            try std.testing.expectEqual(@as(usize, @intCast(expected)), exercise.object.get("sets").?.array.items.len);
+            if (!std.mem.eql(u8, (try field(exercise.object, "exerciseId")).string, "fly")) continue;
+            try std.testing.expectEqual(@as(usize, @intCast(expected)), (try field(exercise.object, "sets")).array.items.len);
             break;
         } else return error.MissingAccessory;
     }

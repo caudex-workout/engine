@@ -299,7 +299,7 @@ pub const Timestamp = struct {
         // Fractional seconds are preserved, but accepting arbitrary precision
         // would permit unbounded validation and copied output at every public
         // boundary.
-        if (bytes.len > 64 or !isValidRfc3339(bytes)) {
+        if (parseSeconds(bytes) == null) {
             return error.InvalidTimestamp;
         }
         return .{ .bytes = bytes };
@@ -316,67 +316,47 @@ pub const Timestamp = struct {
     /// Fractional seconds are deliberately truncated because v0 recency helpers
     /// report whole elapsed seconds.
     pub fn unixSeconds(self: Timestamp) i64 {
-        const year: i64 = parseFixedDigits(self.bytes[0..4]).?;
-        const month: i64 = parseFixedDigits(self.bytes[5..7]).?;
-        const day: i64 = parseFixedDigits(self.bytes[8..10]).?;
-        const hour: i64 = parseFixedDigits(self.bytes[11..13]).?;
-        const minute: i64 = parseFixedDigits(self.bytes[14..16]).?;
-        const second: i64 = parseFixedDigits(self.bytes[17..19]).?;
-
-        var zone_index: usize = 19;
-        if (self.bytes[zone_index] == '.') {
-            zone_index += 1;
-            while (std.ascii.isDigit(self.bytes[zone_index])) : (zone_index += 1) {}
-        }
-        var offset_seconds: i64 = 0;
-        if (self.bytes[zone_index] != 'Z') {
-            const offset_hours: i64 =
-                parseFixedDigits(self.bytes[zone_index + 1 .. zone_index + 3]).?;
-            const offset_minutes: i64 =
-                parseFixedDigits(self.bytes[zone_index + 4 .. zone_index + 6]).?;
-            offset_seconds = (offset_hours * 60 + offset_minutes) * 60;
-            if (self.bytes[zone_index] == '-') offset_seconds = -offset_seconds;
-        }
-
-        return daysFromCivil(year, month, day) * 86_400 +
-            hour * 3_600 +
-            minute * 60 +
-            second -
-            offset_seconds;
+        // Timestamp.parse establishes this invariant. Borrowers must not mutate
+        // the validated bytes during the timestamp's lifetime.
+        return parseSeconds(self.bytes) orelse @panic("invalidated Timestamp");
     }
 
-    fn isValidRfc3339(bytes: []const u8) bool {
-        if (bytes.len < 20) return false;
+    fn parseSeconds(bytes: []const u8) ?i64 {
+        if (bytes.len < 20 or bytes.len > 64) return null;
         if (bytes[4] != '-' or bytes[7] != '-' or bytes[10] != 'T' or
             bytes[13] != ':' or bytes[16] != ':')
         {
-            return false;
+            return null;
         }
-        const year = parseFixedDigits(bytes[0..4]) orelse return false;
-        const month = parseFixedDigits(bytes[5..7]) orelse return false;
-        const day = parseFixedDigits(bytes[8..10]) orelse return false;
-        const hour = parseFixedDigits(bytes[11..13]) orelse return false;
-        const minute = parseFixedDigits(bytes[14..16]) orelse return false;
-        const second = parseFixedDigits(bytes[17..19]) orelse return false;
+        const year = parseFixedDigits(bytes[0..4]) orelse return null;
+        const month = parseFixedDigits(bytes[5..7]) orelse return null;
+        const day = parseFixedDigits(bytes[8..10]) orelse return null;
+        const hour = parseFixedDigits(bytes[11..13]) orelse return null;
+        const minute = parseFixedDigits(bytes[14..16]) orelse return null;
+        const second = parseFixedDigits(bytes[17..19]) orelse return null;
         if (month < 1 or month > 12 or hour > 23 or minute > 59 or second > 59) {
-            return false;
+            return null;
         }
-        if (day < 1 or day > daysInMonth(year, month)) return false;
+        if (day < 1 or day > daysInMonth(year, month)) return null;
 
         var index: usize = 19;
         if (index < bytes.len and bytes[index] == '.') {
             index += 1;
             const fraction_start = index;
             while (index < bytes.len and std.ascii.isDigit(bytes[index])) : (index += 1) {}
-            if (index == fraction_start) return false;
+            if (index == fraction_start) return null;
         }
-        if (index >= bytes.len) return false;
-        if (bytes[index] == 'Z') return index + 1 == bytes.len;
-        if (bytes[index] != '+' and bytes[index] != '-') return false;
-        if (index + 6 != bytes.len or bytes[index + 3] != ':') return false;
-        const offset_hour = parseFixedDigits(bytes[index + 1 .. index + 3]) orelse return false;
-        const offset_minute = parseFixedDigits(bytes[index + 4 .. index + 6]) orelse return false;
-        return offset_hour <= 23 and offset_minute <= 59;
+        if (index >= bytes.len) return null;
+        const local = daysFromCivil(year, month, day) * 86_400 +
+            @as(i64, hour) * 3_600 + @as(i64, minute) * 60 + second;
+        if (bytes[index] == 'Z') return if (index + 1 == bytes.len) local else null;
+        if (bytes[index] != '+' and bytes[index] != '-') return null;
+        if (index + 6 != bytes.len or bytes[index + 3] != ':') return null;
+        const offset_hour = parseFixedDigits(bytes[index + 1 .. index + 3]) orelse return null;
+        const offset_minute = parseFixedDigits(bytes[index + 4 .. index + 6]) orelse return null;
+        if (offset_hour > 23 or offset_minute > 59) return null;
+        const offset = (@as(i64, offset_hour) * 60 + offset_minute) * 60;
+        return if (bytes[index] == '-') local + offset else local - offset;
     }
 
     fn parseFixedDigits(bytes: []const u8) ?u16 {
@@ -507,6 +487,12 @@ test "timestamp is explicit and round-trips" {
         (try Timestamp.parse("2026-07-25T18:00:00Z")).unixSeconds(),
         timestamp.unixSeconds(),
     );
+    try std.testing.expectEqual(
+        @as(i64, -1),
+        (try Timestamp.parse("1970-01-01T00:59:59.999+01:00")).unixSeconds(),
+    );
+    try std.testing.expectError(error.InvalidTimestamp, Timestamp.parse("1970-01-01T00:00:00+24:00"));
+    try std.testing.expectError(error.InvalidTimestamp, Timestamp.parse("1970-01-01T00:00:00.9"));
     try std.testing.expectEqual(@as(usize, 64), (try Timestamp.parse(
         "2026-07-25T14:00:00.1234567890123456789012345678901234567890123Z",
     )).bytes.len);

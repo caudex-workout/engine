@@ -23,11 +23,13 @@ jobs:
         with:
           version: 0.16.0
       - name: Run curated mutation suite
+        env:
+          MUTATION_ID: ${{ inputs.mutation_id }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -n '${{ inputs.mutation_id }}' ]]; then
-            zig build mutation-test -- --id '${{ inputs.mutation_id }}'
+          if [[ -n "$MUTATION_ID" ]]; then
+            zig build mutation-test -- --id "$MUTATION_ID"
           else
             zig build mutation-test
           fi

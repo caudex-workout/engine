@@ -96,7 +96,7 @@ test "find a lift, start a saved template, log a record and inspect its plates" 
             .sets = &.{.{ .target_metrics = &performance(kg(60)) }},
         }},
     };
-    const selected = (try log.selectTemplate(&.{saved}, id("lower"))).?;
+    const selected = (try log.selectTemplate(&.{saved}, id("lower"))) orelse return error.MissingTemplate;
     var members: [1]tracking.ExerciseMembership = undefined;
     var sets: [1]tracking.TrackedSet = undefined;
     var prescribed: [1]tracking.PrescribedExercise = undefined;
@@ -121,9 +121,9 @@ test "find a lift, start a saved template, log a record and inspect its plates" 
     // Replace the saved revision. Keep borrowed data for the old one alive.
     saved.revision += 1;
     saved.exercises = &.{};
-    const latest = (try log.selectTemplate(&.{ selected, saved }, selected.id)).?;
+    const latest = (try log.selectTemplate(&.{ selected, saved }, selected.id)) orelse return error.MissingTemplate;
     try equal(4, latest.revision);
-    try equal(3, active.provenance.?.template.template_revision);
+    try equal(3, (active.provenance orelse return error.MissingProvenance).template.template_revision);
     const member = active.exercises[0];
     const set = member.sets[0];
     const stock = inventory.Inventory{ .semantics = .total, .equipment = .{ .barbell = .{
@@ -163,7 +163,7 @@ test "find a lift, start a saved template, log a record and inspect its plates" 
         .expected_revision = noted.revision,
         .completed_at = today,
     } }, &issues)).accepted.workout;
-    try std.testing.expectEqualStrings("Pause at depth", finished.prescription[0].notes.?);
+    try std.testing.expectEqualStrings("Pause at depth", finished.prescription[0].notes orelse return error.MissingPrescriptionNotes);
 
     const exercise = caudex.training.Exercise{ .id = exercise_id };
     var exercises: [2]caudex.training.CompletedExercise = undefined;
@@ -178,17 +178,18 @@ test "find a lift, start a saved template, log a record and inspect its plates" 
             &issues,
         )).accepted;
     }
-    try std.testing.expectEqualStrings("Paused all five", history[1].exercises[0].notes.?);
+    try std.testing.expectEqualStrings("Paused all five", history[1].exercises[0].notes orelse return error.MissingExerciseNotes);
     const request = analytics.Request{
         .history = .{ .workouts = &history },
         .exercise = exercise,
         .window = .{ .start = yesterday.unixSeconds(), .end = today.unixSeconds() + 1 },
     };
     var rows: [2]analytics.Row = undefined;
-    const best = (try log.records(std.testing.allocator, request, .{}, &rows)).summary.best_load.?;
+    const best = (try log.records(std.testing.allocator, request, .{}, &rows)).summary.best_load orelse return error.MissingBestLoad;
     const direct = try analytics.query(std.testing.allocator, request, .{}, &rows);
-    try std.testing.expectEqualDeep(direct.summary.best_load.?, best);
-    try equal(60_000, best.load_grams.?);
-    try std.testing.expectEqualStrings(set.id.bytes, best.source.set_id.?);
-    try expect(rows[0].load_grams.? < best.load_grams.?);
+    try std.testing.expectEqualDeep(direct.summary.best_load orelse return error.MissingBestLoad, best);
+    const best_grams = best.load_grams orelse return error.MissingLoad;
+    try equal(60_000, best_grams);
+    try std.testing.expectEqualStrings(set.id.bytes, best.source.set_id orelse return error.MissingSetId);
+    try expect((rows[0].load_grams orelse return error.MissingLoad) < best_grams);
 }

@@ -150,7 +150,7 @@ test "specialization keeps the same primary lift through its scheduled deload" {
         const session = try compose(&arena, prepared);
         if (i % block.roles.len == 0) {
             const deload = i == 3 * block.roles.len;
-            const phase = session.plan.origin.phase.?;
+            const phase = session.plan.origin.phase orelse return error.TestExpectedNonNull;
             try t.expectEqual(deload, phase.phase == .deload);
             if (deload) try t.expectEqual(.scheduled, phase.source);
             for (session.plan.slots, session.prescription.exercises) |slot, exercise| {
@@ -161,7 +161,7 @@ test "specialization keeps the same primary lift through its scheduled deload" {
                 break;
             } else return error.MissingPrimaryLift;
         }
-        saved.state = lifecycle.acceptAdvancement(saved.state, prepared.on_completion).?;
+        saved.state = lifecycle.acceptAdvancement(saved.state, prepared.on_completion) orelse return error.TestExpectedNonNull;
     }
 }
 
@@ -257,7 +257,7 @@ test "feedback preset uses host-accepted volume without changing its stored targ
     defer arena.deinit();
     const saved = try instantiate(&arena, try example(&arena, .{ .id = .adaptive_hypertrophy }));
     var prepared = try prepare(&arena, saved, &.{});
-    const baseline = (try compose(&arena, prepared)).realization.?;
+    const baseline = (try compose(&arena, prepared)).realization orelse return error.TestExpectedNonNull;
     const original = prepared.compose.snapshot.targets[0];
     const delta = @import("../volume.zig").units_per_set;
     var target = original;
@@ -278,7 +278,7 @@ test "feedback preset uses host-accepted volume without changing its stored targ
         .effective_window = 0,
         .expires_after_window = null,
     }};
-    const adjusted = (try compose(&arena, prepared)).realization.?;
+    const adjusted = (try compose(&arena, prepared)).realization orelse return error.TestExpectedNonNull;
     try t.expectEqual(baseline.actual_sets + 1, adjusted.actual_sets);
     const replay = try prepare(&arena, saved, &.{});
     try t.expectEqual(original.preferred_minimum, replay.compose.snapshot.targets[0].preferred_minimum);

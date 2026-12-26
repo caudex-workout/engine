@@ -163,7 +163,11 @@ fn prescribe(
     explanations: []const @import("canonical.zig").Explanation,
     parent: ?u16,
 ) void {
-    const method = exercise.programming.?.progression;
+    const programming = exercise.programming orelse {
+        b.truncated = true;
+        return;
+    };
+    const method = programming.progression;
     const p = Policy{ .id = method.id, .version = method.configVersion, .method_version = method.version };
     var node = Node{
         .stage = .proposal,
@@ -295,7 +299,10 @@ pub fn session(
         }
     }
     for (s.plan.slots, s.prescription.recommendation.exercises) |slot, exercise| {
-        const entry = input.snapshot.catalog.find(slot.exercise_id).?;
+        const entry = input.snapshot.catalog.find(slot.exercise_id) orelse {
+            b.truncated = true;
+            continue;
+        };
         var parent = phase;
         var muscle: ?[]const u8 = null;
         for (facts.volume.muscles, 0..) |row, i| {
@@ -319,8 +326,9 @@ pub fn session(
                 }
             }
         }
-        const ranking = if (slot.selection_source == .optimized and s.plan.planner.ranker != null)
-            policy(s.plan.planner.ranker.?.id.bytes, s.plan.planner.ranker.?.version)
+        const ranker = if (slot.selection_source == .optimized) s.plan.planner.ranker else null;
+        const ranking = if (ranker) |ref|
+            policy(ref.id.bytes, ref.version)
         else
             planner;
         const selected = b.add(.{

@@ -3,9 +3,14 @@ name: Workflow security review
 on:
   workflow_dispatch:
   pull_request:
-    paths:
-      - ".github/workflows/**"
-      - "tools/repo/validate-repository.mjs"
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 5 * * 2"
+
+concurrency:
+  group: analysis-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -27,25 +32,184 @@ jobs:
           package-manager-cache: false
       - name: Validate immutable action pins and schemas
         run: node tools/repo/validate-repository.mjs
-      - name: Run actionlint when installed by the runner image
+      - run: bash tools/analysis/install.sh actionlint zizmor
+      - run: sudo apt-get update && sudo apt-get install -y cppcheck shellcheck clang
+      - run: zizmor --offline --format sarif .github/workflows > zizmor.sarif
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: analysis-zizmor
+          path: zizmor.sarif
+          if-no-files-found: error
+          retention-days: 7
+      - run: bash tools/analysis/native.sh
+
+  scan:
+    name: Scan (${{ matrix.tool }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [semgrep, zwanzig, osv, gitleaks]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ matrix.tool == 'gitleaks' && '0' || '1' }}
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Run Semgrep CE and rule tests
+        if: matrix.tool == 'semgrep'
+        env:
+          SEMGREP_IMAGE: semgrep/semgrep:1.136.0@sha256:cda1b566fafbf6010a02a3ea1d265b1c8eba4380e489a13891a102243d81ca6f
+        run: node tools/analysis/semgrep.mjs
+      - if: matrix.tool == 'zwanzig'
+        uses: mlugg/setup-zig@272b55e6c4fcef353f6d923050ff32f018636378 # node24 runtime update
+        with:
+          version: 0.16.0
+          use-cache: false
+      - if: matrix.tool == 'zwanzig'
+        run: bash tools/analysis/install.sh zwanzig
+      - if: matrix.tool == 'zwanzig'
+        run: node tools/analysis/zwanzig.mjs
+      - if: matrix.tool == 'osv'
+        run: bash tools/analysis/install.sh osv-scanner
+      - if: matrix.tool == 'osv'
+        run: bash tools/analysis/dependencies.sh
+      - if: matrix.tool == 'gitleaks'
+        run: bash tools/analysis/install.sh gitleaks
+      - if: matrix.tool == 'gitleaks'
+        run: gitleaks git --redact --exit-code 3 --log-opts=--all
+      - name: Retain completed reports even for failing gates
+        if: "!cancelled() && matrix.tool != 'gitleaks'"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: analysis-${{ matrix.tool }}
+          path: ${{ matrix.tool }}.sarif
+          if-no-files-found: error
+          retention-days: 7
+
+  upload:
+    if: "!cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !github.event.repository.private"
+    needs: [scan, workflow-review]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: analysis-*
+          path: reports
+          merge-multiple: true
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: reports
+
+  codeql:
+    if: "!github.event.repository.private"
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript, c-cpp]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
+
+  sqlite:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y cppcheck clang
+      - run: bash tools/analysis/install.sh grype
+      - name: Check upstream advisories by SQLite version
         run: |
-          if command -v actionlint >/dev/null 2>&1; then
-            actionlint
-          else
-            echo 'actionlint is not installed on this runner; run actionlint locally or add it to the maintainer tool image.'
-          fi
-      - name: Run zizmor when installed by the runner image
+          set -euo pipefail
+          version=$(awk '$1 == "#define" && $2 == "SQLITE_VERSION" {gsub(/"/, "", $3); print $3}' vendor/sqlite/sqlite3.h)
+          [[ $version =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          grype db update
+          grype "cpe:2.3:a:sqlite:sqlite:$version:*:*:*:*:*:*:*" -o json > sqlite-grype.json
+          node -e 'const report = require("./sqlite-grype.json"); for (const {vulnerability: v} of report.matches) console.log(v.id, v.severity, v.dataSource)'
+      - name: Review upstream amalgamation with bundled build flags
         run: |
-          if command -v zizmor >/dev/null 2>&1; then
-            zizmor .github/workflows
-          else
-            echo 'zizmor is not installed on this runner; run zizmor locally or add it to the maintainer tool image.'
-          fi
-      - name: Write summary
-        if: always()
-        run: |
-          {
-            echo '### Workflow security review'
-            echo '- Immutable action pins and repository-owned schema checks are required.'
-            echo '- actionlint and zizmor are optional local/release-tool checks until installed in the maintainer image.'
-          } >> "$GITHUB_STEP_SUMMARY"
+          flags=(-DSQLITE_THREADSAFE=1 -DSQLITE_ENABLE_API_ARMOR -DSQLITE_DEFAULT_DEFENSIVE -DSQLITE_TRUSTED_SCHEMA=0)
+          cppcheck --enable=warning,performance,portability "${flags[@]}" vendor/sqlite/sqlite3.c 2> cppcheck.log
+          clang --analyze "${flags[@]}" -Xanalyzer -analyzer-output=text vendor/sqlite/sqlite3.c 2> clang.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: "!cancelled()"
+        with:
+          name: upstream-sqlite
+          path: |
+            clang.log
+            cppcheck.log
+            sqlite-grype.json
+          if-no-files-found: error
+
+  posture:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash tools/analysis/install.sh scorecard
+      - name: Inspect repository posture
+        env:
+          GITHUB_AUTH_TOKEN: ${{ github.token }}
+        run: scorecard --repo="github.com/$GITHUB_REPOSITORY" --format=json --show-details > scorecard.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: "!cancelled()"
+        with:
+          name: scorecard
+          path: scorecard.json
+          if-no-files-found: error
+
+  sonar:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !github.event.repository.private && vars.SONAR_ORGANIZATION != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: https://sonarcloud.io
+        with:
+          args: >-
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}

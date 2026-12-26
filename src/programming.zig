@@ -418,8 +418,10 @@ fn validateRequest(request: RecommendationRequest) Error!void {
     var issue_storage: [64]training.ValidationIssue = undefined;
     const issues = training.validate(request.catalog, request.history, &issue_storage) catch return error.OutputLimitReached;
     if (issues.len != 0) return error.InvalidProgressionConfig;
+    const as_of = primitives.Timestamp.parse(request.as_of.bytes) catch return error.InvalidProgressionConfig;
     for (request.history.workouts) |workout| {
-        if (workout.completed_at.unixSeconds() > request.as_of.unixSeconds()) return error.InvalidProgressionConfig;
+        const completed = primitives.Timestamp.parse(workout.completed_at.bytes) catch return error.InvalidProgressionConfig;
+        if (completed.unixSeconds() > as_of.unixSeconds()) return error.InvalidProgressionConfig;
     }
     for (request.slots, 0..) |slot, index| {
         for (request.slots[0..index]) |prior| {
@@ -472,7 +474,7 @@ fn recommendRpe(allocator: std.mem.Allocator, request: RecommendationRequest, sl
     const backoff = if (constraint) |grid| blk: {
         const realized = rpe.recommendBackoffsWithEquipment(value.config, top, grid) catch |err| return policyError(err);
         const decisions = try allocator.alloc(equipment.Decision, @as(usize, realized.prescription.set_count) + 1);
-        decisions[0] = top_result.?.decision;
+        decisions[0] = (top_result orelse return error.InvalidProgressionConfig).decision;
         @memset(decisions[1..], realized.decision);
         loads.* = decisions;
         break :blk realized.prescription;
@@ -801,8 +803,7 @@ test "planned recommendation resolves fixed work through shared planner before p
     defer loaded.deinit();
     try std.testing.expectEqualStrings("42", loaded.recommendation.exercises[0].sets[0].targetMetrics[0].value.amount);
     try std.testing.expectEqual(.rounded, loaded.loads[0][0].reason);
-    const bounds = @import("bounds.zig");
-    const report = try bounds.realized(loaded.arena.allocator(), .{ .jumps = &.{.{ .exercise_id = "bench-press", .baseline = .{ .amount = "40", .unit = "lb" }, .maximum_increase = .{ .amount = "1.999", .unit = "lb" } }} }, loaded.recommendation.exercises);
+    const report = try limits.realized(loaded.arena.allocator(), .{ .jumps = &.{.{ .exercise_id = "bench-press", .baseline = .{ .amount = "40", .unit = "lb" }, .maximum_increase = .{ .amount = "1.999", .unit = "lb" } }} }, loaded.recommendation.exercises);
     try std.testing.expect(!report.valid);
     try std.testing.expectEqual(.load_jump, report.diagnostics[0].code);
     try std.testing.expectEqualStrings("41.999", report.diagnostics[0].allowed);

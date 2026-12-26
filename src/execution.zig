@@ -364,13 +364,15 @@ fn schedule(steps: []Step, members: []const c.ExerciseRecommendation, options: O
 }
 
 fn attempt(a: std.mem.Allocator, source: c.SessionRecommendation, options: Options, extras: bool, ramps: bool) !Plan {
-    const offset: usize = @intFromBool(extras and options.mobility != null);
+    const mobility = if (extras) options.mobility else null;
+    const cooldown = if (extras) options.cooldown else null;
+    const offset: usize = @intFromBool(mobility != null);
     const n = source.exercises.len;
-    const members = try a.alloc(c.ExerciseRecommendation, offset + n + @as(usize, @intFromBool(extras and options.cooldown != null)));
+    const members = try a.alloc(c.ExerciseRecommendation, offset + n + @as(usize, @intFromBool(cooldown != null)));
     var order = Order{};
-    if (offset != 0) {
-        members[0] = try accessory(a, options.mobility.?, "mobility");
-        try order.add(0, 0, options.mobility.?.seconds, null, 0);
+    if (mobility) |extra| {
+        members[0] = try accessory(a, extra, "mobility");
+        try order.add(0, 0, extra.seconds, null, 0);
     }
     const grids = try equipment.read(a, source);
     var selections = [_]Ramps{.{ null, null }} ** max_exercises;
@@ -400,9 +402,9 @@ fn attempt(a: std.mem.Allocator, source: c.SessionRecommendation, options: Optio
         try order.block(members, options, offset, i, accepted);
         i += if (accepted) |g| g.count else @as(usize, 1);
     }
-    if (members.len > offset + n) {
-        members[offset + n] = try accessory(a, options.cooldown.?, "cooldown");
-        try order.add(offset + n, 0, options.cooldown.?.seconds, null, 0);
+    if (cooldown) |extra| {
+        members[offset + n] = try accessory(a, extra, "cooldown");
+        try order.add(offset + n, 0, extra.seconds, null, 0);
     }
     const steps = try a.dupe(Step, order.steps[0..order.len]);
     for (steps) |*step| {

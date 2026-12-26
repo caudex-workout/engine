@@ -1,5 +1,6 @@
 //! One exercise lane. A host supplies accepted state and an optional set ceiling.
 //! No technique segment is a separate working set or progression observation.
+const primitives = @import("../primitives.zig");
 const guard = @import("evidence.zig");
 const std = @import("std");
 const canonical = @import("../canonical.zig");
@@ -251,8 +252,8 @@ fn loadCode(config: Config) []const u8 {
 }
 
 fn prescribedLoad(config: Config, data: StateData, index: usize) !u64 {
-    const step = try mass(config.loadIncrement.?);
-    const load = try mass(data.load.?);
+    const step = try mass(config.loadIncrement orelse return error.InvalidLoad);
+    const load = try mass(data.load orelse return error.InvalidLoad);
     if (usesReference(config)) return rounded(load, config.loadPercentage, 100, step);
     const top = try rounded(load, 1, 1, step);
     if (index > 0 and isTopBackoff(config)) return rounded(top, config.backoffPercentage, 100, step);
@@ -276,7 +277,7 @@ pub const EquipmentRecommendation = struct {
 
 /// The lane stores thousandths. Preserve finer percentages through the
 /// equipment query, then require the realized load to round-trip in state.
-fn request(amount: u64, percent: u8, unit: @import("../primitives.zig").Unit) training.Measurement {
+fn request(amount: u64, percent: u8, unit: primitives.Unit) training.Measurement {
     return .{ .value = .{ .mantissa = @intCast(amount * percent), .scale = 5 }, .unit = unit };
 }
 
@@ -298,7 +299,7 @@ const Targets = struct {
 fn resolveTargets(config: Config, count: u8, amount: u64, equipment: equipment_module.Constraint) !Targets {
     if ((config.mode == .assisted) != (equipment.inventory.semantics == .assistance))
         return error.InvalidInventory;
-    const unit = (try load_math.parseMeasurement(initial(config).?)).unit;
+    const unit = (try load_math.parseMeasurement(initial(config) orelse return error.InvalidLoad)).unit;
     const top = try equipment.resolve(request(amount, if (usesReference(config)) config.loadPercentage else 100, unit));
     const actual = try realized(top, config.mode);
     var result = Targets{ .top = top, .backoff = null };
@@ -337,7 +338,7 @@ fn recommendFor(arena: std.mem.Allocator, config: Config, state: ?State, exercis
     const data = try current(config, state, exercise_id, equipment != null);
     const count = setCount(config, state);
     const targets = if (equipment != null and data.load != null)
-        try resolveTargets(config, count, try mass(data.load.?), equipment.?)
+        try resolveTargets(config, count, try mass(data.load orelse return error.InvalidLoad), equipment.?)
     else
         null;
     const decisions = try arena.alloc(equipment_module.Decision, if (targets != null) count else 0);
@@ -483,7 +484,7 @@ fn advance(config: Config, data: *StateData, evidence: Observation, count: u8, l
         },
         .amrap, .percentage, .strength_rpe, .top_backoff, .load_increment => {},
     }
-    const step = try mass(config.loadIncrement.?);
+    const step = try mass(config.loadIncrement orelse return error.InvalidLoad);
     if (config.family == .amrap and success) {
         // With finite inventory keep the reference at state precision until prescription.
         const estimate = try rounded(evidence.last_load, 30 + @as(u64, evidence.last), 30, if (equipped) 1 else step);
@@ -536,7 +537,7 @@ fn evaluateFor(arena: std.mem.Allocator, config: Config, state: ?State, exercise
         if (next == base and (reset or assistance_floor)) {
             hold = .progress_blocked;
         } else if (next != base) {
-            const candidate = resolveTargets(config, count, next, equipment.?) catch |err| switch (err) {
+            const candidate = resolveTargets(config, count, next, equipment orelse return error.InvalidInventory) catch |err| switch (err) {
                 error.LoadInfeasible => null,
                 error.LoadCeiling => blk: {
                     hold = .ceiling;
@@ -591,7 +592,7 @@ fn kg(amount: []const u8) canonical.Measurement {
     return .{ .amount = amount, .unit = "kg" };
 }
 
-fn testMetric(code: []const u8, amount: i64, unit: @import("../primitives.zig").Unit) training.Metric {
+fn testMetric(code: []const u8, amount: i64, unit: primitives.Unit) training.Metric {
     return .{ .code = .{ .bytes = code }, .value = .{
         .value = .{ .mantissa = amount, .scale = 0 },
         .unit = unit,

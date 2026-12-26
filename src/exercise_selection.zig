@@ -211,7 +211,7 @@ pub fn findSubstitutes(
         const candidate = &scored;
         candidate.score.substitution_similarity = similarity(original.*, exercise.*, request.role);
         if (candidate.score.substitution_similarity != 0)
-            addReason(candidate, .substitution_similarity) catch {};
+            addReason(candidate, .substitution_similarity);
         insertCandidate(candidate_storage[0..top_limit], &kept, scored);
     }
     const limit = @min(kept, requested_count);
@@ -305,10 +305,9 @@ fn scoreCandidate(exercise: *const training.Exercise, role: Role, context: Conte
     addReasons(&candidate);
     const preferred = contains(context.policy.preferred_exercises, exercise.id) or
         anyFamily(exercise.*, context.policy.preferred_family_ids);
-    if (preferred and !hasReason(&candidate, .preference))
-        addReason(&candidate, .preference) catch {};
-    if (contains(context.policy.disliked_exercises, exercise.id) and
-        !hasReason(&candidate, .dislike)) addReason(&candidate, .dislike) catch {};
+    if (preferred)
+        addReason(&candidate, .preference);
+    if (contains(context.policy.disliked_exercises, exercise.id)) addReason(&candidate, .dislike);
     return candidate;
 }
 
@@ -318,18 +317,20 @@ fn hasReason(candidate: *const Candidate, reason: Reason) bool {
 }
 
 fn addReasons(candidate: *Candidate) void {
-    if (candidate.score.target_match != 0) addReason(candidate, .target_match) catch {};
-    if (candidate.score.movement_match != 0) addReason(candidate, .movement_match) catch {};
-    if (candidate.score.family_match != 0) addReason(candidate, .family_match) catch {};
-    if (candidate.score.preference != 0) addReason(candidate, if (candidate.score.preference > 0) .preference else .dislike) catch {};
-    if (candidate.score.continuity != 0) addReason(candidate, .continuity) catch {};
-    if (candidate.score.novelty != 0) addReason(candidate, .novelty) catch {};
-    if (candidate.score.overlap != 0) addReason(candidate, .overlap) catch {};
+    if (candidate.score.target_match != 0) addReason(candidate, .target_match);
+    if (candidate.score.movement_match != 0) addReason(candidate, .movement_match);
+    if (candidate.score.family_match != 0) addReason(candidate, .family_match);
+    if (candidate.score.preference != 0) addReason(candidate, if (candidate.score.preference > 0) .preference else .dislike);
+    if (candidate.score.continuity != 0) addReason(candidate, .continuity);
+    if (candidate.score.novelty != 0) addReason(candidate, .novelty);
+    if (candidate.score.overlap != 0) addReason(candidate, .overlap);
     if (candidate.score.equipment_convenience != 0)
-        addReason(candidate, .equipment_convenience) catch {};
+        addReason(candidate, .equipment_convenience);
 }
-fn addReason(candidate: *Candidate, reason: Reason) error{Full}!void {
-    if (candidate.reason_count == max_reasons) return error.Full;
+fn addReason(candidate: *Candidate, reason: Reason) void {
+    // Every distinct explanation fits, even when multiple policies request it.
+    comptime std.debug.assert(std.meta.fields(Reason).len <= max_reasons);
+    if (hasReason(candidate, reason)) return;
     candidate.reasons[candidate.reason_count] = reason;
     candidate.reason_count += 1;
 }
@@ -701,15 +702,16 @@ test "accepted preferences are scoped, expire and defer to explicit choices and 
     const ranked = try rankExercises(request, &candidates, &rejected);
     try std.testing.expect(ranked.selected.?.exercise.id.eql(b.id));
     try std.testing.expect(hasReason(ranked.selected.?, .preference));
-    request.context.preference_review.?.locationId = "home";
+    const review = if (request.context.preference_review) |*value| value else return error.TestExpectedNonNull;
+    review.locationId = "home";
     try std.testing.expect((try rankExercises(request, &candidates, &rejected)).selected.?.exercise.id.eql(a.id));
-    request.context.preference_review.?.locationId = "gym";
-    request.context.preference_review.?.roleId = "lower";
+    review.locationId = "gym";
+    review.roleId = "lower";
     try std.testing.expect((try rankExercises(request, &candidates, &rejected)).selected.?.exercise.id.eql(a.id));
-    request.context.preference_review.?.roleId = "upper";
-    request.context.preference_review.?.asOfDay = 100;
+    review.roleId = "upper";
+    review.asOfDay = 100;
     try std.testing.expect((try rankExercises(request, &candidates, &rejected)).selected.?.exercise.id.eql(a.id));
-    request.context.preference_review.?.asOfDay = 99;
+    review.asOfDay = 99;
     request.context.policy = .{ .preferred_exercises = &.{a.id}, .preference_bonus = 1 };
     const preferred = try rankExercises(request, &candidates, &rejected);
     try std.testing.expectEqual(0, preferred.alternatives[0].score.preference);

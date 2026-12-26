@@ -1,4 +1,5 @@
 //! Compile a bounded, data-only program into shared scheduling and composition inputs.
+const author_schedule = @import("author_schedule.zig");
 const std = @import("std");
 const c = @import("../canonical.zig");
 const definition = @import("definition.zig");
@@ -50,6 +51,8 @@ fn eq(a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, a, b);
 }
 
+// Referenced through the public programs module in the C facade.
+// zwanzig-disable-next-line: unused-decl
 pub fn isAuthored(doc: c.ProgramDefinitionDocument) bool {
     if (doc.authoring != null or eq(doc.strategy.id, strategy_id)) return true;
     for (doc.blocks) |block| {
@@ -232,7 +235,9 @@ const Builder = struct {
             } else return self.fail(try self.field(where, "muscleId"), "program.target_unknown", "Reference a declared muscle target.");
             for (items) |candidate| {
                 if (!candidate.id.eql(budget.slot_id)) continue;
-                const config = candidate.progression.?.method.policy.config;
+                const lane = candidate.progression orelse
+                    return self.fail(where, "program.policy_incompatible", "A budget requires a progression policy.");
+                const config = lane.method.policy.config;
                 if (budget.minimum_sets > policy.setCount(config, null))
                     return self.fail(try self.field(where, "minimumSets"), "program.policy_incompatible", "The policy ceiling cannot meet this minimum.");
                 break;
@@ -320,14 +325,16 @@ const Builder = struct {
             for (roles[0..i]) |prior| if (roles[i].id.eql(prior.id))
                 return self.fail(try self.field(where, "id"), "program.duplicate", "Duplicate role ID.");
             for (roles[i].items, 0..) |v, j| {
-                const lane = v.progression.?.state_id;
+                const progression = v.progression orelse
+                    return self.fail(where, "program.policy_incompatible", "A slot requires a progression policy.");
+                const lane = progression.state_id;
                 for (lanes[0..count]) |other| if (lane.eql(other))
                     return self.fail(try self.path("{s}/items/{d}/{s}", .{ where, j, @tagName(r.items[j]) }), "program.duplicate", "Assign unique progression lane IDs in a block.");
                 lanes[count] = lane;
                 count += 1;
             }
         }
-        const schedule = try @import("author_schedule.zig").translate(self.arena, source.schedule, roles, try self.field(at, "schedule"), &self.issue);
+        const schedule = try author_schedule.translate(self.arena, source.schedule, roles, try self.field(at, "schedule"), &self.issue);
         if (source.microcycleCount == 0 or @as(u64, source.microcycleCount) * definition.scheduleLength(schedule) > std.math.maxInt(u32))
             return self.fail(try self.field(at, "microcycleCount"), "program.limit", "Invalid block length.");
         var result = definition.Block{
@@ -396,7 +403,8 @@ const Builder = struct {
         if (options.policyVersion != 1) return self.fail(root ++ "/authoring/policyVersion", "program.version", "Unsupported exercise policy version.");
         if (options.defaultPolicy) |p| try self.checkPolicy(p, root ++ "/authoring/defaultPolicy");
         const program_id = try self.id(doc.id, root ++ "/id");
-        const version = std.fmt.parseUnsigned(u32, doc.version, 10) catch 0;
+        const version = std.fmt.parseUnsigned(u32, doc.version, 10) catch
+            return self.fail(root ++ "/version", "program.version", "Expected a positive canonical integer string.");
         if (version == 0 or doc.version[0] == '0' or std.mem.indexOfNone(u8, doc.version, "0123456789") != null)
             return self.fail(root ++ "/version", "program.version", "Expected a positive canonical integer string.");
         if (doc.displayName.len == 0) return self.fail(root ++ "/displayName", "program.name", "Provide a display name.");
@@ -503,7 +511,7 @@ pub fn instantiate(arena: Allocator, input: c.ProgramInstantiationRequest) !Save
     const compiled = result.compiled;
     if (input.schemaVersion != 1) return error.UnsupportedVersion;
     if (!emptyObject(input.configuration) or input.strategyState != null) return error.InvalidRequest;
-    if (input.startedOn) |date| if (!@import("author_schedule.zig").validDate(date)) return error.InvalidRequest;
+    if (input.startedOn) |date| if (!author_schedule.validDate(date)) return error.InvalidRequest;
     const instance = lifecycle.ProgramInstance{
         .id = try Id.parse(input.instanceId),
         .athlete_id = try Id.parse(input.athleteId),
@@ -531,7 +539,7 @@ pub fn prepare(arena: Allocator, input: Prepare) !Prepared {
     const result = try compile(arena, saved.definition);
     if (result != .compiled) return error.InvalidDefinition;
     const compiled = result.compiled;
-    const options = compiled.document.authoring.?;
+    const options = compiled.document.authoring orelse return error.InvalidDefinition;
     if (saved.state.block_index >= compiled.program.blocks.len) return error.InvalidCursor;
     const block = compiled.program.blocks[saved.state.block_index];
     const length = definition.scheduleLength(block.schedule);
@@ -543,7 +551,7 @@ pub fn prepare(arena: Allocator, input: Prepare) !Prepared {
         return error.StateMismatch;
     if (input.snapshot.targets.len != 0) return error.InvalidRequest;
     const local: ?lifecycle.LocalDate = if (input.localDate) |date| blk: {
-        if (!@import("author_schedule.zig").validDate(date.isoDate)) return error.InvalidRequest;
+        if (!author_schedule.validDate(date.isoDate)) return error.InvalidRequest;
         break :blk .{ .iso_date = date.isoDate, .weekday = @enumFromInt(@intFromEnum(date.weekday)) };
     } else null;
     const planned = try lifecycle.resolvePlannedSession(try arena.alloc(u8, lifecycle.max_occurrence_id_bytes), try arena.alloc(plan.Slot, 16), compiled.program, saved.instance, saved.state, local);

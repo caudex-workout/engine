@@ -106,7 +106,7 @@ test "changing video references and locale preserves ranking, progression and fu
             .license = "MIT",
             .attribution = "Example author",
         }} };
-        const resolved = (try manifest.resolve(record.id, .video, locale)).?;
+        const resolved = (try manifest.resolve(record.id, .video, locale)) orelse return error.MissingCatalogResource;
         try t.expectEqualStrings(video, resolved.resourceId);
         try t.expectEqualStrings(locale, resolved.locale);
         const restored = try replay(&arena, record);

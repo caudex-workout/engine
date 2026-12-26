@@ -73,7 +73,7 @@ pub const Prescription = struct {
         for (0..n) |i| {
             const index = 2 * i + @as(usize, @intFromBool(self.warmup != null));
             out[index] = .{ .kind = .work, .target = self.work };
-            if (i + 1 < n) out[index + 1] = .{ .kind = .recovery, .target = self.recovery.? };
+            if (i + 1 < n) out[index + 1] = .{ .kind = .recovery, .target = self.recovery orelse return error.InvalidIntervals };
         }
         if (self.cooldown) |target| out[count - 1] = .{ .kind = .cooldown, .target = target };
         return out[0..count];

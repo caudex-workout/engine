@@ -257,7 +257,8 @@ fn scaleMantissa(value: primitives.Decimal, scale: u8) SummaryError!i128 {
 
 fn powerOfTen(scale: u8) SummaryError!i128 {
     var result: i128 = 1;
-    for (0..scale) |_| {
+    var remaining = scale;
+    while (remaining > 0) : (remaining -= 1) {
         const next, const overflow = @mulWithOverflow(result, 10);
         if (overflow != 0) return error.Overflow;
         result = next;
@@ -350,7 +351,7 @@ fn testMetric(code: primitives.Id, mantissa: i64, unit: primitives.Unit) trainin
 test "last and recent exercise performances use completion time" {
     var history: TestHistory = undefined;
     try history.init();
-    const last = lastCompletedExercise(history.snapshot(), history.exercise_id).?;
+    const last = lastCompletedExercise(history.snapshot(), history.exercise_id) orelse return error.TestExpectedNonNull;
     try std.testing.expectEqualStrings("newer", last.workout.id.bytes);
 
     var storage: [2]ExercisePerformance = undefined;
@@ -377,7 +378,7 @@ test "equal completion timestamps use stable workout ID ordering" {
     history.workouts[0].id = try .parse("z-workout");
     history.workouts[1].id = try .parse("a-workout");
 
-    const last = lastCompletedExercise(history.snapshot(), history.exercise_id).?;
+    const last = lastCompletedExercise(history.snapshot(), history.exercise_id) orelse return error.TestExpectedNonNull;
     try std.testing.expectEqualStrings("a-workout", last.workout.id.bytes);
 
     var storage: [2]ExercisePerformance = undefined;
@@ -404,7 +405,7 @@ test "recency is relative to explicit as-of instant" {
 test "compatible-unit volume is exact and rejects mixed units" {
     var history: TestHistory = undefined;
     try history.init();
-    const performance = lastCompletedExercise(history.snapshot(), history.exercise_id).?;
+    const performance = lastCompletedExercise(history.snapshot(), history.exercise_id) orelse return error.TestExpectedNonNull;
     const volume = try compatibleUnitVolume(performance, .kg);
     try std.testing.expectEqual(primitives.Decimal{ .mantissa = 1220, .scale = 0 }, volume.value);
 
@@ -434,7 +435,7 @@ test "best completed load respects inclusive rep range" {
         5,
         8,
         .kg,
-    )).?;
+    )) orelse return error.TestExpectedNonNull;
     try std.testing.expectEqual(primitives.Decimal{ .mantissa = 100, .scale = 0 }, best.value);
 }
 

@@ -161,7 +161,7 @@ test "workload, fatigue and configured load jumps rank different interventions" 
     try testing.expectEqual(.switch_progression, (try p.evaluate(input, &findings)).ranked()[0]);
     try testing.expect(findings[0].excessive_step);
     for (observations[1..]) |*o| {
-        o.step.?.increment_grams = 5000;
+        if (o.step) |*value| value.increment_grams = 5000 else return error.TestExpectedNonNull;
         o.workload = .{ .completed = 12000, .ceiling = 10000 };
     }
     try testing.expectEqual(.reduce_volume, (try p.evaluate(input, &findings)).ranked()[0]);

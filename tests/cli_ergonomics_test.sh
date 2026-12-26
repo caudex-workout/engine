@@ -61,6 +61,16 @@ shown=$test_diagnostics_last_stdout
 test_diagnostics_assert_contains "config color" 'color=never' "$shown"
 test_diagnostics_assert_contains "config table" 'table=compact' "$shown"
 
+# A failed read must never be mistaken for a missing file and overwritten.
+printf '%04097d' 0 >"$path"
+cp "$path" "$temporary_directory/original"
+for args in "show" "set color always"; do
+  read -r -a command_args <<<"$args"
+  test_diagnostics_run_capture "oversized config" env -u XDG_DATA_HOME HOME="$home" LOCALAPPDATA="${local_app_data:-}" "$cli" config "${command_args[@]}"
+  test "$test_diagnostics_last_status" -ne 0
+  cmp "$temporary_directory/original" "$path"
+done
+
 test_diagnostics_run_capture "history help" env HOME="$home" "$cli" history --help
 test_diagnostics_assert_status "history help" 0 "$test_diagnostics_last_status"
 help=$test_diagnostics_last_stdout

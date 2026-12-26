@@ -1,25 +1,29 @@
 # Bundled SQLite
 
 The first-party Caudex CLI builds the SQLite adapter with the official SQLite
-3.49.1 amalgamation (`sqlite3.c` and `sqlite3.h`). The source came from:
+3.55.0 amalgamation (`sqlite3.c` and `sqlite3.h`). The source came from:
 
-<https://www.sqlite.org/2025/sqlite-amalgamation-3490100.zip>
+<https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip>
 
 The SHA-256 checksum of that upstream archive is:
 
 ```text
-6cebd1d8403fc58c30e93939b246f3e6e58d0765a5cd50546f16c00fd805d2c3
+c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782
 ```
 
 The extracted files are kept verbatim. Their SHA-256 checksums are:
 
 ```text
-ff80c36ef1bb44eb357c7ff1d15be77540d41c28fb671088215a6cd12785c5d3  sqlite3.c
-88da6f1963bc192dfa18a3a48b423cf1fbbb04f903202efe9a78e3a597473e18  sqlite3.h
+d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a  sqlite3.c
+40f64c4288bb9ec835d5f8926bfcbb610e715af625d4041a4d82beaaa3945ed6  sqlite3.h
 ```
 
 The build explicitly sets `SQLITE_THREADSAFE=1`, matching SQLite's serialized
-threading default. No optional extension, JSON, FTS, URI, or loadable-extension
+threading default. Bundled builds use `SQLITE_ENABLE_API_ARMOR` to validate
+API arguments, `SQLITE_DEFAULT_DEFENSIVE` to restrict direct modifications
+of internal tables and `SQLITE_TRUSTED_SCHEMA=0` to restrict functions and
+virtual tables in schema objects. Host-linked builds choose their own flags.
+No optional extension, JSON, FTS, URI, or loadable-extension
 flags are enabled or omitted; Caudex uses only the core SQLite API. Database
 semantics such as foreign-key enforcement, journaling, and WAL remain under
 the adapter and host's existing control.

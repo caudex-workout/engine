@@ -76,7 +76,7 @@ test "portable document round-trips mixed progression provenance and isolated st
     defer parsed.deinit();
     try std.testing.expectEqual(@as(usize, 1), parsed.value.acceptedProgramRecommendations.len);
     try std.testing.expectEqual(@as(usize, 2), parsed.value.progressionStates.len);
-    const recommendation = parsed.value.acceptedProgramRecommendations[0].result.recommendation.?;
+    const recommendation = parsed.value.acceptedProgramRecommendations[0].result.recommendation orelse return error.MissingRecommendation;
     try std.testing.expectEqualStrings("state-a", recommendation.exercises[0].programming.?.stateId);
     try std.testing.expectEqualStrings("caudex.rpe-top-set-backoff", recommendation.exercises[1].programming.?.progression.id);
     var output: [8192]u8 = undefined;

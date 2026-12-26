@@ -45,9 +45,10 @@ test "linked tracked ride owns both device reports and uncertain overlap remains
     var ride = practice;
     ride.source = .wearable;
     ride.source_id = try .parse("a");
-    ride.event.?.kind = .ride;
-    ride.event.?.activity_id = try .parse("ride");
-    ride.event.?.actual.watts = 200;
+    const ride_event = if (ride.event) |*value| value else return error.TestExpectedNonNull;
+    ride_event.kind = .ride;
+    ride_event.activity_id = try .parse("ride");
+    ride_event.actual.watts = 200;
     var imported = ride;
     imported.source = .imported;
     imported.source_id = try .parse("b");
@@ -64,7 +65,7 @@ test "linked tracked ride owns both device reports and uncertain overlap remains
     try testing.expectEqual(costs.hard, once.point.readiness.systemic.recent_training_stress);
 
     const workout = try p.Id.parse("tracked");
-    reports[1].event.?.workout_id = workout;
+    if (reports[1].event) |*value| value.workout_id = workout else return error.TestExpectedNonNull;
     std.mem.reverse(a.Report, &reports);
     r.conditioning = &.{.{ .workout_id = workout, .observed_at = end, .joules = 540000 }};
     _ = try a.project(r.external, window(), &rows);
@@ -91,7 +92,7 @@ test "manual practice is traceable, independent of duration and never muscle cre
     try testing.expectEqual(.external_activity, factor.code);
     try testing.expect(factor.activity_report == &r.external.reports[0]);
     var sparse = practice;
-    sparse.event.?.intensity = null;
+    if (sparse.event) |*value| value.intensity = null else return error.TestExpectedNonNull;
     r.external.reports = &.{sparse};
     var rows: [1]a.Decision = undefined;
     const result = try a.project(r.external, window(), &rows);
@@ -114,7 +115,8 @@ test "manual practice is traceable, independent of duration and never muscle cre
 test "latest revision wins before filtering, including retractions and half-open boundaries" {
     var correction = practice;
     correction.revision = 2;
-    correction.event.?.end = try .parse("2026-08-22T13:00:00Z");
+    const corrected_event = if (correction.event) |*value| value else return error.TestExpectedNonNull;
+    corrected_event.end = try .parse("2026-08-22T13:00:00Z");
     var reports = [_]a.Report{ correction, practice };
     var r = request(&reports);
     var rows: [2]a.Decision = undefined;
@@ -124,7 +126,7 @@ test "latest revision wins before filtering, including retractions and half-open
     var before = try snapshots.recompute(testing.allocator, r);
     defer before.deinit();
     try testing.expectEqual(.unknown, before.point.readiness.systemic.status);
-    r.as_of = correction.event.?.end;
+    r.as_of = corrected_event.end;
     const boundary = r.as_of.unixSeconds();
     _ = try a.project(r.external, .{ .start = boundary, .end = boundary + 1 }, &rows);
     try testing.expect(!rows[0].occupied and rows[0].history != null);
@@ -148,7 +150,7 @@ test "bounded reports reject invalid evidence and ambiguous revisions" {
     try testing.expectError(error.OutputTooSmall, a.project(input, window(), rows[0..1]));
     try testing.expectError(error.DuplicateRevision, a.project(input, window(), &rows));
     var bad = practice;
-    bad.event.?.actual.seconds = 3601;
+    if (bad.event) |*value| value.actual.seconds = 3601 else return error.TestExpectedNonNull;
     try testing.expectError(error.InvalidSpan, a.project(request(&.{bad}).external, window(), &rows));
     var filtered = request(&.{practice}).external;
     filtered.minimum_confidence = .moderate;
@@ -159,12 +161,12 @@ test "bounded reports reject invalid evidence and ambiguous revisions" {
 test "conflicting live links fail and a retracted link no longer suppresses its peer" {
     var reports = [_]a.Report{ practice, practice };
     reports[1].source_id = try .parse("watch");
-    reports[0].event.?.workout_id = try .parse("one");
-    reports[1].event.?.workout_id = try .parse("two");
+    if (reports[0].event) |*value| value.workout_id = try .parse("one") else return error.TestExpectedNonNull;
+    if (reports[1].event) |*value| value.workout_id = try .parse("two") else return error.TestExpectedNonNull;
     const input = request(&reports).external;
     var rows: [2]a.Decision = undefined;
     try testing.expectError(error.ConflictingLinks, a.project(input, window(), &rows));
-    reports[1].event.?.workout_id = null;
+    if (reports[1].event) |*value| value.workout_id = null else return error.TestExpectedNonNull;
     reports[0].event = null;
     reports[0].revision += 1;
     _ = try a.project(input, window(), &rows);

@@ -255,7 +255,6 @@ fn barrier(o: Observation, latest: Observation) ?Reason {
     if (!o.technique.eql(latest.technique)) return .changed_technique;
     if (!o.equipment.eql(latest.equipment)) return .changed_equipment;
     if (o.assistance_grams != latest.assistance_grams) return .changed_assistance;
-    if (effort(o.row) == null) return .incomparable_effort;
     return null;
 }
 
@@ -291,7 +290,10 @@ fn analyze(lift: Lift, request: Request) !Finding {
             f.reason = why;
             break;
         }
-        const rating = effort(rows[start - 1].row).?;
+        const rating = effort(rows[start - 1].row) orelse {
+            f.reason = .incomparable_effort;
+            break;
+        };
         low = @min(low, rating);
         high = @max(high, rating);
         if (high - low > p.effort_tolerance) {

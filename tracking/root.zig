@@ -1186,7 +1186,7 @@ pub fn addExercise(
     exercise_storage: []ExerciseMembership,
     issue_storage: []Issue,
 ) DecisionError!CommandResult {
-    if (try validateWorkoutCommand(
+    const workout = switch (try validateWorkoutCommand(
         .active,
         snapshot,
         command.metadata,
@@ -1194,7 +1194,10 @@ pub fn addExercise(
         command.workout_id,
         command.expected_revision,
         issue_storage,
-    )) |rejected| return rejected;
+    )) {
+        .ready => |value| value,
+        .rejected => |result| return result,
+    };
     if (!validId(command.membership_id) or !validId(command.exercise_id) or
         !validAnchor(command.anchor))
     {
@@ -1205,7 +1208,6 @@ pub fn addExercise(
             .message = "A tracking identifier is invalid.",
         });
     }
-    const workout = findWorkout(snapshot, command.scope, command.workout_id).?;
     for (workout.exercises) |membership| {
         if (membership.id.eql(command.membership_id)) {
             return reject(command.metadata.command_id, issue_storage, .{
@@ -1233,25 +1235,23 @@ pub fn addExercise(
     }
     if (workout.exercises.len >= max_exercises_per_workout)
         return reject(command.metadata.command_id, issue_storage, workoutLimitIssue());
-    const insertion = resolveAnchor(workout.exercises, command.anchor, null);
-    if (insertion == null) {
+    const insertion = resolveAnchor(workout.exercises, command.anchor, null) orelse
         return reject(command.metadata.command_id, issue_storage, .{
             .code = issue_codes.invalid_exercise_anchor,
             .category = .not_found,
             .severity = .@"error",
             .message = "The exercise anchor does not match a membership.",
         });
-    }
     if (exercise_storage.len < workout.exercises.len + 1)
         return error.ExerciseBufferTooSmall;
-    @memcpy(exercise_storage[0..insertion.?], workout.exercises[0..insertion.?]);
-    exercise_storage[insertion.?] = .{
+    @memcpy(exercise_storage[0..insertion], workout.exercises[0..insertion]);
+    exercise_storage[insertion] = .{
         .id = command.membership_id,
         .exercise_id = command.exercise_id,
     };
     @memcpy(
-        exercise_storage[insertion.? + 1 .. workout.exercises.len + 1],
-        workout.exercises[insertion.?..],
+        exercise_storage[insertion + 1 .. workout.exercises.len + 1],
+        workout.exercises[insertion..],
     );
     return acceptExerciseChange(
         command.metadata.command_id,
@@ -1267,7 +1267,7 @@ pub fn removeExercise(
     exercise_storage: []ExerciseMembership,
     issue_storage: []Issue,
 ) DecisionError!CommandResult {
-    if (try validateWorkoutCommand(
+    const workout = switch (try validateWorkoutCommand(
         .active,
         snapshot,
         command.metadata,
@@ -1275,7 +1275,10 @@ pub fn removeExercise(
         command.workout_id,
         command.expected_revision,
         issue_storage,
-    )) |rejected| return rejected;
+    )) {
+        .ready => |value| value,
+        .rejected => |result| return result,
+    };
     if (!validId(command.membership_id)) {
         return reject(command.metadata.command_id, issue_storage, .{
             .code = issue_codes.invalid_identifier,
@@ -1284,7 +1287,6 @@ pub fn removeExercise(
             .message = "A tracking identifier is invalid.",
         });
     }
-    const workout = findWorkout(snapshot, command.scope, command.workout_id).?;
     const removed = findMembership(workout.exercises, command.membership_id) orelse
         return reject(command.metadata.command_id, issue_storage, .{
             .code = issue_codes.membership_not_found,
@@ -1313,7 +1315,7 @@ pub fn reorderExercise(
     exercise_storage: []ExerciseMembership,
     issue_storage: []Issue,
 ) DecisionError!CommandResult {
-    if (try validateWorkoutCommand(
+    const workout = switch (try validateWorkoutCommand(
         .active,
         snapshot,
         command.metadata,
@@ -1321,7 +1323,10 @@ pub fn reorderExercise(
         command.workout_id,
         command.expected_revision,
         issue_storage,
-    )) |rejected| return rejected;
+    )) {
+        .ready => |value| value,
+        .rejected => |result| return result,
+    };
     if (!validId(command.membership_id) or !validAnchor(command.anchor)) {
         return reject(command.metadata.command_id, issue_storage, .{
             .code = issue_codes.invalid_identifier,
@@ -1330,7 +1335,6 @@ pub fn reorderExercise(
             .message = "A tracking identifier is invalid.",
         });
     }
-    const workout = findWorkout(snapshot, command.scope, command.workout_id).?;
     const moved = findMembership(workout.exercises, command.membership_id) orelse
         return reject(command.metadata.command_id, issue_storage, .{
             .code = issue_codes.membership_not_found,
@@ -1338,19 +1342,17 @@ pub fn reorderExercise(
             .severity = .@"error",
             .message = "The exercise membership does not exist.",
         });
-    const insertion = resolveAnchor(
+    const destination = resolveAnchor(
         workout.exercises,
         command.anchor,
         command.membership_id,
-    );
-    if (insertion == null) {
+    ) orelse
         return reject(command.metadata.command_id, issue_storage, .{
             .code = issue_codes.invalid_exercise_anchor,
             .category = .not_found,
             .severity = .@"error",
             .message = "The exercise anchor does not match another membership.",
         });
-    }
     if (exercise_storage.len < workout.exercises.len)
         return error.ExerciseBufferTooSmall;
     var written: usize = 0;
@@ -1359,7 +1361,6 @@ pub fn reorderExercise(
         exercise_storage[written] = membership;
         written += 1;
     }
-    const destination = insertion.?;
     std.mem.copyBackwards(
         ExerciseMembership,
         exercise_storage[destination + 1 .. workout.exercises.len],
@@ -1393,7 +1394,7 @@ pub fn applySetCommand(
     issue_storage: []Issue,
 ) DecisionError!CommandResult {
     const common = setCommandCommon(command);
-    if (try validateWorkoutCommand(
+    const workout = switch (try validateWorkoutCommand(
         .active,
         snapshot,
         common.metadata,
@@ -1401,11 +1402,13 @@ pub fn applySetCommand(
         common.workout_id,
         common.expected_revision,
         issue_storage,
-    )) |rejected| return rejected;
+    )) {
+        .ready => |value| value,
+        .rejected => |result| return result,
+    };
     if (!validId(common.membership_id) or !validId(common.set_id)) {
         return reject(common.metadata.command_id, issue_storage, invalidIdIssue());
     }
-    const workout = findWorkout(snapshot, common.scope, common.workout_id).?;
     const membership_index =
         findMembership(workout.exercises, common.membership_id) orelse
         return reject(common.metadata.command_id, issue_storage, .{
@@ -1685,8 +1688,8 @@ pub fn selectActiveWorkouts(
             written += 1;
         }
     }
-    if (matching == 0) return .none;
-    if (matching == 1) return .{ .one = first.? };
+    const single = first orelse return .none;
+    if (matching == 1) return .{ .one = single };
     return .{ .ambiguous = output[0..written] };
 }
 
@@ -1714,10 +1717,23 @@ fn applySessionEdit(snapshot: LifecycleSnapshot, command: Command, storage: []Ex
         else => unreachable,
     };
     const id = common.metadata.command_id;
-    const existing = findWorkout(snapshot, common.scope, common.workout_id);
-    const paused = command == .resume_workout or (command == .abandon_workout and existing != null and existing.?.status == .paused);
-    if (try validateWorkoutCommand(if (paused) .paused else .active, snapshot, common.metadata, common.scope, common.workout_id, common.expected_revision, issues)) |result| return result;
-    var workout = existing.?;
+    const allowed: EditableStatus = switch (command) {
+        .resume_workout => .paused,
+        .abandon_workout => .active_or_paused,
+        else => .active,
+    };
+    var workout = switch (try validateWorkoutCommand(
+        allowed,
+        snapshot,
+        common.metadata,
+        common.scope,
+        common.workout_id,
+        common.expected_revision,
+        issues,
+    )) {
+        .ready => |value| value,
+        .rejected => |result| return result,
+    };
     if (common.metadata.occurred_at.unixSeconds() < workout.started_at.unixSeconds())
         return reject(id, issues, .{ .code = issue_codes.invalid_timestamp_order, .category = .validation, .severity = .@"error", .message = "The command precedes the workout start." });
     switch (command) {
@@ -1755,58 +1771,66 @@ fn applySessionEdit(snapshot: LifecycleSnapshot, command: Command, storage: []Ex
     return .{ .accepted = .{ .command_id = id, .disposition = .applied, .workout = workout } };
 }
 
+const EditableStatus = enum { active, paused, active_or_paused };
+const WorkoutValidation = union(enum) { ready: Workout, rejected: CommandResult };
+
 fn validateWorkoutCommand(
-    required_status: WorkoutStatus,
+    allowed: EditableStatus,
     snapshot: LifecycleSnapshot,
     metadata: CommandMetadata,
     scope: Scope,
     workout_id: Id,
     expected_revision: u64,
     issue_storage: []Issue,
-) DecisionError!?CommandResult {
+) DecisionError!WorkoutValidation {
     if (!validId(metadata.command_id) or !validId(scope.host_scope_key) or
         (scope.athlete_id != null and !validId(scope.athlete_id.?)) or
         !validId(workout_id))
     {
-        return try reject(metadata.command_id, issue_storage, .{
+        return .{ .rejected = try reject(metadata.command_id, issue_storage, .{
             .code = issue_codes.invalid_identifier,
             .category = .validation,
             .severity = .@"error",
             .message = "A tracking identifier is invalid.",
-        });
+        }) };
     }
     if (!validTimestamp(metadata.occurred_at)) {
-        return try reject(metadata.command_id, issue_storage, .{
+        return .{ .rejected = try reject(metadata.command_id, issue_storage, .{
             .code = issue_codes.invalid_timestamp,
             .category = .validation,
             .severity = .@"error",
             .message = "A command timestamp is not valid RFC 3339.",
-        });
+        }) };
     }
     const workout = findWorkout(snapshot, scope, workout_id) orelse
-        return try reject(metadata.command_id, issue_storage, .{
+        return .{ .rejected = try reject(metadata.command_id, issue_storage, .{
             .code = issue_codes.workout_not_found,
             .category = .not_found,
             .severity = .@"error",
             .message = "No workout matched the requested scope and ID.",
-        });
-    if (workout.status != required_status) {
-        return try reject(metadata.command_id, issue_storage, .{
+        }) };
+    const editable = switch (allowed) {
+        .active => workout.status == .active,
+        .paused => workout.status == .paused,
+        .active_or_paused => workout.status == .active or workout.status == .paused,
+    };
+    if (!editable) {
+        return .{ .rejected = try reject(metadata.command_id, issue_storage, .{
             .code = issue_codes.workout_not_active,
             .category = .conflict,
             .severity = .@"error",
             .message = "The workout status does not allow this command.",
-        });
+        }) };
     }
     if (workout.revision != expected_revision) {
-        return try reject(metadata.command_id, issue_storage, .{
+        return .{ .rejected = try reject(metadata.command_id, issue_storage, .{
             .code = issue_codes.revision_conflict,
             .category = .conflict,
             .severity = .@"error",
             .message = "The expected workout revision does not match.",
-        });
+        }) };
     }
-    return null;
+    return .{ .ready = workout };
 }
 
 fn acceptExerciseChange(

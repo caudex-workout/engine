@@ -99,7 +99,7 @@ test "invalid bindings and unachievable equipment do not fall back to legacy rou
 test "assisted primers increase assistance and retain the displayed stack setting" {
     var assisted = slot;
     assisted.progression.policy.config.mode = .assisted;
-    assisted.progression.policy.config.initialLoad.?.amount = "20";
+    if (assisted.progression.policy.config.initialLoad) |*value| value.amount = "20" else return error.TestExpectedNonNull;
     const stack = try p.Id.parse("stack");
     const grid = equipment.Binding{
         .slot_id = lane,

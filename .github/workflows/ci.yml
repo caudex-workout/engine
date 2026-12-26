@@ -40,6 +40,7 @@ jobs:
         run: |
           {
             echo '### Quality'
+            # shellcheck disable=SC2016 # Literal Markdown code span.
             echo '- `zig build check-fast` is the fast local guardrail.'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -75,6 +76,7 @@ jobs:
         run: |
           {
             echo '### Canonical check'
+            # shellcheck disable=SC2016 # Literal Markdown code span.
             echo '- `zig build check` is the branch-protection candidate.'
             echo '- Required subsystems: core, contracts, methodologies, adapters, C/WASM/npm consumers, CLI, catalog, and executable documentation.'
           } >> "$GITHUB_STEP_SUMMARY"
@@ -184,6 +186,7 @@ jobs:
   smoke:
     needs: deploy
     if: needs.deploy.outputs.url != ''
-    uses: ./.github/workflows/browser.yml
+    # Same-commit workflow. actionlint 1.7.12 rejects the newer $/ syntax.
+    uses: ./.github/workflows/browser.yml # zizmor: ignore[self-repository]
     with:
       site_url: ${{ needs.deploy.outputs.url }}

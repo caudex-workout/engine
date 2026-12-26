@@ -371,7 +371,7 @@ fn goalOverrides(layers: [4]GoalSet, secondary: []Goal) ResolvedGoals {
     if (@intFromEnum(result.sources.primary) > @intFromEnum(result.sources.secondary)) {
         var count: usize = 0;
         for (result.goals.secondary) |item| {
-            if (goalEqual(result.goals.primary.?, item)) continue;
+            if (result.goals.primary) |primary| if (goalEqual(primary, item)) continue;
             secondary[count] = item;
             count += 1;
         }

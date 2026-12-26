@@ -370,7 +370,7 @@ fn evaluateSystemic(allocator: std.mem.Allocator, inputs: Inputs) EvaluateError!
         }, rows) catch return error.InvalidActivity;
         for (projected.decisions) |row| {
             const cost = row.demand orelse continue;
-            const event = row.report.event.?;
+            const event = row.report.event orelse return error.InvalidActivity;
             const age = try evidenceAge(inputs.as_of, event.end);
             const remaining = linearRemaining(cost, age, inputs.policy.systemic_recovery_seconds);
             stress = std.math.add(u64, stress, cost) catch return error.Overflow;
@@ -577,7 +577,8 @@ fn status(score: ?u32) Status {
 }
 
 fn evidenceAge(as_of: primitives.Timestamp, at: primitives.Timestamp) EvaluateError!u64 {
-    const difference = as_of.unixSeconds() - at.unixSeconds();
+    const observed = primitives.Timestamp.parse(at.bytes) catch return error.InvalidObservation;
+    const difference = as_of.unixSeconds() - observed.unixSeconds();
     if (difference < 0) return error.FutureEvidence;
     return @intCast(difference);
 }
@@ -835,4 +836,9 @@ test "conditioning evidence is versioned, bounded, and unique per workout" {
     try std.testing.expectError(error.FutureEvidence, validate(inputs));
     evidence[0].observed_at = .{ .bytes = "" };
     try std.testing.expectError(error.InvalidObservation, validate(inputs));
+}
+
+test "malformed borrowed evidence is rejected before age arithmetic" {
+    const now = try primitives.Timestamp.parse("2026-08-23T12:00:00Z");
+    try std.testing.expectError(error.InvalidObservation, evidenceAge(now, .{ .bytes = "" }));
 }

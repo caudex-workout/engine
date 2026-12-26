@@ -121,7 +121,13 @@ pub fn whole(m: training.Measurement) ?u32 {
 }
 
 fn include(e: *Evidence, mass: u32, quality: u32, request: Request) void {
-    const percent: u64 = if (e.transferred) request.transfer.?.percent else 100;
+    const percent: u64 = if (e.transferred) blk: {
+        const transfer = request.transfer orelse {
+            e.reason = .unrelated;
+            return;
+        };
+        break :blk transfer.percent;
+    } else 100;
     const mapped = (@as(u64, mass) * percent + 50) / 100;
     if (mapped == 0) {
         e.reason = .incompatible_load;
@@ -292,11 +298,11 @@ fn validate(r: Request) !bool {
 fn filter(arena: std.mem.Allocator, rows: []Evidence) !void {
     var values: std.ArrayList(u32) = .empty;
     for (rows) |e| if (e.weight != 0 and !e.transferred) {
-        try values.append(arena, e.e1rm_grams.?);
+        try values.append(arena, e.e1rm_grams orelse continue);
     };
     if (values.items.len < 3) {
         for (rows) |e| if (e.weight != 0 and e.transferred) {
-            try values.append(arena, e.e1rm_grams.?);
+            try values.append(arena, e.e1rm_grams orelse continue);
         };
     }
     const n = values.items.len;
@@ -305,7 +311,7 @@ fn filter(arena: std.mem.Allocator, rows: []Evidence) !void {
     const median = (values.items[n / 2] + values.items[(n - 1) / 2]) / 2;
     for (rows) |*e| {
         if (e.weight == 0) continue;
-        const value = e.e1rm_grams.?;
+        const value = e.e1rm_grams orelse continue;
         if (value * 5 < median * 4 or value * 5 > median * 6) {
             e.reason = .outlier;
             e.weight = 0;
@@ -316,10 +322,10 @@ fn filter(arena: std.mem.Allocator, rows: []Evidence) !void {
 const Average = struct {
     sum: u64 = 0,
     weight: u64 = 0,
-    fn add(self: *Average, e: Evidence) void {
+    fn add(self: *Average, grams_value: u32, weight: u32) void {
         // At most 4096 terms of 28 million grams times 832.
-        self.sum += @as(u64, e.e1rm_grams.?) * e.weight;
-        self.weight += e.weight;
+        self.sum += @as(u64, grams_value) * weight;
+        self.weight += weight;
     }
     fn mean(self: Average) u32 {
         return @intCast((self.sum + self.weight / 2) / self.weight);
@@ -337,11 +343,12 @@ fn summarize(out: *Estimate) void {
     for (out.evidence) |e| {
         if (e.reason == .outlier or e.reason == .failed) rejected = true;
         if (e.weight == 0) continue;
-        total.add(e);
+        const value = e.e1rm_grams orelse continue;
+        total.add(value, e.weight);
         oldest = @max(oldest, e.age_days);
         out.newest_age_days = @min(out.newest_age_days orelse e.age_days, e.age_days);
-        min = @min(min, e.e1rm_grams.?);
-        max = @max(max, e.e1rm_grams.?);
+        min = @min(min, value);
+        max = @max(max, value);
         if (!e.transferred and e.reason == .included and e.age_days <= 42 and e.set_index != null) {
             reliable += 1;
             if (e.age_days <= 14) fresh_direct = true;
@@ -356,7 +363,8 @@ fn summarize(out: *Estimate) void {
         var late: Average = .{};
         for (out.evidence) |e| {
             if (e.weight == 0) continue;
-            if (e.age_days > (oldest + newest) / 2) early.add(e) else late.add(e);
+            const value = e.e1rm_grams orelse continue;
+            if (e.age_days > (oldest + newest) / 2) early.add(value, e.weight) else late.add(value, e.weight);
         }
         const before = early.mean();
         const after = late.mean();
@@ -394,7 +402,8 @@ pub fn estimate(arena: std.mem.Allocator, request: Request) !Estimate {
     if (out.confidence == .low) {
         if (allowed) out.calibration = .{};
     } else if (request.accept_reference) {
-        var d = training.Decimal{ .mantissa = out.e1rm_grams.?, .scale = 3 };
+        const mean = out.e1rm_grams orelse return out;
+        var d = training.Decimal{ .mantissa = mean, .scale = 3 };
         while (d.scale > 0 and @mod(d.mantissa, 10) == 0) {
             d.mantissa = @divExact(d.mantissa, 10);
             d.scale -= 1;

@@ -65,9 +65,9 @@ if (process.platform === "linux" || (process.platform === "darwin" && process.ar
     "--archive", "tar.gz",
     "--binary", binary,
     "--output", path.join(output, "cli", `caudex-workout-cli-${release.version}-${target}.tar.gz`),
-    "--sqlite-version", "3.49.1",
+    "--sqlite-version", "3.55.0",
     "--sqlite-linkage", "bundled official SQLite amalgamation",
-    "--sqlite-source", "https://www.sqlite.org/2025/sqlite-amalgamation-3490100.zip",
+    "--sqlite-source", "https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip",
     "--sqlite-source-file", "vendor/sqlite/sqlite3.c",
   ]);
 } else {

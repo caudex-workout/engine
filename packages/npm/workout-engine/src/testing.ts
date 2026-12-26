@@ -139,13 +139,11 @@ export async function loadCanonicalFixture<
   const url = new URL(relativePath, import.meta.url);
   let source: string;
   if (url.protocol === "file:" && isNode()) {
-    const dynamicImport = new Function(
-      "specifier",
-      "return import(specifier)",
-    ) as (specifier: string) => Promise<{
+    // Keep the Node-only import opaque to browser bundlers.
+    const specifier: string = "node:fs/promises";
+    const { readFile } = await import(specifier) as {
       readFile(url: URL, encoding: "utf8"): Promise<string>;
-    }>;
-    const { readFile } = await dynamicImport("node:fs/promises");
+    };
     source = await readFile(url, "utf8");
   } else {
     const fetchImplementation = options.fetch ?? globalThis.fetch;

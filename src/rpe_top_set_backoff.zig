@@ -215,7 +215,10 @@ fn requestedTopSet(
         .state
     else
         .initial_config;
-    const estimate = if (source == .history) evidence.?.estimate else baseline;
+    const estimate = if (evidence) |observed|
+        (if (suspect) baseline else observed.estimate)
+    else
+        baseline;
     const target_rpe = primitives.Decimal.parse(config.targetRpe) catch
         return error.InvalidConfig;
     const unrounded_load = try loadFromEstimate(
@@ -438,17 +441,17 @@ fn analyzeCompletedTopSet(
         const rpe_metric = optionalMetric(set.actual_metrics, "rpe");
         const rir_metric = optionalMetric(set.actual_metrics, "rir");
         if (rpe_metric != null and rir_metric != null) return error.InvalidHistory;
-        if (rpe_metric == null and rir_metric == null) return null;
+        const effort = rpe_metric orelse rir_metric orelse return null;
         const load = try requiredMetric(set.actual_metrics, "load");
         if (load.unit != expected_unit) return error.IncompatibleUnit;
         const repetitions = try integerRepetitions(set.actual_metrics);
         const effective_repetitions = if (rpe_metric) |measurement|
             try effectiveRepetitionsFromRpe(repetitions, measurement)
         else
-            try effectiveRepetitionsFromRir(repetitions, rir_metric.?);
+            try effectiveRepetitionsFromRir(repetitions, effort);
         return .{
             .estimate = try estimateOneRepMax(load, effective_repetitions),
-            .effort = rpe_metric orelse rir_metric.?,
+            .effort = effort,
             .repetitions = repetitions,
         };
     }
@@ -826,7 +829,8 @@ fn checkedScaledMantissa(
 
 fn powerOfTen(scale: u8) i128 {
     var result: i128 = 1;
-    for (0..scale) |_| result *= 10;
+    var remaining = scale;
+    while (remaining > 0) : (remaining -= 1) result *= 10;
     return result;
 }
 

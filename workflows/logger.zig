@@ -118,7 +118,7 @@ pub fn lastPerformance(
             const completed = workout.completed_at orelse return error.InvalidTimestamp;
             const time = (try t.Timestamp.parse(completed.bytes)).unixSeconds();
             if (latest) |prior| {
-                const seconds = prior.completed_at.?.unixSeconds();
+                const seconds = (prior.completed_at orelse return error.InvalidTimestamp).unixSeconds();
                 if (time < seconds or (time == seconds and
                     !std.mem.lessThan(u8, workout.id.bytes, prior.id.bytes))) break;
             }

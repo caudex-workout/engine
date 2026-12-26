@@ -51,19 +51,19 @@ test "analytics corrections replace records and conversions preserve earliest ti
     var sessions = [_]t.CompletedWorkout{ third, second, first };
     var rows: [3]a.Row = undefined;
     const before = (try a.query(allocator, request(&sessions), .{}, &rows)).summary;
-    try equal(50000, before.benchmark.?.load_grams.?);
-    try equal(250000, before.best_volume.?.volume_gram_reps.?);
+    try equal(50000, (before.benchmark orelse return error.TestExpectedNonNull).load_grams orelse return error.TestExpectedNonNull);
+    try equal(250000, (before.best_volume orelse return error.TestExpectedNonNull).volume_gram_reps orelse return error.TestExpectedNonNull);
     try equal(1, before.rir[10]);
     try equal(1, before.rpe[90]);
     try equal(3, before.targets_met);
-    try equal(2 * day_seconds, before.velocity.?.elapsed_seconds);
+    try equal(2 * day_seconds, (before.velocity orelse return error.TestExpectedNonNull).elapsed_seconds);
     sessions[0] = session("03", &.{work(&.{ metric("repetitions", 4, .count), metric("load", 40, .kg) })});
     const edited = (try a.query(allocator, request(&sessions), .{}, &rows)).summary;
     try equal(2, edited.targets_met);
-    try equal(45359, edited.best_load.?.load_grams.?);
+    try equal(45359, (edited.best_load orelse return error.TestExpectedNonNull).load_grams orelse return error.TestExpectedNonNull);
     try std.testing.expectEqualStrings("01", edited.best_load.?.source.workout_id);
     try std.testing.expect(edited.velocity.?.delta_grams < 0);
-    try equal(edited.e1rm_high.?.e1rm_grams, rows[1].e1rm_grams);
+    try equal((edited.e1rm_high orelse return error.TestExpectedNonNull).e1rm_grams, rows[1].e1rm_grams);
 }
 
 test "analytics pages and unequal blocks retain complete evidence and denominators" {

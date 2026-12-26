@@ -35,7 +35,7 @@ grep -q 'bench-press' <<<"$searched"
 archived=$("$cli" "${common[@]}" exercise archive bench-press --command-id archive-bench --occurred-at 2026-07-26T12:03:00Z)
 grep -q '"availability":"archived"' <<<"$archived"
 active=$("$cli" "${common[@]}" exercise list --limit 10)
-! grep -q 'bench-press' <<<"$active"
+[[ $active != *bench-press* ]]
 all=$("$cli" "${common[@]}" exercise list --limit 10 --include-archived)
 grep -q 'bench-press' <<<"$all"
 

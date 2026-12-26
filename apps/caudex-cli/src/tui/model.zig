@@ -60,3 +60,20 @@ test "model actions stay terminal-library free" {
     const needle = "@im" ++ "port(\"vaxis\")";
     try std.testing.expect(std.mem.indexOf(u8, source, needle) == null);
 }
+
+test "dispatch passes model intents to the executor and propagates failures" {
+    const Receiver = struct {
+        fn execute(context: *anyopaque, action: actions.Action) !void {
+            const direction: *actions.Direction = @ptrCast(@alignCast(context));
+            switch (action) {
+                .move_selection => |value| direction.* = value,
+                else => return error.UnexpectedAction,
+            }
+        }
+    };
+    var direction: actions.Direction = .up;
+    const executor = actions.Executor{ .context = &direction, .execute = Receiver.execute };
+    try actions.dispatch(executor, actionFor(.down) orelse return error.MissingAction);
+    try std.testing.expectEqual(actions.Direction.down, direction);
+    try std.testing.expectError(error.UnexpectedAction, actions.dispatch(executor, .quit));
+}
