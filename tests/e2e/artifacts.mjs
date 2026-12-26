@@ -10,7 +10,7 @@ export const site = join(root, "site");
 const engine = "packages/npm/workout-engine";
 const archive = join(root, "engine.tgz");
 const metadata = join(root, "provenance.json");
-export const assets = ["index.html", "styles.css", "adaptive.json", "dist/app.js",
+export const assets = ["index.html", "styles.css", "adaptive.json", "upper-lower.json", "dist/app.js",
   "dist/indexeddb-workout.js", "wasm/caudex.wasm"];
 const digest = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const read = path => JSON.parse(readFileSync(path, "utf8"));
@@ -56,12 +56,15 @@ async function build(project, candidate) {
     "--no-audit", "--no-fund", ...tarballs);
   const browser = join(project, "browser");
   mkdirSync(browser);
+  for (const entry of ["lab.js", "athlete.js", "volume-coach.js"]) {
+    copyFileSync(join("examples/browser", entry), join(browser, entry));
+  }
   for (const entry of ["app.js", "indexeddb-workout.js"]) {
     copyFileSync(join("examples/browser", entry), join(browser, entry));
     await bundleBrowser(project, entry);
   }
   for (const file of assets) {
-    const from = file.includes("/") ? browser : "examples/browser";
+    const from = file === "upper-lower.json" ? "examples/typescript-node" : file.includes("/") ? browser : "examples/browser";
     copyFileSync(join(from, file), join(site, file));
   }
   return read(join(project, "node_modules/@caudex-workout/engine/package.json")).version;
@@ -93,7 +96,11 @@ export async function prepare(reuse, candidate) {
     // Stamp the HTML before hashing so the displayed identity travels with the tested site.
     const index = join(site, "index.html");
     const label = `Engine ${version} · source ${before.revision}${before.dirty ? " (modified)" : ""}`;
-    writeFileSync(index, readFileSync(index, "utf8").replace("<!-- build-identity -->",
+    // A returning browser may still have the previous release's module cached.
+    const html = readFileSync(index, "utf8")
+      .replace("./dist/app.js", `./dist/app.js?rev=${before.revision}`)
+      .replace("./styles.css", `./styles.css?rev=${before.revision}`);
+    writeFileSync(index, html.replace("<!-- build-identity -->",
       `<p id="build-identity">${label.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</p>`));
     const identity = {
       ...before, version, origin: candidate ? "supplied tarball" : "working tree",

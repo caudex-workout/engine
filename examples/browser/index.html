@@ -14,11 +14,15 @@
     </header>
     <main>
       <section class="hero">
-        <p class="eyebrow">Interactive example</p>
-        <h1>Inspect the decision,<br><em>not just the workout.</em></h1>
-        <p class="lede">Edit a complete request snapshot, switch programming methodologies, and inspect the deterministic recommendation and its evidence.</p>
+        <p class="eyebrow">Pre-release playground</p>
+        <h1>Train and <em>inspect.</em></h1>
+        <p class="lede">Keep a training journal on this device or replay engine decisions in the programming lab.</p>
         <!-- build-identity -->
       </section>
+      <nav class="actions"><a href="#athlete">Training journal</a><a href="#lab">Programming lab</a><a href="#demos">Guided examples</a></nav>
+      <section class="program-lab" id="athlete" aria-label="Training journal">Opening local journal…</section>
+      <section class="program-lab" id="lab"></section>
+      <h2 id="demos">Guided examples</h2>
       <section class="workspace" aria-label="Recommendation playground">
         <div class="panel input-panel">
           <div class="panel-heading">
@@ -38,7 +42,8 @@
               <button id="run-request" disabled class="primary" type="button">Run recommendation <span>→</span></button>
             </div>
           </div>
-          <p id="action-status" class="action-status" role="status" aria-live="polite"></p>
+          <p id="action-status" class="action-status" role="status" aria-live="polite">Loading the engine…</p>
+          <a class="retry-engine" href="./">Reload playground</a>
         </div>
         <div class="panel result-panel">
           <div class="panel-heading">
@@ -99,6 +104,13 @@
       </section>
     </main>
     <footer><span>Runs entirely in this browser</span><span>Deterministic · Stateless · Explainable</span></footer>
-    <script type="module" src="./dist/app.js"></script>
+    <script type="module">
+      import("./dist/app.js").catch(() => {
+        document.body.dataset.status = "failed";
+        document.querySelector("#athlete").textContent = "Engine unavailable. Reload the playground to retry.";
+        document.querySelector("#action-status").textContent = "The playground could not start.";
+        document.querySelector("#result-summary").textContent = "Reload to try again.";
+      });
+    </script>
   </body>
 </html>

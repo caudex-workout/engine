@@ -7,14 +7,20 @@ test("the deployed WASM recommends the athlete's stored working load", async ({ 
   page.on("request", request => {
     if (!request.url().startsWith(baseURL)) outsideSite.push(request.url());
   });
-  const [wasm] = await Promise.all([
-    page.waitForResponse("./wasm/caudex.wasm"),
+  const [script, wasm] = await Promise.all([
+    page.waitForResponse(response => response.url().split("?")[0] === baseURL + "dist/app.js"),
+    page.waitForResponse(response => response.url().split("?")[0] === baseURL + "wasm/caudex.wasm"),
     openPlayground(page),
   ]);
   expect(wasm.ok()).toBe(true);
   expect(wasm.headers()["content-type"]).toMatch(/^application\/wasm\b/);
   const identity = await page.request.get("./build.json");
   const { files, version, revision } = await identity.json();
+  for (const response of [script, wasm]) {
+    expect(new URL(response.url()).searchParams.get("rev")).toBe(revision);
+  }
+  await expect(page.locator("#run-request")).toBeEnabled();
+  await expect(page.locator(".retry-engine")).toBeHidden();
   const build = page.locator("#build-identity");
   await expect(build).toBeVisible();
   await expect(build).toContainText(version);

@@ -1,3 +1,4 @@
+import { mountLab } from "./lab.js";
 import {
   acceptProgramAdvancement,
   createCaudex,
@@ -235,13 +236,15 @@ const programExamples = {
   }),
 };
 
+const buildQuery = new URL(import.meta.url).search;
 try {
-  caudex = await createCaudex();
+  caudex = await createCaudex({ wasmUrl: `../wasm/caudex.wasm${buildQuery}` });
   elements["run-request"].disabled = false;
   runRecommendation();
   startProgramDemo();
 } catch (error) {
   renderFailure(error);
+  if (!caudex) setActionStatus("The WebAssembly engine could not start.", true);
 }
 
 // This deliberately small snapshot is a first-party consumer of the public
@@ -612,7 +615,7 @@ document.querySelector("#adapt-run").addEventListener("click", async () => {
   const summary = document.querySelector("#adapt-summary");
   const output = document.querySelector("#adapt-output");
   try {
-    const { evaluate, compose, workouts, prescribed } = await (await fetch("./adaptive.json")).json();
+    const { evaluate, compose, workouts, prescribed } = await (await fetch(`./adaptive.json${buildQuery}`)).json();
     const run = (operation, key) => {
       const { result } = caudex.adaptVolume({ version: 1, operation });
       if (!(key in result)) throw new Error(formatJson(result));
@@ -641,3 +644,20 @@ document.querySelector("#adapt-run").addEventListener("click", async () => {
     output.textContent = "";
   }
 });
+
+
+if (!caudex && typeof window !== "undefined") {
+  document.querySelector("#athlete").textContent = "Engine unavailable. Reload the playground to retry.";
+} else if (caudex && typeof window !== "undefined") {
+  const inspect = mountLab(document.querySelector("#lab"), caudex, initialRequest, {
+    compositionRequest, volumeDemoRequest,
+  });
+  const journal = document.querySelector("#athlete");
+  try {
+    const moduleUrl = new URL(`./indexeddb-workout.js${buildQuery}`, import.meta.url);
+    const { mountAthlete } = await import(moduleUrl.href);
+    await mountAthlete(journal, inspect, methodologyReferences);
+  } catch (error) {
+    journal.textContent = `Journal unavailable · ${error.message}. Check browser storage and reload.`;
+  }
+}

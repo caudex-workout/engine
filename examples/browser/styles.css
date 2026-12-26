@@ -61,6 +61,8 @@ button:disabled { cursor: not-allowed; opacity: .45; transform: none; }
 .secondary { border: 1px solid var(--line); background: transparent; color: var(--ink); }
 .primary { background: var(--acid); color: #11130f; }
 .action-status { min-height: 1.2em; margin: .75rem 0 0; color: var(--muted); font-size: .75rem; }
+.retry-engine { color: var(--acid); font-size: .85rem; }
+.input-panel:has(#run-request:enabled) .retry-engine { display: none; }
 .action-status.error { color: var(--error); }
 .result-status.success { border-color: var(--acid); color: var(--acid); }
 .result-status.error { border-color: var(--error); color: var(--error); }
@@ -89,3 +91,24 @@ footer { border-top: 1px solid var(--line); color: var(--muted); font-size: .72r
   .local-badge { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) { button { transition: transform 120ms ease; } }
+
+main { padding-top: 2rem; }
+.hero { margin-bottom: 1.5rem; }
+h1 { font-size: clamp(2.6rem, 6vw, 5rem); }
+nav a, #athlete a { color: var(--acid); padding: .7rem 0; }
+.actions { flex-wrap: wrap; }
+#athlete, #lab, pre { overflow-wrap: anywhere; }
+#athlete :is(label,summary), #lab label { color: var(--muted); }
+#athlete label { display: grid; gap: .35rem; }
+#athlete :is(.actions,details), #lab .actions { margin: 1rem 0; align-items: end; }
+#athlete input, #lab input { background: #111411; color: var(--ink); border: 1px solid var(--line); border-radius: .4rem; padding: .6rem; }
+#athlete input[type=number] { width: 6.5rem; }
+#athlete article { border-top: 1px solid var(--line); padding: .65rem 0; }
+#athlete summary, #lab summary { cursor: pointer; padding: .6rem 0; }
+#athlete [role=alert] { color: var(--error); }
+#athlete h3, #demos { margin-top: 2rem; }
+:is(input,select,button,label) { max-width: 100%; min-width: 0; }
+@media (max-width: 850px) {
+  :is(input,select,textarea) { font-size: 16px; }
+  :is(button,select,summary) { min-height: 44px; }
+}

@@ -74,3 +74,5 @@ export async function runPersistedWorkout(request) {
   const active = await startPersistedWorkout(request);
   return finishPersistedWorkout(request, active.id);
 }
+
+export { mountAthlete } from "./athlete.js";

@@ -19,3 +19,15 @@ test("malformed JSON and an unsupported version fail distinctly and recover", as
   expect((await run(page, athlete)).metadata.resultFingerprint).toBe(original.metadata.resultFingerprint);
   await expect(page.locator("body")).toHaveAttribute("data-status", "passed");
 });
+
+for (const asset of ["dist/app.js", "wasm/caudex.wasm"]) {
+  test(`startup recovers after a failed ${asset} download`, async ({ page }) => {
+    await page.route(`**/${asset}*`, route => route.abort(), { times: 1 });
+    await page.goto("./");
+    await expect(page.locator("#action-status")).toContainText("could not start");
+    await expect(page.locator("#run-request")).toBeDisabled();
+    await page.getByRole("link", { name: "Reload playground" }).click();
+    await expect(page.locator("#run-request")).toBeEnabled();
+    await expect(page.locator("#result-status")).toHaveText("Recommended");
+  });
+}
