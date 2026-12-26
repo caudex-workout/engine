@@ -1,5 +1,9 @@
 # Browser playground
 
+[Try the live playground](https://caudex-workout.github.io/engine/) to test
+unreleased changes from `main`. Include the engine version and full source
+commit shown above the request editor when reporting a bug.
+
 The main playground imports only `@caudex-workout/engine`. It provides an
 editable canonical request, switches between the double-progression and RPE
 top-set/backoff methodology factories, and also composes a four-exercise

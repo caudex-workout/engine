@@ -70,12 +70,22 @@ Rebuild after changing installed tools. Run without `--reuse` on any mismatch.
 ## CI, deployment and reproduction
 
 Required CI checks out the PR verification revision. Require **Browser
-integration (Chromium and mobile)** in branch protection. Configure Pages
-to use GitHub Actions. In **Browser qualification**, dispatch `deploy` to
-qualify and upload the static directory. Only `publish` on main deploys it.
-The separate deployment job consumes that upload without rebuilding. Smoke
-uses the deployment URL and expected revision. Dispatch `post` independently
-to check the public site. The release workflow runs the full suite against
+integration (Chromium and mobile)** in branch protection. Every push to `main` runs the `deploy` profile in
+**Browser qualification** and publishes the verified directory unchanged to
+[the playground](https://caudex-workout.github.io/engine/). The displayed
+version can match a release even when the source SHA includes new features.
+Publication runs serialize through live smoke. After any environment approval
+the deploy job skips revisions that no longer match the tip of `main`.
+
+Maintainers must select **GitHub Actions** under **Settings → Pages → Build
+and deployment → Source** and allow `main` in the **github-pages** environment.
+Required reviewers will pause automatic deployment. Leave the custom domain
+unset for the project URL above. To republish manually, dispatch **Browser
+qualification** on `main` with profile `deploy` and `publish` checked. Leave
+it unchecked to qualify and upload only. Dispatch `post` independently to
+check the public site. Automatic live smoke requires the deployed revision.
+
+The release workflow runs the full suite against
 the same integrity-checked tarball staged for publication and retains the
 tested site and provenance as a separate browser candidate for 14 days.
 It does not deploy Pages or add files to the release asset manifest.

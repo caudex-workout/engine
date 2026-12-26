@@ -26,6 +26,7 @@ main { width: min(1440px,100%); margin: auto; padding: clamp(3rem,8vw,7rem) clam
 .eyebrow, .step { color: var(--acid); font: 650 .7rem/1 ui-monospace, monospace; letter-spacing: .14em; text-transform: uppercase; }
 h1 { margin: .5rem 0 1.5rem; font-size: clamp(3rem,7vw,7rem); font-weight: 580; line-height: .9; letter-spacing: -.065em; }
 h1 em { color: var(--acid); font-family: Georgia, serif; font-weight: 400; }
+#build-identity { color: var(--muted); font: 0.85rem/1.5 monospace; overflow-wrap: anywhere; }
 .lede { max-width: 690px; color: var(--muted); font-size: clamp(1rem,2vw,1.25rem); line-height: 1.65; }
 .workspace { display: grid; grid-template-columns: minmax(0,1.05fr) minmax(22rem,.95fr); border: 1px solid var(--line); border-radius: 1rem; overflow: hidden; background: var(--surface); box-shadow: 0 2rem 6rem rgba(0,0,0,.24); }
 .program-lab { margin-top: 1.5rem; padding: clamp(1.25rem,3vw,2rem); border: 1px solid var(--line); border-radius: 1rem; background: var(--surface); box-shadow: 0 2rem 6rem rgba(0,0,0,.18); }

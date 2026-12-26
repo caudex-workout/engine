@@ -90,6 +90,11 @@ export async function prepare(reuse, candidate) {
     if (before.inputs !== after.inputs || before.revision !== after.revision) {
       throw new Error("Sources changed during packaging. Rerun the build.");
     }
+    // Stamp the HTML before hashing so the displayed identity travels with the tested site.
+    const index = join(site, "index.html");
+    const label = `Engine ${version} · source ${before.revision}${before.dirty ? " (modified)" : ""}`;
+    writeFileSync(index, readFileSync(index, "utf8").replace("<!-- build-identity -->",
+      `<p id="build-identity">${label.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</p>`));
     const identity = {
       ...before, version, origin: candidate ? "supplied tarball" : "working tree",
       tarball: digest(archive),

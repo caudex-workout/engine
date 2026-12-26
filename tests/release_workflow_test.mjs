@@ -76,6 +76,12 @@ if (
 }
 const deployGate = browserWorkflow.indexOf('node tests/e2e/run.mjs "$PROFILE"');
 if (
+  !browserWorkflow.includes("push:\n    branches: [main]") ||
+  !browserWorkflow.includes("github.event_name == 'push' && 'deploy'") ||
+  !browserWorkflow.includes("if: env.PROFILE == 'deploy'") ||
+  !browserWorkflow.includes('[[ "$head_sha" == "$GITHUB_SHA" ]]') ||
+  !browserWorkflow.includes("if: steps.head.outputs.current == 'true'") ||
+  !browserWorkflow.includes("uses: actions/deploy-pages@") ||
   deployGate < 0 ||
   browserWorkflow.indexOf("uses: actions/upload-pages-artifact@") < deployGate ||
   !browserWorkflow.includes("path: zig-out/e2e/site/") ||

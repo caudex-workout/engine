@@ -26,7 +26,7 @@ and whether a proposal is accepted or stored.
 - [Zig package integration](#zig-package)
 - [C integration and release artifacts](docs/release/c.md)
 - [CLI and TUI reference client](apps/caudex-cli/README.md)
-- [Browser playground](examples/browser/README.md)
+- [Live browser playground](https://caudex-workout.github.io/engine/) (unreleased main builds) · [Example guide](examples/browser/README.md)
 - [Program planning](docs/programs.md)
 - [Declarative custom programs](docs/contracts/declarative-programs.md) (unreleased)
 - [First-party program library](docs/contracts/program-library.md) (unreleased)

@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import { test, expect } from "../test.mjs";
 import { openPlayground, output } from "./playground.mjs";
 
-test("the deployed WASM recommends the athlete's stored working load", async ({ page }) => {
+test("the deployed WASM recommends the athlete's stored working load", async ({ page, baseURL }) => {
+  const outsideSite = [];
+  page.on("request", request => {
+    if (!request.url().startsWith(baseURL)) outsideSite.push(request.url());
+  });
   const [wasm] = await Promise.all([
     page.waitForResponse("./wasm/caudex.wasm"),
     openPlayground(page),
@@ -10,7 +14,11 @@ test("the deployed WASM recommends the athlete's stored working load", async ({ 
   expect(wasm.ok()).toBe(true);
   expect(wasm.headers()["content-type"]).toMatch(/^application\/wasm\b/);
   const identity = await page.request.get("./build.json");
-  const { files } = await identity.json();
+  const { files, version, revision } = await identity.json();
+  const build = page.locator("#build-identity");
+  await expect(build).toBeVisible();
+  await expect(build).toContainText(version);
+  await expect(build).toContainText(revision);
   expect(createHash("sha256").update(await wasm.body()).digest("hex"))
     .toBe(files["wasm/caudex.wasm"]);
   const result = await output(page);
@@ -24,4 +32,9 @@ test("the deployed WASM recommends the athlete's stored working load", async ({ 
     code: "load", value: { amount: "65.0", unit: "lb" },
   });
   await expect(page.locator("#result-status")).toHaveText("Recommended");
+
+  // This fixture is fetched only when the athlete composes a session.
+  await page.locator("#adapt-run").click();
+  await expect(page.locator("#adapt-summary")).toContainText("→ 4 fly sets");
+  expect(outsideSite, "Playground requests outside the project site").toEqual([]);
 });

@@ -1,6 +1,8 @@
 name: Browser qualification
 
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: "23 5 * * 1"
   workflow_dispatch:
@@ -19,7 +21,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: browser-${{ inputs.profile || 'extended' }}-${{ github.ref }}
+  # Serialize publication through live smoke, including manual runs.
+  group: browser-${{ (github.event_name == 'push' || (inputs.profile == 'deploy' && inputs.publish)) && 'pages' || inputs.profile || 'extended' }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -28,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      PROFILE: ${{ inputs.profile || 'extended' }}
+      PROFILE: ${{ github.event_name == 'push' && 'deploy' || inputs.profile || 'extended' }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,17 +66,18 @@ jobs:
             zig-out/e2e/provenance.json
           retention-days: 14
       - name: Upload the tested site unchanged
-        if: inputs.profile == 'deploy'
+        if: env.PROFILE == 'deploy'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: zig-out/e2e/site/
 
   deploy:
-    if: inputs.profile == 'deploy' && inputs.publish && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (inputs.profile == 'deploy' && inputs.publish))
     needs: qualify
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
@@ -82,13 +86,26 @@ jobs:
     outputs:
       url: ${{ steps.pages.outputs.page_url }}
     steps:
+      - name: Check main again after qualification and environment approval
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$head_sha" == "$GITHUB_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipping superseded revision $GITHUB_SHA"
+          fi
       - name: Deploy the verified artifact
+        if: steps.head.outputs.current == 'true'
         id: pages
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   smoke:
     needs: deploy
-    if: ${{ !cancelled() && (needs.deploy.result == 'success' || inputs.profile == 'post') }}
+    if: ${{ !cancelled() && (needs.deploy.outputs.url != '' || inputs.profile == 'post') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
