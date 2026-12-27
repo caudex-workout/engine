@@ -60,7 +60,11 @@ the custom library, preferences, equipment, templates and workout records.
 
 Open **Templates** from Today or Exercises to revise sets and targets. Each
 start creates a fresh workout with the source template revision. Later template
-edits leave previous workouts intact.
+edits leave previous workouts intact. Use **Manage template** to duplicate,
+rename or delete a routine. Edit one set or all sets and move exercises into
+the order you want. In **History**, open **Create template from workout** to
+copy performed measurements as targets, retaining planned targets for skipped
+sets. Templates never advance a scheduled program.
 
 ### Optional programming
 
@@ -103,14 +107,28 @@ prescribed volume even when the athlete changes the workout.
 
 The rest timer stores a deadline, so it catches up after suspension. Alerts
 and wake locks depend on device support. Pausing keeps the deadline.
-History correction notes leave original results and calculations intact.
-The npm binding has no historical correction and downstream replay workflow.
 
-Progress counts completed sets by session and primary muscle, including
-extra workouts. It compares completed and missed program occurrences.
-Strength estimates use the best loaded set per session, with measured
-singles and Epley estimates for 2–10 reps. These estimates do not drive
-prescriptions.
+### History and progress
+
+History shows the newest sessions first. Filter by exercise or template name,
+session type and inclusive local dates. Expand a session for its sets, targets,
+original prescription and decisions. Notes leave results unchanged.
+
+Choose **Correct a set** to change measurements or outcome after finishing
+any active workout and resolving pending reviews. Check the impact before
+confirming. One journal save updates the result, tracked record and correction
+log. The app discards any unstarted preview and rolls back loads accepted
+from that session onward to their last earlier accepted values or starting
+loads. It also rolls back affected adaptive volume in the current cycle.
+Original decisions remain visible as superseded. Program position stays put.
+Generate again on Today to use corrected evidence and review new proposals.
+The app never accepts replacement decisions automatically.
+
+**Progress** shows recent attendance, completed sets, engine muscle credits
+and exercise logs, including timed efforts. For eligible loaded work, compare
+the heaviest recorded set with the engine’s estimated max, trend, confidence
+and estimated load range. These estimates use up to 32 recent exercise sessions.
+Open Today for a program prescription or Exercises for a next-load suggestion.
 
 ## Install, update and protect your journal
 

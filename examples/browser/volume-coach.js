@@ -106,7 +106,7 @@ function history(snapshot, recent) {
   });
 }
 
-function workout(completion, catalog, keys) {
+export function workout(completion, catalog, keys) {
   return {
     id: bytes(completion.id),
     started_at: bytes(completion.startedAt),

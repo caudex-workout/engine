@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Duplicate browser workout templates or create them from finished sessions.
+  Filter history and correct recorded sets with an explicit rollback of
+  affected programming decisions. Progress now shows exercise logs, engine
+  strength estimates, trends and muscle volume credits.
+
 - Add a searchable exercise library, custom exercises, reusable templates,
   equipment settings and engine-ranked alternatives to the browser app.
   New journal entries retain exercise definitions across later edits.

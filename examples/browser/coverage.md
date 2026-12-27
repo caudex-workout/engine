@@ -27,7 +27,9 @@ revisions, set duplication, set types, corrections, skips and substitutions
 before or after an exercise has started. History retains the tracking record
 alongside the public completion projection for new workouts. The program cursor and tracking
 snapshot commit together. History annotations do not replay past decisions.
-Progress charts summarize saved measurements locally. The original scenario
+Set corrections revise the tracked workout and rebuild its completion with
+`completeForEvaluation`. The host rolls back downstream decisions after
+confirmation. Progress uses `calculateVolume` and adaptive capability estimates. The original scenario
 journal, request inspector, replay tools and independent demos live under
 `#developer` with separate storage. See the [app guide](README.md) for
 installation, migration and backup behavior.
@@ -41,7 +43,7 @@ installation, migration and backup behavior.
 | Standalone prescription | Demo, Lab | Switch between double progression and RPE top set/backoff. Edit the `recommendSession` snapshot and inspect explanation references. |
 | Standalone evaluation | Lab | Replay `evaluatePerformance` with changed results and inspect the proposed methodology state. |
 | Exercise library | Athlete | Search package aliases and custom exercises, filter by setup, inspect past sets, archive a referenced lift and restore it. |
-| Templates | Athlete | Add an exercise from the library, edit targets and start independent sessions with `workflows.startTemplate`. |
+| Templates | Athlete | Save a workout from History or add an exercise from the library, duplicate and edit targets and start independent sessions with `workflows.startTemplate`. |
 | Selection and substitution | Athlete, Demo, Lab | Use `rankExercises` or `findSubstitutes` with explicit equipment, exclusions and preferences. Inspect rejected candidates and score components. |
 | Preference learning | Lab | Supply opportunity revisions to [`reviewPreferences`](../../docs/contracts/preferences.md). A forced swap and a voluntary one provide different evidence. |
 | Mixed progression | Athlete, Demo, Lab | Edit `composeSession` constraints. Run `recommendProgram` and `evaluateProgram` with stable state IDs for each lane. See the [mixed example](../typescript-node/mixed-progression.ts). |
@@ -49,7 +51,7 @@ installation, migration and backup behavior.
 | Declarative compiler | Lab | Wrap [upper-lower.json](../typescript-node/upper-lower.json) in `{ "definition": … }` for `validateProgramDefinition`. Use the normalized result with **engine** `instantiateProgram`, then `prepareProgram` and adaptive `compose`. The [compiler](../../docs/contracts/declarative-programs.md) and structural helpers use distinct documents. |
 | Tracking and conversion | Athlete, Lab | Run `instantiateRecommendation` or `instantiateTemplate`, then `applyTrackingCommand` or `applyTrackingBatch` with explicit IDs, timestamps and revisions. Use `completeForEvaluation` on a finished snapshot. See [tracking fixtures](../../fixtures/tracking/). |
 | Durable workout lifecycle | Athlete | Use `startProgramWorkout`, `completeSet`, reload and `complete`. Inspect the `evaluateProgram` proposal and decide whether to accept state. Inspect history and continue, including missed sessions and deloads. |
-| Volume accounting | Demo, Lab | Compare `calculateVolume` and `estimateVolume` for prescribed versus completed work, direct and indirect credit, caps and remaining targets. |
+| Volume accounting | Athlete, Demo, Lab | Compare `calculateVolume` and `estimateVolume` for prescribed versus completed work, direct and indirect credit, caps and remaining targets. |
 | Portable documents | Lab | Run `exportPortable` and `validatePortableImport` with [portable fixtures](../../fixtures/portable/). Validation is a dry run. Scenario loading is a separate host action. |
 
 ## Adaptive programming
@@ -75,7 +77,7 @@ configuration, catalog, accepted state and evaluation time, for replay.
 | `evaluate` | Athlete, Demo, Lab | Compare fixed and hypertrophy policies, local and systemic readiness, guardrails and proposed state. |
 | `resolve` | Athlete, Demo, Lab | Accept or reject the same proposal. Inspect the resulting state before sending it to planning. |
 | `compose` | Athlete, Demo, Lab | Exclude an exercise and recompose for a substitution. Vary accepted overlays, goals, priorities, progression lanes, equipment and time limits. Compare requested and realized work. |
-| `estimate` | Lab | Inspect [exercise capability](../../docs/contracts/capability.md) using a target effort, evidence and optional transfer. |
+| `estimate` | Athlete, Lab | Inspect [exercise capability](../../docs/contracts/capability.md) using a target effort, evidence and optional transfer. |
 | `program_library` | Lab | Run [list, select, example, instantiate and prepare](../../docs/contracts/program-library.md) against pinned preset versions. |
 | `check_bounds` | Lab | Test [programming bounds](../../docs/contracts/programming-bounds.md) and distinguish warnings from hard diagnostics. |
 | `compare` | Lab | Compare time budgets, extra time, station loss, priority or exclusion against one baseline. Inspect conflicts and optional replacement lanes. |

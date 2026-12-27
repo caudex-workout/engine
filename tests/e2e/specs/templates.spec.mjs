@@ -95,3 +95,65 @@ test("archiving custom work keeps its template reference and blocks new starts",
   await click("Start template");
   expect((await athlete()).tracking.snapshot.workouts[0].exercises[0].exerciseId).toBe(custom.id);
 });
+
+test("save a varied workout, edit a copy and retain the original and history", async ({ page }) => {
+  const { coach, click, open, athlete } = await journal(page);
+  await click("Start empty workout");
+  await coach.getByLabel("Exercise to add").selectOption("squat");
+  await click("Add exercise");
+  await open("Edit exercise & sets");
+  await coach.getByLabel("Set type").selectOption("warmup");
+  await expect(coach.getByText("Edit exercise & sets").locator("..")).not.toHaveAttribute("open", "");
+  const load = coach.getByLabel("Load (lb)", { exact: true });
+  const reps = coach.getByLabel("Reps", { exact: true });
+  await load.fill("45");
+  await reps.fill("10");
+  await click("Record set");
+  await click("Add set");
+  await load.fill("135");
+  await reps.fill("5");
+  await coach.getByLabel("RPE", { exact: true }).fill("8");
+  await click("Record set");
+  await click("Finish workout");
+  const [entry] = (await athlete()).entries;
+  await page.goto("./#progress");
+  await expect(coach).toContainText("Heaviest set · 135 lb × 5");
+  await expect(coach).toContainText(/Estimated max · [\d.]+ lb/);
+
+  await page.goto("./#history");
+  await open("Manual workout");
+  await open("Create template from workout");
+  await coach.getByLabel("New template name").fill("Squat day");
+  await click("Save as template");
+  await coach.getByRole("link", { name: "View templates" }).click();
+  const [original] = (await athlete()).templates;
+  expect(original.exercises[0].sets).toEqual(entry.completion.exercises[0].sets.map(set => ({
+    kind: set.kind, targetMetrics: set.actualMetrics,
+  })));
+  await open("Manage template");
+  await coach.getByLabel("Copy name").fill("Light day");
+  await click("Duplicate template");
+  const copy = coach.locator("article").filter({ hasText: "Light day" });
+  await copy.locator("summary").filter({ hasText: "Barbell squat" }).click();
+  await copy.getByLabel("Edit targets for").selectOption("set1");
+  await copy.getByLabel("Target load (lb)").fill("95");
+  await click("Save targets");
+  await copy.getByText("Manage template").click();
+  await copy.getByLabel("Template name", { exact: true }).fill("Recovery day");
+  await click("Rename template");
+  await page.reload();
+  const [unchanged, revised] = (await athlete()).templates;
+  expect(unchanged).toEqual(original);
+  expect(revised.id).not.toBe(original.id);
+  expect(revised.displayName).toBe("Recovery day");
+  expect(revised.exercises[0].sets[0]).toEqual(original.exercises[0].sets[0]);
+  expect(revised.exercises[0].sets[1].targetMetrics).toContainEqual({
+    code: "load", value: { amount: "95", unit: "lb" },
+  });
+  await coach.locator("article").filter({ hasText: "Recovery day" }).getByText("Manage template").click();
+  page.once("dialog", dialog => dialog.accept());
+  await click("Delete template");
+  const saved = await athlete();
+  expect(saved.templates).toEqual([original]);
+  expect(saved.entries).toEqual([entry]);
+});

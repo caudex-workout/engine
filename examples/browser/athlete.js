@@ -1,9 +1,12 @@
+import { historyPage } from "./history.js";
+import { progress } from "./progress.js";
+import { correctSet } from "./corrections.js";
 import { library } from "./library.js";
 import { templates, addToTemplate } from "./templates.js";
 import { availableEquipment, configureMethod, equipmentSettings, progression } from "./equipment.js";
 import { openStore, dataControls, decodeBackup } from "./store.js";
 import { track as train, startManual, addCatalogExercise, includeExercise, forEvaluation, workoutCatalog, exerciseNames } from "./training.js";
-import { preferences, profile, excluded, progress, historyPage, displayMetrics, explanations, summary } from "./views.js";
+import { preferences, profile, excluded, displayMetrics, explanations, summary } from "./views.js";
 import {
   createCaudex, defineProgram, instantiateProgram, resolveNextSession,
   proposeProgramAdvancement, acceptProgramAdvancement,
@@ -283,8 +286,9 @@ export async function mountAthlete(root, inspect, methods) {
     } else if (page === "program") programPage();
     else if (page === "templates") templates(root, ui, athlete, startTemplate);
     else if (page === "history") historyPage(root, athlete, ui,
-      !athlete.workoutId && !athlete.pending && (previous => manual({ previous })));
-    else if (page === "progress") progress(root, athlete, ui);
+      !athlete.workoutId && !athlete.pending && (previous => manual({ previous })),
+      (...args) => correctSet({ athlete, engine, catalog, save, metrics }, ...args));
+    else if (page === "progress") progress(root, athlete, ui, catalog);
     else return false;
     if (athlete?.workoutId) add(root, "a", "Return to workout").href = "#today";
     return true;
@@ -555,9 +559,9 @@ export async function mountAthlete(root, inspect, methods) {
       const last = athlete.entries.at(-1);
       if (last?.completion) {
         add(parent, "p", "Last workout · " + new Date(last.date).toLocaleDateString() + " · " +
-          (last.manual ? "Extra workout" : last.acceptedProgression ? "Progression accepted" : "Previous loads kept"));
+          (last.superseded ? "History corrected · prior decisions superseded" : last.manual ? "Extra workout" : last.acceptedProgression ? "Progression accepted" : "Previous loads kept"));
       }
-      if (last?.evaluation) explanations(parent, last.evaluation, ui);
+      if (last?.evaluation && !last.superseded) explanations(parent, last.evaluation, ui);
       if (config.days?.length) add(parent, "p", "Preferred days · " + config.days.join(", "));
     }
     if (!sandbox && athlete.offset) add(parent, "p", "This migrated profile uses a simulated date · " + clock.now().slice(0, 10));
@@ -623,7 +627,7 @@ export async function mountAthlete(root, inspect, methods) {
       if (forProgression) {
         // The athlete already accepted or declined progression for these lifts.
         // Replaying them over the accepted lane could apply the decision twice.
-        if (!entry.manual) for (const lift of entry.prescription?.exercises ?? []) resolved.add(lift.exerciseId);
+        if (!entry.manual && !entry.superseded) for (const lift of entry.prescription?.exercises ?? []) resolved.add(lift.exerciseId);
         workout.exercises = workout.exercises.filter(e => !resolved.has(e.exerciseId));
       }
       if (workout.exercises.length) workouts.push(workout);

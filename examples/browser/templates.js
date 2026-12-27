@@ -1,4 +1,4 @@
-import { kg, lb, metrics, reps as repetitions, seconds } from "@caudex-workout/engine";
+import { kg, lb, metrics, minutes, reps as repetitions, rir, rpe, seconds } from "@caudex-workout/engine";
 
 // Store the public WorkoutTemplateDocument directly. The engine creates
 // workout, membership and set IDs only when the athlete starts a copy.
@@ -6,14 +6,23 @@ const validText = value => typeof value === "string" && value.length <= 200 && v
   new TextEncoder().encode(value).length <= 200;
 const setCount = template => template.exercises.reduce((n, exercise) => n + exercise.sets.length, 0);
 
+function distance(amount) {
+  // The SDK has no meters helper. Reuse the same non-negative decimal bounds.
+  return { amount: seconds(amount).amount, unit: "m" };
+}
+
 function validSet({ kind, targetMetrics }) {
-  if (kind !== "working" || !Array.isArray(targetMetrics) || targetMetrics.length > 3) return false;
+  if (!validText(kind) || !Array.isArray(targetMetrics) || targetMetrics.length > 6) return false;
   const codes = new Set();
   for (const { code, value } of targetMetrics) {
     if (codes.has(code) || typeof value.amount !== "string") return false;
     codes.add(code);
     // Use the same public measurement validation as the editor on restore.
     if (code === "duration" && value.unit === "s") seconds(value.amount);
+    else if (code === "duration" && value.unit === "min") minutes(value.amount);
+    else if (code === "distance" && value.unit === "m") distance(value.amount);
+    else if (code === "rpe" && value.unit === "rpe") rpe(value.amount);
+    else if (code === "rir" && value.unit === "rir") rir(value.amount);
     else if (code === "load" && value.unit === "kg") kg(value.amount);
     else if (code === "load" && value.unit === "lb") lb(value.amount);
     else if (code === "repetitions" && value.unit === "count") {
@@ -38,6 +47,13 @@ export function validateTemplates(athlete) {
   });
 }
 
+function revise(template) {
+  if (!Number.isSafeInteger(template.revision + 1)) {
+    throw new Error("Duplicate this template before editing. Its revision limit has been reached.");
+  }
+  template.revision++;
+}
+
 function rename(athlete, template, name) {
   const displayName = name.trim();
   if (!validText(displayName)) throw new Error("Enter a template name up to 200 bytes long.");
@@ -47,19 +63,22 @@ function rename(athlete, template, name) {
   template.displayName = displayName;
 }
 
-function create(athlete, name) {
-  const template = { schemaVersion: 1, id: crypto.randomUUID(), revision: 1, exercises: [] };
+function create(athlete, name, exercises = []) {
+  const template = { schemaVersion: 1, id: crypto.randomUUID(), revision: 1, exercises };
   athlete.templates ??= [];
   rename(athlete, template, name);
+  if (!validateTemplates({ customExercises: athlete.customExercises, templates: [template] })) {
+    throw new Error("Check the workout’s exercises and targets. A template allows 128 exercises and 256 sets.");
+  }
   athlete.templates.push(template);
   return template;
 }
 
-function setsFor(template, count, targetMetrics, replacing = 0) {
+function setsFor(template, count, targetMetrics, replacing = 0, kind = "working") {
   if (!Number.isInteger(count) || count < 1 || setCount(template) - replacing + count > 256) {
     throw new Error("Use whole sets, with at least one per exercise and at most 256 per template.");
   }
-  return Array.from({ length: count }, () => ({ kind: "working", targetMetrics }));
+  return Array.from({ length: count }, () => ({ kind, targetMetrics: structuredClone(targetMetrics) }));
 }
 
 function countField(parent, ui, value) {
@@ -73,7 +92,7 @@ function countField(parent, ui, value) {
 
 export function addToTemplate(panel, item, ui, athlete) {
   if (!athlete) return;
-  const { button, details, field, row, add, save } = ui;
+  const { button, details, field, row, save } = ui;
   const section = details(panel, "Add to template");
   const choices = athlete.templates ?? [];
   const template = field(section, "Template", choices[0]?.id ?? "", {
@@ -89,33 +108,49 @@ export function addToTemplate(panel, item, ui, athlete) {
     const target = existing ?? create(athlete, name.value);
     if (target.exercises.length >= 128) throw new Error("A template can contain up to 128 exercises.");
     target.exercises.push({ exerciseId: item.id, sets: setsFor(target, Number(sets.value), []) });
-    if (existing) target.revision++;
+    if (existing) revise(target);
     await save();
-    const message = add(ui.root, "p");
-    message.role = "status";
-    message.textContent = item.name + " added to " + target.displayName + ". ";
-    add(message, "a", "View templates").href = "#templates";
-    ui.root.prepend(message);
-    message.scrollIntoView({ block: "nearest" });
+    savedMessage(ui, item.name + " added to " + target.displayName);
   }, "secondary");
 }
 
-function editExercise(panel, ui, athlete, template, exercise, index) {
-  const { add, button, field, details, row, metrics: display, names, save } = ui;
-  const id = exercise.exerciseId;
-  const unavailable = athlete.customExercises?.some(e => e.id === id && e.archived) ? "Archived"
-    : !Object.hasOwn(names, id) ? "Unavailable"
-    : athlete.preferences?.[id] === "excluded" ? "Excluded" : "";
-  const targets = exercise.sets[0].targetMetrics;
-  const summary = [names[id] ?? id, exercise.sets.length + " sets", display(targets), unavailable].filter(Boolean);
-  const editor = details(panel, summary.join(" · "));
-  if (unavailable) add(editor, "p", "Remove this exercise or restore its availability in Exercises before starting.");
-  const amount = code => targets.find(m => m.code === code)?.value;
+function savedMessage(ui, text) {
+  const message = ui.add(ui.root, "p", text + ". ");
+  message.role = "status";
+  ui.add(message, "a", "View templates").href = "#templates";
+  ui.root.prepend(message);
+  message.scrollIntoView({ block: "nearest" });
+}
+
+export function templateFromWorkout(panel, athlete, entry, ui) {
+  const section = ui.details(panel, "Create template from workout");
+  ui.add(section, "p", "Logged results become targets. Skipped sets keep their planned targets.");
+  const name = ui.field(section, "New template name", "");
+  ui.button(section, "Save as template", async () => {
+    const exercises = entry.completion.exercises.filter(e => e.sets.length).map(exercise => ({
+      exerciseId: exercise.exerciseId,
+      sets: exercise.sets.map(set => ({
+        kind: set.kind ?? "working",
+        targetMetrics: structuredClone(set.actualMetrics?.length ? set.actualMetrics : set.targetMetrics ?? []),
+      })),
+    }));
+    if (!exercises.length) throw new Error("This workout has no sets to copy.");
+    const template = create(athlete, name.value, exercises);
+    await ui.save();
+    savedMessage(ui, "Created " + template.displayName);
+  }, "secondary");
+}
+
+function targetEditor(editor, ui, athlete, set) {
+  const inputs = ui.row(editor);
+  const amount = code => set.targetMetrics.find(m => m.code === code)?.value;
   const unit = amount("load")?.unit ?? athlete.config.unit ?? "lb";
-  const inputs = row(editor);
-  const count = countField(inputs, ui, exercise.sets.length);
+  const timeUnit = amount("duration")?.unit ?? "s";
+  const kind = ui.field(inputs, "Set type", set.kind, {
+    [set.kind]: set.kind, warmup: "Warm-up", working: "Working", top: "Top set", backoff: "Backoff",
+  });
   function target(label, code) {
-    const input = field(inputs, label, amount(code)?.amount ?? "");
+    const input = ui.field(inputs, label, amount(code)?.amount ?? "");
     input.type = "number";
     input.min = "0";
     input.step = code === "repetitions" ? "1" : "any";
@@ -124,23 +159,81 @@ function editExercise(panel, ui, athlete, template, exercise, index) {
   }
   const load = target("Target load (" + unit + ")", "load");
   const reps = target("Target reps", "repetitions");
-  const time = target("Target duration (s)", "duration");
-  add(editor, "p", "Targets apply to every set. Leave them blank to decide during training.");
-  const controls = row(editor);
-  button(controls, "Save targets", () => {
-    if ([load, reps, time].some(input => !input.checkValidity())) throw new Error("Check the target measurements.");
-    const values = load.value || reps.value || time.value ? metrics({
+  const time = target("Target duration (" + timeUnit + ")", "duration");
+  const meters = target("Target distance (m)", "distance");
+  const effort = target("Target RPE", "rpe");
+  const reserve = target("Target RIR", "rir");
+  return () => {
+    const fields = [load, reps, time, meters, effort, reserve];
+    if (fields.some(input => !input.checkValidity())) throw new Error("Check the target measurements.");
+    const extra = [];
+    if (time.value) extra.push({ code: "duration", value: (timeUnit === "min" ? minutes : seconds)(time.value) });
+    if (meters.value) extra.push({ code: "distance", value: distance(meters.value) });
+    const targetMetrics = fields.some(input => input.value) ? metrics({
       load: load.value ? (unit === "kg" ? kg : lb)(load.value) : undefined,
       reps: reps.value ? Number(reps.value) : undefined,
-      metrics: time.value ? [{ code: "duration", value: seconds(time.value) }] : [],
+      rpe: effort.value || undefined, rir: reserve.value || undefined, metrics: extra,
     }) : [];
-    exercise.sets = setsFor(template, Number(count.value), values, exercise.sets.length);
-    template.revision++;
+    return { kind: kind.value, targetMetrics };
+  };
+}
+
+function editExercise(panel, ui, athlete, template, exercise, index) {
+  const { add, button, field, details, row, metrics: display, names, save } = ui;
+  const id = exercise.exerciseId;
+  const unavailable = athlete.customExercises?.some(e => e.id === id && e.archived) ? "Archived"
+    : !Object.hasOwn(names, id) ? "Unavailable"
+    : athlete.preferences?.[id] === "excluded" ? "Excluded" : "";
+  const first = exercise.sets[0];
+  const pattern = JSON.stringify(first);
+  const varied = exercise.sets.some(set => JSON.stringify(set) !== pattern);
+  const description = varied ? "Varied sets" : display(first.targetMetrics);
+  const summary = [names[id] ?? id, exercise.sets.length + " sets", description, unavailable].filter(Boolean);
+  const editor = details(panel, summary.join(" · "));
+  if (unavailable) add(editor, "p", "Remove this exercise or restore its availability in Exercises before starting.");
+  const count = countField(editor, ui, exercise.sets.length);
+  const options = { all: "All sets" };
+  exercise.sets.forEach((set, i) => {
+    options["set" + i] = ["Set " + (i + 1), set.kind, display(set.targetMetrics)].filter(Boolean).join(" · ");
+  });
+  const scope = field(editor, "Edit targets for", varied ? "set0" : "all", options);
+  const section = add(editor, "div");
+  let read;
+  scope.onchange = () => {
+    section.replaceChildren();
+    const set = scope.value === "all" ? first : exercise.sets[Number(scope.value.slice(3))];
+    read = targetEditor(section, ui, athlete, set);
+    if (scope.value === "all") add(section, "p", "Saving replaces every set with these targets and type.");
+  };
+  scope.onchange();
+  const controls = row(editor);
+  button(controls, "Save targets", () => {
+    const set = read();
+    const total = Number(count.value);
+    const sets = setsFor(template, total, set.targetMetrics, exercise.sets.length, set.kind);
+    if (scope.value !== "all") {
+      const selected = Number(scope.value.slice(3));
+      if (selected >= total) throw new Error("Select a set within the new set count.");
+      // Preserve other sets when resizing. New sets copy the selected targets.
+      exercise.sets.slice(0, total).forEach((item, i) => { if (i !== selected) sets[i] = item; });
+    }
+    exercise.sets = sets;
+    revise(template);
     return save();
   });
+  function move(to) {
+    template.exercises.splice(index, 1);
+    template.exercises.splice(to, 0, exercise);
+    revise(template);
+    return save();
+  }
+  if (index > 0) button(controls, "Move exercise up", () => move(index - 1), "secondary");
+  if (index + 1 < template.exercises.length) {
+    button(controls, "Move exercise down", () => move(index + 1), "secondary");
+  }
   button(controls, "Remove from template", () => {
     template.exercises.splice(index, 1);
-    template.revision++;
+    revise(template);
     return save();
   }, "secondary");
   return Boolean(unavailable);
@@ -148,6 +241,7 @@ function editExercise(panel, ui, athlete, template, exercise, index) {
 
 export function templates(parent, ui, athlete, start) {
   const { add, row, field, button, save } = ui;
+  add(parent, "p", "Templates start independent workouts. They never advance your program.");
   const controls = row(parent);
   const name = field(controls, "New template name", "");
   button(controls, "Create template", () => {
@@ -172,7 +266,12 @@ export function templates(parent, ui, athlete, start) {
     const actions = row(settings);
     button(actions, "Rename template", () => {
       rename(athlete, template, title.value);
-      template.revision++;
+      revise(template);
+      return save();
+    }, "secondary");
+    const copy = field(settings, "Copy name", template.displayName + " copy");
+    button(settings, "Duplicate template", () => {
+      create(athlete, copy.value, structuredClone(template.exercises));
       return save();
     }, "secondary");
     button(actions, "Delete template", () => {

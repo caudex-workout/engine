@@ -120,25 +120,12 @@ export function explanations(parent, result, { add, details, names }) {
   }
 }
 
-function recordedNames(entry, names) {
+export function recordedNames(entry, names) {
   const saved = Object.fromEntries((entry?.extras ?? []).map(item => [item.id, item.name]));
   return { ...names, ...saved };
 }
 
-function primaryMuscles(snapshot, id) {
-  if (snapshot) {
-    return (snapshot.muscleContributions ?? []).filter(item => item.role === "primary").map(({ muscleId }) => {
-      const name = muscleId.split(":").at(-1).replaceAll("-", " ");
-      return name.charAt(0).toUpperCase() + name.slice(1);
-    });
-  }
-  // Older journal entries predate captured exercise definitions.
-  return ({ bench: ["Chest"], fly: ["Chest"], "db-fly": ["Chest"], squat: ["Quadriceps"],
-    hinge: ["Hamstrings"], row: ["Back"], press: ["Shoulders"] })[id]
-    ?? recordById.get(id)?.primaryMuscles.map(m => m.sourceValue) ?? [];
-}
-
-const label = (id, names) => names[id] ?? recordById.get(id)?.name ?? id;
+export const label = (id, names) => names[id] ?? recordById.get(id)?.name ?? id;
 export function summary(parent, completion, { add, names: current, metrics }, entry) {
   const names = recordedNames(entry, current);
   const tracked = entry?.tracked;
@@ -158,111 +145,4 @@ export function summary(parent, completion, { add, names: current, metrics }, en
       if (set.targetMetrics?.length) add(parent, "small", "Planned · " + metrics(set.targetMetrics));
     }
   }
-}
-
-export function historyPage(parent, athlete, ui, repeat) {
-  const { add, details } = ui;
-  if (!athlete.entries.length) return add(parent, "p", "Your first finished session will appear here.");
-  add(parent, "p", "Add correction notes to keep a record of mistakes. Completed sets, charts and later programming keep the original values because this engine cannot replay history here.");
-  for (const entry of athlete.entries.toReversed()) {
-    const panel = details(parent, new Date(entry.date).toLocaleDateString() + " · " + (entry.manual ? "Manual workout" : entry.intent?.roleId ?? entry.phase) + " · " + (entry.completion ? "Completed" : "Missed"));
-    panel.ontoggle = () => {
-      if (!panel.open || panel.childElementCount > 1 || !entry.completion) return;
-      if (repeat) ui.button(panel, "Repeat workout", () => repeat(entry));
-      summary(panel, entry.completion, ui, entry);
-      if (entry.prescription) {
-        const plan = details(panel, "Original prescription");
-        const originalNames = recordedNames(entry, ui.names);
-        for (const lift of entry.prescription.exercises) {
-          add(plan, "h3", label(lift.exerciseId, originalNames));
-          for (const set of lift.sets) add(plan, "p", ui.metrics(set.targetMetrics));
-        }
-        if (entry.historyWarning) add(plan, "p", entry.historyWarning);
-        explanations(plan, entry, { ...ui, names: originalNames });
-      }
-      for (const note of entry.corrections ?? []) add(panel, "p", new Date(note.date).toLocaleDateString() + " · Correction · " + note.text);
-      const correction = details(panel, "Add a correction note");
-      const note = ui.field(correction, "Correction", "");
-      note.maxLength = 500;
-      ui.button(correction, "Save note", async () => {
-        if (!note.value.trim()) throw new Error("Enter a correction first.");
-        (entry.corrections ??= []).push({ date: new Date().toISOString(), text: note.value.trim() });
-        await ui.save();
-      }, "secondary");
-      if (!entry.manual) {
-        add(panel, "p", entry.seeded ? "Sample history" : entry.advanced === false ? "Program position kept" : entry.acceptedProgression ? "Progression accepted" : "Loads held");
-        explanations(panel, entry.evaluation, ui);
-      }
-      if (entry.volumeDecision) add(panel, "p", "Volume · " + entry.volumeDecision.action + " · " + entry.volumeDecision.proposal.reason.replaceAll("_", " "));
-    };
-  }
-}
-
-export function progress(parent, athlete, { add, field, names }) {
-  const unit = athlete.config.unit ?? "lb";
-  const completed = athlete.entries.filter(e => e.completion);
-  if (!completed.length) return add(parent, "p", "Complete a workout to see your trends.");
-  const now = Date.now() + (athlete.offset ?? 0);
-  const week = completed.filter(e => Date.parse(e.date) <= now && now - Date.parse(e.date) < 7 * 86400000);
-  const planned = athlete.entries.filter(e => !e.manual && e.advanced !== false);
-  add(parent, "h2", `${week.length} workouts in the last 7 days${athlete.planning ? " · goal " + (athlete.config.frequency ?? 3) : ""}`);
-  if (planned.length) add(parent, "p", `${planned.filter(e => e.completion).length} of ${planned.length} resolved program sessions completed`);
-  const groups = new Map();
-  const lifts = new Map();
-  const volume = [];
-  for (const { date, completion, extras } of completed) {
-    let sets = 0;
-    for (const { exerciseId: id, sets: work } of completion.exercises) {
-      const snapshot = extras?.find(item => item.id === id);
-      const muscles = primaryMuscles(snapshot, id);
-      for (const set of work.filter(s => s.status === "completed")) {
-        sets++;
-        for (const muscle of muscles) groups.set(muscle, (groups.get(muscle) ?? 0) + 1);
-        const metric = code => set.actualMetrics.find(m => m.code === code)?.value;
-        const load = metric("load");
-        const reps = Number(metric("repetitions")?.amount);
-        if (!load || !["lb", "kg"].includes(load.unit) || !(reps > 0)) continue;
-        const weight = convert(load, unit);
-        if (!lifts.has(id)) lifts.set(id, []);
-        lifts.get(id).push({ date, weight, reps, name: snapshot?.name });
-      }
-    }
-    volume.push([new Date(date).toLocaleDateString(), sets]);
-  }
-  function bars(root, rows) {
-    const max = rows.reduce((m, [, n]) => Math.max(m, n), 1);
-    for (const [title, value] of rows) {
-      const bar = add(root, "div", title + " · " + value, "bar");
-      bar.style.setProperty("--width", value / max * 100 + "%");
-    }
-  }
-  if (lifts.size) {
-    const select = field(parent, "Exercise", lifts.keys().next().value, Object.fromEntries([...lifts.keys()].map(id => [id, label(id, names)])));
-    const graph = add(parent, "article");
-    select.onchange = () => {
-      graph.replaceChildren();
-      const sets = lifts.get(select.value);
-      const best = sets.reduce((a, b) => a.weight > b.weight || (a.weight === b.weight && a.reps >= b.reps) ? a : b);
-      add(graph, "h3", `Heaviest set · ${best.weight} ${unit} × ${best.reps}`);
-      const trend = new Map();
-      for (const s of sets) {
-        if (s.reps > 10 || s.weight <= 0) continue;
-        const estimate = s.reps === 1 ? s.weight : s.weight * (1 + s.reps / 30);
-        if (estimate > (trend.get(s.date)?.estimate ?? 0)) trend.set(s.date, { ...s, estimate });
-      }
-      add(graph, "p", "Best estimated max per session · Epley for 2–10 reps, actual singles (" + unit + ")");
-      if (!trend.size) add(graph, "p", "No qualifying loaded sets.");
-      bars(graph, [...trend.values()].slice(-12).map(s => [new Date(s.date).toLocaleDateString() + " · " + s.weight + " × " + s.reps, +s.estimate.toFixed(1)]));
-      const list = add(graph, "details");
-      add(list, "summary", "All completed sets");
-      for (const s of sets.toReversed()) add(list, "p", new Date(s.date).toLocaleDateString() + " · " +
-        (s.name && s.name !== names[select.value] ? s.name + " · " : "") + s.weight + " " + unit + " × " + s.reps);
-    };
-    select.onchange();
-  }
-  add(parent, "h3", "Completed sets · last 12 workouts");
-  bars(parent, volume.slice(-12));
-  add(parent, "h3", "Primary muscles · all completed sets");
-  add(parent, "p", "A set can count for multiple muscles. Unclassified exercises are omitted.");
-  bars(parent, [...groups]);
 }

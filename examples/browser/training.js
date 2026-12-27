@@ -342,7 +342,7 @@ function numberField(parent, field, label, value, integer = false) {
   return input;
 }
 
-function measurementFields(parent, { add, athlete, field }, defaults, exerciseId) {
+export function measurementFields(parent, { add, athlete, field }, defaults, exerciseId) {
   const value = code => defaults.find(m => m.code === code)?.value;
   const unit = athlete.config.unit ?? "lb";
   const weight = value("load");
