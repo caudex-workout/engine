@@ -3,8 +3,14 @@ import { stored } from "./playground.mjs";
 
 test.use({ hasTouch: true, viewport: { width: 360, height: 720 } });
 
-async function start(page) {
+async function openTraining(page) {
   await page.goto("./");
+  // The offline status can reflow the narrow header during the first tap.
+  await expect(page.locator("#offline-status")).toContainText("Offline ready");
+}
+
+async function start(page) {
+  await openTraining(page);
   const coach = page.locator("#coach");
   const button = name => coach.getByRole("button", { name, exact: true });
   async function tap(name) {
@@ -102,7 +108,7 @@ test("rest uses elapsed wall time across app closures and can be switched off", 
 });
 
 test("manual tracking saves valid rest defaults and rejects out-of-range durations", async ({ page }) => {
-  await page.goto("./");
+  await openTraining(page);
   const coach = page.locator("#coach");
   await coach.getByRole("button", { name: "Track without a program" }).tap();
   await expect(coach.getByRole("button", { name: "Start empty workout" })).toBeVisible();
@@ -123,7 +129,7 @@ test("manual tracking saves valid rest defaults and rejects out-of-range duratio
 });
 
 test("upcoming training and templates share a tab while diagnostics stay in Settings", async ({ page }) => {
-  await page.goto("./");
+  await openTraining(page);
   const coach = page.locator("#coach");
   await coach.getByRole("button", { name: "Create athlete" }).tap();
   await expect(page.getByRole("link", { name: "Developer playground" })).toHaveCount(0);
