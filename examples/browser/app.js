@@ -661,5 +661,6 @@ if (typeof window !== "undefined") {
   } catch (error) {
     document.body.dataset.status = "failed";
     journal.textContent = `Journal unavailable · ${error.message}. Check browser storage and reload.`;
+    if (!developer) window.retryJournal();
   }
 }

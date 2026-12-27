@@ -3,7 +3,7 @@ import {
 } from "@caudex-workout/engine";
 import { records } from "@caudex-workout/exercise-catalog";
 import { exerciseById, searchExercises } from "./library.js";
-import { availableEquipment, equipmentId } from "./equipment.js";
+import { availableEquipment, equipmentId, requirements } from "./equipment.js";
 import { chestCatalog } from "./volume-coach.js";
 
 const catalogRecords = new Map(records.map(item => [item.id, item]));
@@ -109,9 +109,19 @@ async function edit({ athlete, active, engine, persistence, save }, changes) {
     hostScopeKey: athlete.id, workoutId, snapshot: applyChanges(engine, athlete, snapshot, workoutId, changes),
   }, revision);
   await save();
-  if (changes.some(([operation]) => ["addExercise", "addSet", "duplicateSet", "swapExercise"].includes(operation))) {
+  if (changes.some(([operation]) => ["addExercise", "addSet", "duplicateSet", "swapExercise", "completeSet", "skipSet"].includes(operation))) {
     // The picker can be far below the keyboard on a long workout.
-    document.querySelector(".training .set-numbers")?.scrollIntoView({ block: "nearest" });
+    revealEditor();
+  }
+}
+
+function revealEditor() {
+  // Anchor on the exercise so the sticky countdown cannot cover Add set.
+  const title = document.querySelector(".training > h3");
+  if (title && matchMedia("(max-width: 640px)").matches) {
+    title.scrollIntoView({ block: "start" });
+  } else {
+    document.querySelector(".training .set-numbers, .training .workout-summary")?.scrollIntoView({ block: "nearest" });
   }
 }
 
@@ -152,33 +162,63 @@ function elapsed(seconds) {
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 }
 
-function timer(parent, { athlete, add, button, save }, seconds) {
+const restOptions = { "": "Default", 0: "Off", 30: "30s", 60: "60s", 90: "90s", 120: "120s", 180: "180s" };
+
+// The saved deadline is authoritative. A suspended tab may miss every tick.
+if (typeof window !== "undefined") {
+  const refresh = () => document.querySelector(".training .rest-clock")?.dispatchEvent(new Event("refresh"));
+  window.addEventListener("pageshow", refresh);
+  document.addEventListener("visibilitychange", refresh);
+}
+
+function timer(parent, { athlete, add, button, field, save, run }, seconds) {
   const state = athlete.training;
   const panel = add(parent, "div", null, "rest-clock");
   const display = add(panel, "strong");
-  const update = () => {
-    if (!panel.isConnected) return;
-    if (!state.restUntil) {
-      display.textContent = "Rest · " + elapsed(seconds);
-      return;
-    }
-    const left = Math.ceil((state.restUntil - Date.now()) / 1000);
-    display.textContent = left > 0 ? "Rest · " + elapsed(left) : "Rest over";
-    if (left > 0) setTimeout(update, 500);
-    else if (Date.now() - state.restUntil < 500 && !document.hidden) navigator.vibrate?.(150);
+  display.role = "timer";
+  const choice = field(panel, "Auto rest", state.autoRest ?? "", restOptions);
+  choice.parentElement.classList.add("rest-duration");
+  choice.onchange = () => run(() => {
+    if (choice.value === "") delete state.autoRest;
+    else state.autoRest = Number(choice.value);
+    if (state.autoRest === 0) delete state.restUntil;
+    return save();
+  });
+  const duration = Object.hasOwn(restOptions, state.autoRest) && Number.isInteger(state.autoRest)
+    ? state.autoRest : seconds;
+  const start = button(panel, "Start rest", () => {
+    state.restUntil = Date.now() + (duration || seconds) * 1000;
+    return save();
+  }, "secondary");
+  const adjust = delta => () => {
+    state.restUntil = Math.max(Date.now(), state.restUntil) + delta * 1000;
+    return save();
   };
+  const running = [
+    button(panel, "−15s", adjust(-15), "secondary"),
+    button(panel, "+15s", adjust(15), "secondary"),
+    button(panel, "Skip rest", () => { delete state.restUntil; return save(); }, "secondary"),
+  ];
+  let tick;
+  const update = () => {
+    clearTimeout(tick);
+    if (!panel.isConnected) return;
+    const left = Math.ceil(((state.restUntil ?? 0) - Date.now()) / 1000);
+    start.hidden = left > 0;
+    for (const control of running) control.hidden = left <= 0;
+    const message = !state.restUntil ? "Rest · " + elapsed(duration || seconds)
+      : left > 0 ? "Rest · " + elapsed(left) : "Rest over";
+    display.role = message === "Rest over" ? "status" : "timer";
+    if (display.textContent !== message) display.textContent = message;
+    if (left > 0 && !document.hidden) tick = setTimeout(update, 500);
+    if (left <= 0 && state.restUntil) {
+      if (tick && Date.now() - state.restUntil < 500 && !document.hidden) navigator.vibrate?.(150);
+      tick = undefined;
+    }
+  };
+  panel.addEventListener("refresh", update);
   update();
-  function adjust(delta) {
-    return () => {
-      state.restUntil = Math.max(Date.now(), state.restUntil || 0) + delta * 1000;
-      return save();
-    };
-  }
-  if (state.restUntil) {
-    button(panel, "−15s", adjust(-15), "secondary");
-    button(panel, "+15s", adjust(15), "secondary");
-    button(panel, "Skip rest", () => { delete state.restUntil; return save(); }, "secondary");
-  } else button(panel, "Start rest", adjust(seconds), "secondary");
+  return duration;
 }
 
 // Catalog providers use different namespaces for the same equipment. Supply
@@ -213,6 +253,13 @@ function picker(parent, ui, omit) {
   const { field, add, catalog, athlete, button } = ui;
   const query = field(parent, omit ? "Search alternatives" : "Search exercises", "");
   query.type = "search";
+  query.enterKeyHint = "search";
+  query.onkeydown = event => {
+    if (event.key === "Enter" && !event.isComposing) {
+      event.preventDefault();
+      if (!choice.disabled) choice.focus();
+    }
+  };
   const choice = field(parent, omit ? "Replacement" : "Exercise to add", "", {});
   const status = add(parent, "small");
   status.role = "status";
@@ -231,6 +278,9 @@ function picker(parent, ui, omit) {
     if (!choice.disabled) choice.focus();
   }, "secondary");
   add(parent, "a", "Browse exercise library").href = "#exercises";
+  if (!omit) parent.querySelector("summary").addEventListener("click", () => {
+    if (!parent.open) requestAnimationFrame(() => query.focus());
+  });
   return () => {
     if (!choice.value) throw new Error("Search for an exercise and choose a match.");
     return choice.value;
@@ -251,7 +301,8 @@ function addExercise(parent, ui) {
   panel.classList.add("add-exercise");
   panel.open = !active.workout.exercises.length;
   const choose = picker(panel, ui);
-  button(panel, "Add exercise", () => addCatalogExercise(ui, choose()));
+  const submit = button(panel, "Add exercise", () => addCatalogExercise(ui, choose()));
+  panel.querySelector("select").parentElement.after(submit);
 }
 
 function exerciseControls(parent, ui, exercise, set) {
@@ -365,9 +416,8 @@ export function measurementFields(parent, { add, athlete, field }, defaults, exe
   const duration = numberField(inputs, field, "Duration (" + (time?.unit ?? "s") + ")", time?.amount);
   const distance = numberField(inputs, field, "Distance (" + (length?.unit ?? "m") + ")", length?.amount);
   // Put timed work first without hiding alternatives or changing saved draft order.
-  if (time || length || dimensions.some(d => d.metricCode === "duration" || d.metricCode === "distance")) {
-    inputs.prepend(duration.parentElement, distance.parentElement);
-  }
+  const timed = Boolean(time || length || dimensions.some(d => d.metricCode === "duration" || d.metricCode === "distance"));
+  if (timed) inputs.prepend(duration.parentElement, distance.parentElement);
   const fields = [load, reps, rpe, rir, duration, distance];
   const read = () => {
     if (fields.some(input => !input.checkValidity())) {
@@ -391,7 +441,34 @@ export function measurementFields(parent, { add, athlete, field }, defaults, exe
       rpe: rpe.value || undefined, rir: rir.value || undefined, metrics: extra,
     });
   };
-  return { fields, read };
+  return { fields, read, timed, timeUnit: time?.unit };
+}
+
+function stepField(input, name, amount, add) {
+  const label = input.parentElement;
+  const wrapper = add(label.parentElement, "div", null, "step-field");
+  label.before(wrapper);
+  wrapper.append(label);
+  for (const direction of [-1, 1]) {
+    const control = add(wrapper, "button", direction < 0 ? "−" : "+", "secondary");
+    control.type = "button";
+    control.setAttribute("aria-label", (direction < 0 ? "Decrease " : "Increase ") + name);
+    control.onclick = () => {
+      if (!input.checkValidity()) return input.reportValidity();
+      const next = Math.max(0, Number(input.value) + direction * amount);
+      input.value = String(Number(next.toFixed(6)));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+  }
+}
+
+function loadStep(ui, exerciseId) {
+  const { athlete, catalog } = ui;
+  const unit = athlete.config.unit ?? "lb";
+  const item = workoutCatalog(athlete, catalog).find(item => item.id === exerciseId);
+  const step = item && requirements(item).map(id => athlete.inventory?.increments[id]).find(Boolean);
+  if (!step) return unit === "kg" ? 2.5 : 5;
+  return Number(step.amount) * (unit === step.unit ? 1 : unit === "kg" ? 0.45359237 : 1 / 0.45359237);
 }
 
 function setEditor(parent, ui, exercise, set, previous, seconds) {
@@ -402,7 +479,15 @@ function setEditor(parent, ui, exercise, set, previous, seconds) {
   const defaults = set.actualMetrics?.length ? set.actualMetrics : target.length ? target : previous ?? [];
   const index = exercise.sets.indexOf(set);
   add(parent, "strong", "Set " + (index + 1) + " · " + set.kind + (target.length ? " · Target " + metrics(target) : " · Unplanned"));
-  const { fields, read } = measurementFields(parent, ui, defaults, exercise.exerciseId);
+  const { fields, read, timed, timeUnit } = measurementFields(parent, ui, defaults, exercise.exerciseId);
+  const [load, reps, , , time, distance] = fields;
+  if (timed) {
+    stepField(time, "duration", timeUnit === "min" ? 1 : 5, add);
+    stepField(distance, "distance", 1, add);
+  } else {
+    stepField(load, "load", loadStep(ui, exercise.exerciseId), add);
+    stepField(reps, "reps", 1, add);
+  }
   const controls = row(parent);
   controls.classList.add("set-actions");
   const outcome = field(controls, "Outcome", logged(set) ? set.status : "completed",
@@ -416,6 +501,29 @@ function setEditor(parent, ui, exercise, set, previous, seconds) {
     // Timer changes and pausing also save and redraw the workout.
     state.draft = { setId: set.id, values: draftFields.map(el => el.value) };
   };
+  const order = [...parent.querySelectorAll(".set-numbers input")];
+  for (const [index, input] of order.entries()) {
+    const next = order[index + 1];
+    input.enterKeyHint = next ? "next" : "done";
+    input.onkeydown = event => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      event.preventDefault();
+      if (next) next.focus();
+      else input.blur();
+    };
+  }
+  // A validation failure has no persistence side effects. Keep the draft in place.
+  function readDraft() {
+    try {
+      return read();
+    } catch (error) {
+      const alert = add(parent, "p", error.message);
+      alert.role = "alert";
+      controls.before(alert);
+      alert.scrollIntoView({ block: "nearest" });
+      return null;
+    }
+  }
   const key = { membershipId: exercise.id, setId: set.id };
   const advance = () => {
     delete state.setId;
@@ -423,17 +531,20 @@ function setEditor(parent, ui, exercise, set, previous, seconds) {
     if (!exercise.sets.some(s => s !== set && isOpen(s))) delete state.selected;
   };
   button(controls, editing ? "Save correction" : "Record set", () => {
-    const actualMetrics = read();
+    const actualMetrics = readDraft();
+    if (!actualMetrics) return;
     const changes = editing ? [["reopenSet", key]] : [];
     changes.push(["completeSet", {
       ...key, actualMetrics, status: outcome.value, completedAt: set.recordedAt ?? now(athlete),
     }]);
     advance();
-    if (!editing) state.restUntil = Date.now() + seconds * 1000;
+    if (!editing && seconds) state.restUntil = Date.now() + seconds * 1000;
+    else if (!editing) delete state.restUntil;
     return edit(ui, changes);
   });
   if (!editing) button(controls, "Use as target", () => {
-    const targetMetrics = read();
+    const targetMetrics = readDraft();
+    if (!targetMetrics) return;
     delete state.draft;
     return edit(ui, [["reviseSet", { ...key, kind: set.kind, targetMetrics, group: set.group }]]);
   }, "secondary");
@@ -462,41 +573,51 @@ function currentExercise(parent, ui, exercise) {
   const rest = plan?.sets[original]?.restDuration;
   const seconds = rest ? Math.ceil(Number(rest.amount) * (rest.unit === "min" ? 60 : 1))
     : athlete.config.rest ?? 90;
-  timer(parent, ui, seconds);
+  const duration = timer(parent, ui, seconds);
   add(parent, "h3", title);
   if (exercise.substitutedFrom) {
     add(parent, "p", "Swapped from " + names[exercise.substitutedFrom] + ". Check the target before recording.");
   }
-  if (previous) add(parent, "p", "Last time · " + metrics(previous.actualMetrics) +
-    (previous.status === "completed" ? "" : " · " + previous.status));
+  if (previous) {
+    const describe = item => metrics(item.actualMetrics) + (item.status === "completed" ? "" : " · " + item.status);
+    const label = "Last time · " + describe(previous);
+    if (last.length === 1) add(parent, "p", label);
+    else {
+      const history = ui.details(parent, label);
+      for (const [i, item] of last.entries()) add(history, "p", (i + 1) + " · " + item.kind + " · " + describe(item));
+    }
+  }
   if (set) {
     const prescribed = prescription?.sets[original];
     if (prescribed && metrics(prescribed.targetMetrics) !== metrics(set.targetMetrics)) {
       add(parent, "small", "Originally prescribed · " + metrics(prescribed.targetMetrics));
     }
     const recent = exercise.sets.findLast(item => logged(item) && item.kind === set.kind)?.actualMetrics ?? previous?.actualMetrics;
-    setEditor(parent, ui, exercise, set, recent, seconds);
+    setEditor(parent, ui, exercise, set, recent, duration);
   }
-  const list = add(parent, "div", null, "set-list");
-  for (const [i, item] of exercise.sets.entries()) {
-    const result = isOpen(item) ? (item.targetMetrics?.length ? "Target " + metrics(item.targetMetrics) : "Unplanned") :
-      item.status + " " + metrics(item.actualMetrics);
-    const line = button(list, (i + 1) + " · " + result, () => {
-      state.setId = item.id;
-      state.selected = exercise.id;
-      return save();
-    }, "secondary");
-    line.setAttribute("aria-pressed", String(item === set));
-    line.dataset.status = item.status;
-    line.title = isOpen(item) ? "Select set" : "Correct set";
-  }
-  button(row(parent), "Add set", () => {
+  const more = row(parent);
+  button(more, "Add set", () => {
     state.selected = exercise.id;
     state.setId = id();
     return edit(ui, [["addSet", {
       membershipId: exercise.id, setId: state.setId, kind: "working", anchor: atEnd,
     }]]);
   }, "secondary");
+  addExercise(more, ui);
+  const list = add(parent, "div", null, "set-list");
+  for (const [i, item] of exercise.sets.entries()) {
+    const result = isOpen(item) ? (item.targetMetrics?.length ? "Target " + metrics(item.targetMetrics) : "Unplanned") :
+      item.status + " " + metrics(item.actualMetrics);
+    const line = button(list, (i + 1) + " · " + result, async () => {
+      state.setId = item.id;
+      state.selected = exercise.id;
+      await save();
+      revealEditor();
+    }, "secondary");
+    line.setAttribute("aria-pressed", String(item === set));
+    line.dataset.status = item.status;
+    line.title = isOpen(item) ? "Select set" : "Correct set";
+  }
   exerciseControls(parent, ui, exercise, set);
 }
 
@@ -519,12 +640,14 @@ export function forEvaluation(completion) {
 function finish(parent, ui) {
   const { athlete, add, field, metrics, names, button, row, active, save, call, catalog } = ui;
   const { preview } = athlete;
-  const panel = add(parent, "article");
-  add(panel, "h3", "Workout summary");
+  const panel = add(parent, "article", null, "workout-summary");
+  const recap = ui.details(panel, "Workout summary");
   for (const exercise of active.workout.exercises) {
-    add(panel, "strong", names[exercise.exerciseId] ?? exercise.exerciseId);
-    for (const set of exercise.sets) add(panel, "p", set.status + " · " + metrics(set.actualMetrics));
+    add(recap, "strong", names[exercise.exerciseId] ?? exercise.exerciseId);
+    for (const set of exercise.sets) add(recap, "p", set.status + " · " + metrics(set.actualMetrics));
   }
+  const list = parent.querySelector(".set-list");
+  list?.before(panel);
   const fields = row(panel);
   const chestExercises = chestCatalog(athlete.training);
   const chest = active.workout.exercises.some(e => chestExercises.has(e.exerciseId) && e.sets.some(logged));
@@ -605,8 +728,7 @@ export function track(ui) {
         return save();
       });
       currentExercise(panel, ui, exercise);
-    }
-    addExercise(panel, ui);
+    } else addExercise(panel, ui);
     if (remaining && sets.some(logged)) button(panel, "Skip all remaining sets", () => {
       if (!confirm("Skip all " + remaining + " open sets and review your workout?")) return;
       delete state.draft;
@@ -614,11 +736,14 @@ export function track(ui) {
       return edit(ui, workout.exercises.flatMap(e => e.sets.filter(isOpen).map(s =>
         ["skipSet", { membershipId: e.id, setId: s.id, at: now(athlete) }])));
     }, "secondary");
-    screenControl(panel, ui);
+
     if (!remaining && sets.some(logged)) finish(panel, ui);
     else if (!remaining && sets.length) add(panel, "p", "Log at least one set or abandon this workout.");
   }
-  button(panel, "Abandon workout", async () => {
+  const tools = row(panel);
+  tools.classList.add("workout-tools");
+  if (!paused) screenControl(tools, ui);
+  button(tools, "Abandon workout", async () => {
     if (!confirm("Discard all sets in this workout? Your program will not advance.")) return;
     await active.abandon();
     await releaseScreen();

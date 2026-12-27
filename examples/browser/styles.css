@@ -152,7 +152,7 @@ body:has(#training:not([hidden])) {
 #coach h2 { font-size: 1.65rem; }
 #coach h4 { font-size: 1.2rem; margin-bottom: .5rem; }
 #coach p { color: var(--muted); margin-block: .6rem; }
-#coach :is(article, section, details, #session) {
+#coach :is(article, section, details), #coach #session {
   padding: clamp(.85rem, 3vw, 1.65rem);
   border-radius: 1rem;
   border: 1px solid var(--line);
@@ -194,12 +194,10 @@ body:has(#training:not([hidden])) {
     padding: 0 .35rem env(safe-area-inset-bottom); background: var(--surface); border-top: 1px solid var(--line);
   }
   #tabs a { border-top: 3px solid transparent; border-bottom: none; }
-  body:has(#training:not([hidden])) footer { padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
   #coach .actions label { flex-basis: 8.5rem; }
   #coach .actions .primary { flex-basis: 100%; }
   #coach .training .actions .primary { flex-basis: auto; }
   #coach :is(button, input, select) { scroll-margin-bottom: 6rem; }
-  main:has(.training) { padding-top: .45rem; }
 }
 
 #coach .library-grid {
@@ -231,4 +229,60 @@ body:has(#training:not([hidden])) {
 #coach .exercise-library summary { scroll-margin-bottom: 6rem; }
 @media (min-width: 40rem) {
   #coach .exercise-library > .library-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* Keep the journal aligned with its navigation, including in standalone mode. */
+body:has(#training:not([hidden])) :is(.site-header, main, footer) { max-width: 60rem; }
+main:has(#training:not([hidden])) { padding-block: 1.5rem 2rem; }
+#tabs svg {
+  display: block;
+  margin: 0 auto .25rem;
+  width: 1.4rem;
+  height: 1.4rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+#tabs a { min-width: 0; padding-block: .55rem; }
+#coach a { display: inline-flex; align-items: center; min-height: 48px; }
+#coach .plan-switch { display: flex; background: var(--raised); border-radius: .8rem; padding: .25rem; }
+#coach .plan-switch a, #coach .quick-start a, #coach .resume {
+  flex: 1;
+  justify-content: center;
+  padding: .65rem;
+  border-radius: .6rem;
+  text-decoration: none;
+}
+#coach .plan-switch [aria-current], #coach .resume { background: var(--acid); color: var(--accent-text); }
+#coach .resume { display: flex; margin-bottom: 1rem; }
+#coach .schedule { list-style: none; padding: 0; }
+#coach .schedule li { padding: 1rem; border-bottom: 1px solid var(--line); }
+#coach .schedule li:first-child { background: var(--acid-soft); border-radius: .75rem; border: none; }
+#coach .schedule li div { margin-top: .25rem; color: var(--muted); }
+#coach .quick-start:not(:first-child) { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: 1rem; }
+#coach .quick-start h2, #session > h3:first-child { margin: 0; }
+#coach .quick-start .actions { gap: .5rem; margin-bottom: 0; }
+#coach .quick-start a { border: 1px solid var(--line); }
+#coach .quick-start button { flex-grow: 1; }
+#coach [role=alert] { padding: .85rem; border: 1px solid currentColor; border-radius: .75rem; }
+#coach button:hover { transform: none; }
+#coach button:active { opacity: .75; }
+#coach .eyebrow { line-height: 1.5; }
+#coach > button.primary { width: 100%; }
+#coach .actions > label:has(input[type=checkbox]) { min-height: 48px; }
+#coach [hidden] { display: none; }
+body:has(#training:not([hidden])) footer { display: none; }
+@media (max-width: 640px) {
+  #tabs { padding-inline: max(.25rem, env(safe-area-inset-left)) max(.25rem, env(safe-area-inset-right)); }
+  #tabs a { overflow-wrap: anywhere; }
+  main:has(#training:not([hidden])) { padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
+  main:has(#training .training) { padding-top: .4rem; }
+  #coach h1 { margin-block: .35rem 1.2rem; }
+  .site-header { gap: .55rem; }
+  #offline-status { overflow-wrap: anywhere; }
+  #coach .quick-start .actions > button:first-child { flex-basis: 100%; }
+  #coach :is(a, summary, textarea) { scroll-margin-bottom: 6rem; }
+  html:has(#training:not([hidden])) { scroll-padding-bottom: calc(4rem + env(safe-area-inset-bottom)); }
 }

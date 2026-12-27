@@ -13,7 +13,13 @@ The test runner itself uses a temporary port and fresh browser profiles.
 
 ## Training on this device
 
-On **Today**, enter a name, pick pounds or kilograms and choose **Track
+**Today** opens your active workout or shows your next planned session.
+**Program** shows upcoming sessions and links to **Templates**. Use
+**History** to repeat or correct a workout, **Progress** for trends, and
+**Exercises** to find a movement. Open **Settings → Developer playground**
+for the separate laboratory, including requests, traces and comparisons.
+
+On your first visit to **Today**, enter a name, pick pounds or kilograms and choose **Track
 without a program**. No recommendation, starting estimate or schedule is
 required. Use **Settings → Program** to opt into programming later or
 choose **No program** to stop. Stopping retains history and accepted loads.
@@ -58,7 +64,7 @@ Only unreferenced archived exercises can be permanently deleted. New workouts
 save exercise names and muscle assignments with the journal. Backups include
 the custom library, preferences, equipment, templates and workout records.
 
-Open **Templates** from Today or Exercises to revise sets and targets. Each
+Open **Templates** from Program, Today or Exercises to revise sets and targets. Each
 start creates a fresh workout with the source template revision. Later template
 edits leave previous workouts intact. Use **Manage template** to duplicate,
 rename or delete a routine. Edit one set or all sets and move exercises into
@@ -105,8 +111,19 @@ exposures in the current cycle, including manual work credited by the engine.
 Manual work has no prescribed volume. Programmed work retains its original
 prescribed volume even when the athlete changes the workout.
 
-The rest timer stores a deadline, so it catches up after suspension. Alerts
-and wake locks depend on device support. Pausing keeps the deadline.
+Use **Settings → Rest seconds** to set a default from 1 to 1,800 seconds.
+During a workout, **Auto rest** overrides the default and any prescribed
+duration for subsequent sets in that workout. Choose **Off** to clear the
+countdown and start rests manually. Pause keeps the deadline. Reopening
+the workout shows time remaining or **Rest over** from the stored deadline.
+Background alerts are not guaranteed. Foreground vibration and screen
+wake locks depend on device support.
+
+Tap **+** or **−** to change a measurement. Load uses the equipment increment
+when available, otherwise 5 lb or 2.5 kg. Enter advances between fields.
+**Last time** shows the matching effort and expands when several sets are
+available. After the last set, choose **Add set**, **Add exercise** or finish
+above the set list.
 
 ### History and progress
 

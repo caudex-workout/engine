@@ -3,7 +3,7 @@ import { records } from "@caudex-workout/exercise-catalog";
 const recordById = new Map(records.map(record => [record.id, record]));
 const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const flyOptions = {
-  either: "Engine choice", "only-db": "Exclude cable fly", "only-cable": "Exclude dumbbell fly", none: "No fly work",
+  either: "Automatic", "only-db": "Exclude cable fly", "only-cable": "Exclude dumbbell fly", none: "No fly work",
 };
 export const excluded = choice => ({
   "only-db": ["fly"], "only-cable": ["db-fly"], none: ["fly", "db-fly"],
@@ -18,6 +18,7 @@ export function preferences(parent, { field, row, add, details, button }, curren
   const basic = row(parent);
   const name = field(basic, "Name", c.name ?? "Athlete");
   const unit = field(basic, "Display loads", c.unit ?? "lb", { lb: "Pounds", kg: "Kilograms" });
+  const rest = current ? field(basic, "Rest seconds", c.rest ?? 90) : null;
   if (!current) button(parent, "Track without a program", () => submit({
     name: name.value, unit: unit.value, program: "manual", rest: 90,
   }));
@@ -52,7 +53,7 @@ export function preferences(parent, { field, row, add, details, button }, curren
   const fly = field(options, "Fly preference", c.fly ?? "either", flyOptions);
   const method = field(options, "Bench progression", c.method ?? "rpe", { rpe: "RPE top set & backoffs", double: "Double progression" });
   const sessions = field(options, "Build sessions per role", c.sessions ?? 4);
-  const rest = field(options, "Rest seconds", c.rest ?? 90);
+  const duration = rest ?? field(options, "Rest seconds", 90);
   add(more, "p", "Fly preferences apply to programming. Double progression starts at 45 lb. Each method keeps its own progress. Preferred days are reminders and never block training.");
   const days = row(more);
   const boxes = weekdays.map(day => {
@@ -64,8 +65,11 @@ export function preferences(parent, { field, row, add, details, button }, curren
   describe();
   if (current && c.program !== "manual") add(parent, "p", "Changing the split, build length, bench method or starting estimate starts a new cycle and volume window. History and accepted loads stay intact. Estimates apply before the first accepted progression.");
   button(parent, current ? "Save preferences" : "Create athlete", () => {
-    if (program.value === "manual") return submit({ ...c, name: name.value, unit: unit.value, program: "manual", rest: c.rest ?? 90 });
-    for (const [input, max] of [[frequency, 7], [minutes, 240], [rest, 1800]]) {
+    if (!Number.isInteger(+duration.value) || +duration.value < 1 || +duration.value > 1800) {
+      throw new Error("Enter 1–1800 whole seconds for rest.");
+    }
+    if (program.value === "manual") return submit({ ...c, name: name.value, unit: unit.value, program: "manual", rest: +duration.value });
+    for (const [input, max] of [[frequency, 7], [minutes, 240]]) {
       if (!Number.isInteger(+input.value) || +input.value < 1 || +input.value > max) {
         throw new Error(`Enter 1–${max} for ${input.parentElement.textContent}.`);
       }
@@ -73,7 +77,7 @@ export function preferences(parent, { field, row, add, details, button }, curren
     return submit({ name: name.value, program: program.value, goal: goal.value, equipment: gear.value,
       estimate: +estimate.value, minutes: +minutes.value, sessions: +sessions.value, unit: unit.value,
       frequency: +frequency.value, experience: experience.value, fly: fly.value, method: method.value,
-      days: boxes.filter(box => box.checked).map(box => box.value), rest: +rest.value });
+      days: boxes.filter(box => box.checked).map(box => box.value), rest: +duration.value });
   });
 }
 
@@ -106,12 +110,12 @@ function convert({ amount, unit }, target) {
 export function explanations(parent, result, { add, details, names }) {
   const decisions = result?.explanations ?? [];
   const messages = [...new Set(decisions.map(e => {
-    const summary = e.summary || e.message || e.code?.replaceAll(/[._]/g, " ");
+    const summary = e.summary || e.message;
     const exercise = names[e.subject?.exerciseId];
     return exercise && summary ? exercise + " · " + summary : summary;
   }).filter(Boolean))];
-  // Lead with the prescription, keeping the structural ordering trace in details.
-  if (messages.length > 1 && messages[0].includes("exercise-slot order")) messages.push(messages.shift());
+  // Structural ordering traces belong in the laboratory.
+  if (messages[0]?.includes("exercise-slot order")) messages.shift();
   if (!messages.length) return;
   add(parent, "p", messages.shift());
   if (messages.length) {

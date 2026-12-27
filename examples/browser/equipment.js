@@ -65,7 +65,7 @@ export function equipmentSettings(parent, { add, button, details, field, row, sa
     boxes.set(id, box);
   }
   add(section, "h4", "Load increments");
-  add(section, "p", "Enter the smallest change in total load, or per dumbbell. Leave blank for program defaults. The engine uses these steps for rounding and double progression.");
+  add(section, "p", "Enter the smallest change in total load, or per dumbbell. Leave blank for program defaults. These steps apply to load buttons, rounding and double progression.");
   const inputs = row(section);
   const fields = loadable.map(id => {
     const current = athlete.inventory?.increments[id];

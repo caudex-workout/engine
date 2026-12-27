@@ -34,7 +34,7 @@ function muscleVolume(parent, recent, { add, engine }) {
     }
   }
   add(parent, "h3", "Muscle volume · last 12 workouts");
-  add(parent, "p", "Engine credit in sets. Secondary muscles can receive partial credit. A set can count toward several muscles.");
+  add(parent, "p", "Each set can count toward several muscles. Secondary muscles receive partial credit.");
   if (missing) add(parent, "p", "Some workouts could not be analyzed and are omitted.");
   if (!totals.size) add(parent, "p", "No credited muscle work available.");
   bars(parent, [...totals].sort((a, b) => b[1] - a[1])
@@ -76,7 +76,7 @@ function strength(parent, id, sessions, now, unit, { engine, add }) {
   add(parent, "p", trend + " · " + estimate.confidence + " confidence" +
     (estimate.stale ? " · older evidence" : ""));
   add(parent, "small", "Based on up to 32 recent sessions with this exercise. " +
-    "The engine considers load, reps, effort and recency. Missing effort assumes no reps left.");
+    "Estimates account for load, reps, effort and recency. Missing effort assumes no reps left.");
   const estimates = new Map(estimate.evidence
     .filter(item => item.weight > 0 && item.e1rm_grams != null)
     .map(item => [item.source_id, weight(item.e1rm_grams)]));

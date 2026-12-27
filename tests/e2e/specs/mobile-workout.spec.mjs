@@ -1,0 +1,139 @@
+import { test, expect } from "../test.mjs";
+import { stored } from "./playground.mjs";
+
+test.use({ hasTouch: true, viewport: { width: 360, height: 720 } });
+
+async function start(page) {
+  await page.goto("./");
+  const coach = page.locator("#coach");
+  const button = name => coach.getByRole("button", { name, exact: true });
+  async function tap(name) {
+    await button(name).tap();
+    await expect(coach).not.toHaveAttribute("inert", "");
+    await expect(coach.getByRole("alert")).toHaveCount(0);
+  }
+  await tap("Track without a program");
+  await tap("Start empty workout");
+  const search = coach.getByLabel("Search exercises");
+  await search.fill("bench press");
+  await search.press("Enter");
+  const choices = coach.getByLabel("Exercise to add");
+  await expect(choices).toBeFocused();
+  await choices.selectOption("bench");
+  await tap("Add exercise");
+  await expect(page.locator("#developer")).toBeHidden();
+  return { coach, button, tap };
+}
+
+// A tap locator can auto-scroll past an obstruction that a thumb cannot.
+async function reachable(control) {
+  await expect.poll(() => control.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return rect.width >= 44 && rect.height >= 44 && element.contains(hit);
+  })).toBe(true);
+}
+
+test("repeat a set by touch, keep the workout after canceling discard, then review history", async ({ page }) => {
+  const { coach, button, tap } = await start(page);
+  const load = coach.getByLabel("Load (lb)", { exact: true });
+  const reps = coach.getByLabel("Reps", { exact: true });
+  await load.fill("85");
+  await reps.fill("8");
+  await tap("Record set");
+  for (const name of ["Add set", "Finish workout", "−15s", "+15s", "Skip rest"]) {
+    await reachable(button(name));
+  }
+  await tap("Add set");
+  await expect(load).toHaveValue("85");
+  await expect(reps).toHaveValue("8");
+  for (const name of ["Increase load", "Decrease reps", "Record set"]) {
+    await reachable(button(name));
+  }
+  await tap("Increase load");
+  await tap("Decrease reps");
+  const adjusted = await load.inputValue();
+  expect(Number(adjusted)).toBeGreaterThan(85);
+  await expect(reps).toHaveValue("7");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await tap("Record set");
+  const confirmation = page.waitForEvent("dialog").then(dialog => dialog.dismiss());
+  await tap("Abandon workout");
+  await confirmation;
+  await tap("Finish workout");
+  await page.locator('#tabs a[href="#history"]').tap();
+  await coach.locator("summary").filter({ hasText: "Completed" }).tap();
+  await expect(coach).toContainText("Bench press");
+  const [athlete] = await stored(page);
+  const sets = athlete.entries[0].completion.exercises[0].sets;
+  expect(sets).toHaveLength(2);
+  expect(sets[1].actualMetrics).toContainEqual({ code: "repetitions", value: { amount: "7", unit: "count" } });
+  expect(Number(sets[1].actualMetrics.find(metric => metric.code === "load").value.amount)).toBe(Number(adjusted));
+});
+
+test("rest uses elapsed wall time across app closures and can be switched off", async ({ page }) => {
+  const { coach, tap } = await start(page);
+  const rest = coach.getByRole("combobox", { name: "Auto rest", exact: true });
+  await coach.getByLabel("Reps", { exact: true }).fill("8");
+  await rest.selectOption("60");
+  await expect(coach).not.toHaveAttribute("inert", "");
+  const startTime = Date.now() + 60_000;
+  await page.clock.setFixedTime(startTime);
+  await tap("Record set");
+  await tap("+15s");
+  const timer = coach.locator(".rest-clock");
+  await expect(timer).toContainText("1:15");
+  // Leave the app entirely so no interval or timeout can fire while away.
+  for (const [elapsed, expected] of [[45_000, "0:30"], [80_000, "Rest over"]]) {
+    await page.goto("about:blank");
+    await page.clock.setFixedTime(startTime + elapsed);
+    await page.goto("./");
+    await expect(timer).toContainText(expected);
+    await expect(rest).toHaveValue("60");
+  }
+  await tap("Add set");
+  await rest.selectOption("0");
+  await expect(coach).not.toHaveAttribute("inert", "");
+  await tap("Record set");
+  await page.reload();
+  await expect(rest).toHaveValue("0");
+  await expect(coach.getByRole("button", { name: "Skip rest" })).toHaveCount(0);
+  expect((await stored(page))[0].training.restUntil).toBeUndefined();
+});
+
+test("manual tracking saves valid rest defaults and rejects out-of-range durations", async ({ page }) => {
+  await page.goto("./");
+  const coach = page.locator("#coach");
+  await coach.getByRole("button", { name: "Track without a program" }).tap();
+  await expect(coach.getByRole("button", { name: "Start empty workout" })).toBeVisible();
+  await page.locator(".site-header .settings").tap();
+  const input = coach.getByRole("spinbutton", { name: "Rest seconds" });
+  for (const [seconds, saved] of [[0, 90], [1, 1], [1800, 1800], [1801, 1800]]) {
+    await input.fill(String(seconds));
+    await coach.getByRole("button", { name: "Save preferences" }).tap();
+    await expect(coach).not.toHaveAttribute("inert", "");
+    if (seconds !== saved) {
+      await expect(coach.getByRole("alert")).toContainText(/rest/i);
+    } else {
+      await expect(coach.getByRole("alert")).toHaveCount(0);
+    }
+    await page.reload();
+    await expect(input).toHaveValue(String(saved));
+  }
+});
+
+test("upcoming training and templates share a tab while diagnostics stay in Settings", async ({ page }) => {
+  await page.goto("./");
+  const coach = page.locator("#coach");
+  await coach.getByRole("button", { name: "Create athlete" }).tap();
+  await expect(page.getByRole("link", { name: "Developer playground" })).toHaveCount(0);
+  await coach.getByRole("link", { name: "Upcoming sessions" }).tap();
+  await expect(coach.getByRole("listitem").first()).toContainText("Open on Today");
+  await coach.getByRole("link", { name: "Templates" }).tap();
+  await expect(coach.getByRole("button", { name: "Create template" })).toBeVisible();
+  await expect(page.locator("#tabs [aria-current=page]")).toHaveText("Program");
+  await page.locator(".settings").tap();
+  await coach.getByRole("link", { name: "Developer playground" }).tap();
+  await expect(page.locator("#request-editor")).toBeVisible();
+  await expect(page.locator("#training")).toBeHidden();
+});

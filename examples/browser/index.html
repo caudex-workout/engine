@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
     <meta name="description" content="Plan and log strength training offline on this device.">
     <title>Caudex · Training</title>
     <link rel="manifest" href="./manifest.webmanifest">
@@ -20,15 +20,18 @@
     <main>
       <div id="training">
         <nav aria-label="Training" id="tabs">
-          <a href="#today">Today</a><a href="#program">Program</a><a href="#history">History</a>
-          <a href="#progress">Progress</a><a href="#exercises">Exercises</a>
+          <a href="#today"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v16H4z M8 3v4m8-4v4M4 10h16m-12 5 3 3 5-5"/></svg>Today</a>
+          <a href="#program"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h7v6H3z M14 5h7v6h-7z M3 15h7v5H3z M14 15h7v5h-7z"/></svg>Program</a>
+          <a href="#history"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l3 2"/></svg>History</a>
+          <a href="#progress"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 19V5m0 14h17M7 14l4-5 4 3 6-8"/></svg>Progress</a>
+          <a href="#exercises"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10v4m3-7v10m12-10v10m3-7v4M6 12h12"/></svg>Exercises</a>
         </nav>
-        <section id="coach" aria-label="Training journal">Opening your journal…</section>
+        <section id="coach" aria-label="Training journal"><span role="status">Opening your journal…</span></section>
       </div>
       <div id="developer" hidden>
       <section class="hero">
         <p class="eyebrow">Pre-release playground</p>
-        <h1>Train and <em>inspect.</em></h1>
+        <h1>Developer <em>laboratory.</em></h1>
         <p class="lede">Sandbox · Training here stays separate from your personal journal.</p>
         <!-- build-identity -->
       </section>
@@ -117,7 +120,7 @@
       </section>
       </div>
     </main>
-    <footer><a href="#today">Back to Today</a><a href="#developer">Developer playground</a></footer>
+    <footer><a href="#today">Back to Today</a></footer>
     <script type="module" src="./install.js"></script>
     <script>
       document.querySelector(".retry-engine").onclick = event => {
@@ -128,6 +131,13 @@
       const sandbox = inLab();
       document.querySelector("#developer").hidden = !sandbox;
       document.querySelector("#training").hidden = sandbox;
+      function retryJournal() {
+        const retry = document.createElement("button");
+        retry.className = "secondary";
+        retry.textContent = "Retry";
+        retry.onclick = () => location.reload();
+        document.querySelector("#coach").append(retry);
+      }
       addEventListener("hashchange", () => {
         if (sandbox !== inLab()) location.reload();
       });
@@ -136,6 +146,7 @@
       import("./dist/app.js").catch(() => {
         document.querySelector("#coach").textContent = "Startup failed. Check your connection and reload.";
         document.body.dataset.status = "failed";
+        if (!sandbox) retryJournal();
         document.querySelector("#athlete").textContent = "Engine unavailable. Reload the playground to retry.";
         document.querySelector("#action-status").textContent = "The playground could not start.";
         document.querySelector("#result-summary").textContent = "Reload to try again.";
