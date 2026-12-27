@@ -272,6 +272,7 @@ The architecture and implementation sequence are defined by:
 - [ADR-0009: Separate Athlete Profiles From Training Context](docs/adr/ADR-0009-athlete-profiles-and-training-context.md)
 - [ADR-0010: Deterministic Program Planning](docs/adr/ADR-0010-deterministic-program-planning.md)
 - [Program planning guide](docs/programs.md)
+- [v0.2.0 browser stabilization audit and roadmap](docs/implementation-plans/v0.2.0-stabilization/README.md)
 - [Active reference-client implementation plan](docs/implementation-plan.md)
 - [Programming and active-tracking SDK implementation plan](docs/implementation-plans/programming-tracking-sdk.md)
 - [Canonical tracking protocol v1](docs/contracts/tracking-v1.md)

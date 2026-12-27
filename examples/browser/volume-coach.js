@@ -34,14 +34,85 @@ function metric({ code, value: { amount, unit } }) {
   return { code: bytes(code), value: { unit, value: { mantissa, scale: fraction.length } } };
 }
 
-function workout({ completion }) {
+// The authored program uses short muscle IDs. Keep exercise identities intact
+// while mapping the catalog package's namespaced muscles into that taxonomy.
+export function chestCatalog(entry) {
+  const catalog = new Map(volumeCatalog.map(item => [item.id, item]));
+  for (const { id, muscleContributions } of entry.extras ?? []) {
+    const roles = muscleContributions?.map(({ muscleId, role }) => ({
+      muscleId: muscleId.replace(/^caudex\.muscle:/, ""), role,
+    }));
+    if (roles?.some(item => item.muscleId === "chest")) {
+      catalog.set(id, { id, muscleContributions: roles });
+    }
+  }
+  return catalog;
+}
+
+function prescribedChestWork(entry) {
+  // The two sample sessions were performed as prescribed.
+  const exercises = entry.seeded ? entry.completion.exercises : entry.prescription?.exercises ?? [];
+  return exercises.filter(e => volumeCatalog.some(item => item.id === e.exerciseId));
+}
+
+export function volumeEvidence(athlete, engine) {
+  // Older journals counted only upper sessions with authored exercises.
+  // Inserting earlier manual sessions would replay already accepted evidence.
+  const legacyThrough = athlete.entries.findLastIndex(e =>
+    e.cycle === athlete.cycle && e.volumeDecision && !e.volumeDecision.evidenceVersion);
+  return athlete.entries.filter((entry, index) => {
+    if (entry.cycle !== athlete.cycle || !entry.completion ||
+        (!entry.manual && entry.phase !== "accumulation")) return false;
+    if (index <= legacyThrough) {
+      return (entry.seeded || entry.intent?.roleId === "upper") &&
+        entry.completion.exercises.some(e => volumeCatalog.some(item => item.id === e.exerciseId));
+    }
+    if (prescribedChestWork(entry).length) return true;
+    // Unprescribed work is an exposure only if the engine actually credits
+    // chest work. A skipped exercise or a warmup alone must not create a window.
+    const catalog = chestCatalog(entry);
+    const exercises = entry.completion.exercises.filter(e => catalog.has(e.exerciseId));
+    if (!exercises.length) return false;
+    const volume = engine.calculateVolume({
+      schemaVersion: 1, catalog: [...catalog.values()],
+      history: { workouts: [{ ...entry.completion, exercises }] },
+    });
+    return volume.muscles.some(item => item.muscleId === "chest" && item.completedCredit > 0);
+  });
+}
+
+function history(snapshot, recent) {
+  // The adaptive wire format has one catalog for the entire window. If a
+  // later release changed attribution, give only the conflicting definition
+  // a local key in this request. Journal and progression IDs stay untouched.
+  const known = new Map(snapshot.catalog.exercises.map(e => [e.id.bytes, e.muscle_contributions]));
+  const signature = roles => JSON.stringify(roles.map(r => [r.muscle_id.bytes, r.role]).sort());
+  let revision = 0;
+  return recent.map(entry => {
+    const catalog = chestCatalog(entry);
+    const keys = new Map();
+    for (const { id, muscleContributions } of catalog.values()) {
+      const roles = muscleContributions.map(({ muscleId, role }) => ({ muscle_id: bytes(muscleId), role }));
+      let key = id;
+      if (known.has(key)) {
+        if (signature(known.get(key)) === signature(roles)) continue;
+        key = "history-revision:" + ++revision;
+        keys.set(id, key);
+      }
+      known.set(key, roles);
+      snapshot.catalog.exercises.push({ id: bytes(key), muscle_contributions: roles });
+    }
+    return workout(entry.completion, catalog, keys);
+  });
+}
+
+function workout(completion, catalog, keys) {
   return {
     id: bytes(completion.id),
     started_at: bytes(completion.startedAt),
     completed_at: bytes(completion.completedAt),
-    // Extra catalog work is retained in history but has no role in this authored chest model.
-    exercises: completion.exercises.filter(e => volumeCatalog.some(item => item.id === e.exerciseId)).map(({ exerciseId, sets }) => ({
-      exercise_id: bytes(exerciseId),
+    exercises: completion.exercises.filter(e => catalog.has(e.exerciseId)).map(({ exerciseId, sets }) => ({
+      exercise_id: bytes(keys.get(exerciseId) ?? exerciseId),
       sets: sets.map(({ kind, status, actualMetrics, targetMetrics }) => ({
         kind: bytes(kind), status, actual_metrics: actualMetrics.map(metric),
         target_metrics: targetMetrics?.map(metric),
@@ -61,11 +132,13 @@ function adapt(call, operation, key) {
 export async function reviewVolume(call, { entries, instanceId, asOf, accepted, readiness }) {
   const { snapshot } = await program(asOf, readiness);
   const recent = entries.slice(-32);
-  const workouts = recent.map(workout);
-  const prescribed = workouts.map(({ id, completed_at, exercises }) => ({
-    id, scheduled_at: completed_at,
-    exercises: exercises.map(({ exercise_id, sets }) => ({
-      exercise_id, sets: sets.map(({ kind }) => ({ kind })),
+  const workouts = history(snapshot, recent);
+  // Prepare pairs each exposure with its scheduled work. An empty list gives
+  // manual sessions zero prescribed credit, regardless of actual performance.
+  const prescribed = recent.map((entry, index) => ({
+    id: workouts[index].id, scheduled_at: workouts[index].completed_at,
+    exercises: prescribedChestWork(entry).map(e => ({
+      exercise_id: bytes(e.exerciseId), sets: e.sets.map(({ kind }) => ({ kind: bytes(kind) })),
     })),
   }));
   const exposures = recent.map((entry, index) => {
@@ -97,7 +170,7 @@ export function decideVolume(call, { inputs, proposal }, action) {
 }
 
 export async function planVolume(call, {
-  entries, instanceId, asOf, accepted, readiness, minutes, equipmentIds, intent, estimate, excludedIds = [],
+  entries, instanceId, asOf, accepted, readiness, minutes, equipmentIds, intent, estimate, excludedIds = [], preferredIds = [],
 }) {
   const compose = await program(asOf, readiness);
   compose.window = entries.length + 1;
@@ -105,10 +178,13 @@ export async function planVolume(call, {
   compose.origin.occurrence_id = bytes(intent.occurrenceId);
   compose.origin.planning_state_revision = intent.planningStateRevision;
   compose.slots[0].progression.method.rpe_top_set_backoff.config.initialEstimatedOneRepMax.amount = String(estimate);
+  const accessory = compose.slots[1].selection.adaptive;
+  const preferred = accessory.universe.allowlist.exercise_ids.filter(id => preferredIds.includes(id.bytes));
+  if (preferred.length) accessory.preferred = { exercise_ids: preferred };
   compose.constraints.hard_maximum_minutes = minutes;
   compose.constraints.available_equipment_ids = equipmentIds.map(bytes);
   compose.constraints.excluded_exercise_ids = excludedIds.map(bytes);
-  compose.prior_history = { workouts: entries.slice(-32).map(workout) };
+  compose.prior_history = { workouts: history(compose.snapshot, entries.slice(-32)) };
   compose.accepted = accepted ? [accepted] : [];
   return adapt(call, { compose }, "session");
 }

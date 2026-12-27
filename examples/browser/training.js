@@ -1,8 +1,18 @@
-import { kg, lb, metrics as measurements, proposeProgramAdvancement } from "@caudex-workout/engine";
-import { project, records, search } from "@caudex-workout/exercise-catalog";
+import {
+  kg, lb, metrics as measurements, minutes, proposeProgramAdvancement, seconds as durationSeconds,
+} from "@caudex-workout/engine";
+import { records } from "@caudex-workout/exercise-catalog";
+import { exerciseById, searchExercises } from "./library.js";
+import { availableEquipment, equipmentId } from "./equipment.js";
+import { chestCatalog } from "./volume-coach.js";
 
+const catalogRecords = new Map(records.map(item => [item.id, item]));
 export const exerciseNames = Object.fromEntries(records.map(item => [item.id, item.name]));
-export const workoutCatalog = (athlete, catalog) => [...catalog, ...(athlete.training?.extras ?? [])];
+export function workoutCatalog(athlete, catalog) {
+  const byId = new Map(catalog.map(item => [item.id, item]));
+  for (const item of athlete.training?.extras ?? []) byId.set(item.id, item);
+  return [...byId.values()];
+}
 
 const id = () => crypto.randomUUID();
 const now = athlete => new Date(Date.now() + (athlete.offset ?? 0)).toISOString();
@@ -11,46 +21,98 @@ const atEnd = { end: {} };
 const isOpen = set => set.status === "open";
 const logged = set => !isOpen(set) && set.status !== "skipped";
 
-export async function startManual({ athlete, catalog, engine, persistence, save }) {
+export function includeExercise(athlete, catalog, exerciseId) {
+  if (athlete.preferences?.[exerciseId] === "excluded") {
+    throw new Error("This exercise is excluded. Change its preference in Exercises before adding it.");
+  }
+  const extras = athlete.training.extras ??= [];
+  if (extras.some(item => item.id === exerciseId)) return;
+  const item = exerciseById(athlete, catalog, exerciseId);
+  if (!item) throw new Error("This exercise is archived or unavailable. Restore it in Exercises before starting.");
+  // Capture the effective definition once. Later edits must not change a
+  // running workout or historical muscle credit.
+  extras.push(structuredClone(item));
+}
+
+function newExercise(exerciseId, membershipId, sets, anchor = atEnd) {
+  return [
+    ["addExercise", { membershipId, exerciseId, anchor }],
+    ...sets.map(({ kind = "working", targetMetrics, actualMetrics }) => ["addSet", {
+      membershipId, setId: id(), kind, anchor: atEnd,
+      targetMetrics: actualMetrics?.length ? actualMetrics : targetMetrics,
+    }]),
+  ];
+}
+
+export async function startManual({ athlete, catalog, engine, persistence, save, previous, exerciseId }) {
+  if (athlete.workoutId) throw new Error("Resume or discard the current workout first.");
+  athlete.training = {};
+  const changes = [];
+  if (previous) {
+    athlete.training.repeatedFrom = previous.completion.id;
+    for (const exercise of previous.completion.exercises) {
+      includeExercise(athlete, catalog, exercise.exerciseId);
+      changes.push(...newExercise(exercise.exerciseId, id(), exercise.sets));
+    }
+  } else if (exerciseId) {
+    includeExercise(athlete, catalog, exerciseId);
+    changes.push(...newExercise(exerciseId, id(), [{}]));
+  }
   const scope = { hostScopeKey: athlete.id, athleteId: athlete.id };
   const workoutId = id();
   const result = engine.applyTrackingCommand({
     schemaVersion: 1,
     snapshot: {
       workouts: [],
-      exerciseCatalog: catalog.map(({ id }) => ({ exerciseId: id, availability: "active" })),
+      exerciseCatalog: workoutCatalog(athlete, catalog)
+        .map(({ id }) => ({ exerciseId: id, availability: "active" })),
     },
     command: { startWorkout: { scope, workoutId, metadata: metadata(athlete), startedAt: now(athlete) } },
   });
   if (result.outcome.rejected) throw new Error(result.outcome.rejected.issues[0].message);
-  await persistence.saveActiveWorkout({ hostScopeKey: athlete.id, workoutId, snapshot: result.snapshot }, null);
+  const snapshot = applyChanges(engine, athlete, result.snapshot, workoutId, changes);
+  await persistence.saveActiveWorkout({ hostScopeKey: athlete.id, workoutId, snapshot }, null);
   athlete.workoutId = workoutId;
   await save();
 }
 
-// Use one atomic edit for corrections so a failed replacement never loses the previous set.
+// Each batch returns intermediate workouts. Bound that memory and commit only the
+// final snapshot, even when repeating a large session or skipping many sets.
+function applyChanges(engine, athlete, snapshot, workoutId, changes) {
+  const batchSize = 16;
+  for (let offset = 0; offset < changes.length; offset += batchSize) {
+    const { scope, revision } = snapshot.workouts.find(workout => workout.id === workoutId);
+    const commands = changes.slice(offset, offset + batchSize).map(([command, input], index) => ({
+      [command]: {
+        scope, workoutId, expectedRevision: revision + index, metadata: metadata(athlete), ...input,
+      },
+    }));
+    const result = engine.applyTrackingBatch({ schemaVersion: 1, snapshot, commands });
+    if (!result.applied) {
+      const rejected = result.outcomes.find(o => o.rejected)?.rejected;
+      throw new Error(rejected?.issues[0]?.message ?? result.issues?.[0]?.message ?? "Could not edit this workout.");
+    }
+    snapshot = result.snapshot;
+  }
+  return snapshot;
+}
+
 async function edit({ athlete, active, engine, persistence, save }, changes) {
-  const { scope, id: workoutId, revision } = active.workout;
+  const { id: workoutId, revision } = active.workout;
   const snapshot = structuredClone(active.snapshot);
   for (const extra of athlete.training.extras ?? []) {
     if (!snapshot.exerciseCatalog.some(e => e.exerciseId === extra.id)) {
       snapshot.exerciseCatalog.push({ exerciseId: extra.id, availability: "active" });
     }
   }
-  const commands = changes.map(([command, input], index) => ({
-    [command]: {
-      scope, workoutId, expectedRevision: revision + index, metadata: metadata(athlete), ...input,
-    },
-  }));
-  const result = engine.applyTrackingBatch({ schemaVersion: 1, snapshot, commands });
-  if (!result.applied) {
-    const rejected = result.outcomes.find(o => o.rejected)?.rejected;
-    throw new Error(rejected?.issues[0]?.message ?? result.issues?.[0]?.message ?? "Could not edit this set.");
-  }
   await persistence.saveActiveWorkout({
-    hostScopeKey: athlete.id, workoutId, snapshot: result.snapshot,
+    hostScopeKey: athlete.id, workoutId, snapshot: applyChanges(engine, athlete, snapshot, workoutId, changes),
   }, revision);
   await save();
+  if (changes.some(([operation]) => ["addExercise", "addSet", "duplicateSet", "swapExercise"].includes(operation))) {
+    // The picker can be far below the keyboard on a long workout.
+    document.querySelector(".training .set-numbers")?.scrollIntoView({ block: "nearest" });
+  }
 }
 
 let wakeLock;
@@ -119,56 +181,94 @@ function timer(parent, { athlete, add, button, save }, seconds) {
   } else button(panel, "Start rest", adjust(seconds), "secondary");
 }
 
+// Catalog providers use different namespaces for the same equipment. Supply
+// the engine with the exact IDs encountered in the candidate definitions.
+function suggestions(ui, omit, text) {
+  const { athlete, catalog, engine, active } = ui;
+  const candidates = searchExercises(athlete, catalog, { text, omit, limit: 2047 });
+  if (!candidates.length) return [];
+  if (omit) candidates.push(workoutCatalog(athlete, catalog).find(e => e.id === omit));
+  const equipment = new Set(availableEquipment(athlete));
+  for (const item of candidates) {
+    const requirements = item.knowledge?.equipmentRequirements ?? [];
+    for (const id of [...(item.equipmentIds ?? []), ...requirements.map(r => r.equipmentId)]) {
+      if (equipment.has(equipmentId(id))) equipment.add(id);
+    }
+  }
+  const preferredExercises = Object.keys(athlete.preferences ?? {}).filter(id => athlete.preferences[id] === "preferred");
+  const request = {
+    catalog: candidates, role: {}, alternativeLimit: 7, rejectionLimit: 0,
+    context: {
+      availableEquipmentIds: [...equipment],
+      alreadySelectedExerciseIds: active.workout.exercises.map(e => e.exerciseId),
+      policy: { preferredExercises },
+    },
+  };
+  const result = omit ? engine.findSubstitutes({ ...request, exerciseId: omit }) : engine.rankExercises(request);
+  return [result.selected, ...result.alternatives].filter(Boolean)
+    .map(candidate => ({ id: candidate.exerciseId, name: ui.names[candidate.exerciseId] ?? candidate.exerciseId }));
+}
+
 function picker(parent, ui, omit) {
-  const { field, add, catalog } = ui;
-  const query = field(parent, "Search exercises", "");
+  const { field, add, catalog, athlete, button } = ui;
+  const query = field(parent, omit ? "Search alternatives" : "Search exercises", "");
   query.type = "search";
   const choice = field(parent, omit ? "Replacement" : "Exercise to add", "", {});
-  query.oninput = () => {
+  const status = add(parent, "small");
+  status.role = "status";
+  const show = (matches, ranked = false) => {
     choice.replaceChildren();
-    const text = query.value.trim().toLowerCase();
-    const matches = catalog.filter(item => item.name.toLowerCase().includes(text));
-    for (const item of [...matches, ...search({ text })]) {
-      if (item.id !== omit) add(choice, "option", item.name).value = item.id;
-    }
+    for (const item of matches) add(choice, "option", item.name).value = item.id;
+    choice.disabled = !matches.length;
+    status.textContent = ranked
+      ? matches.length ? "Suggested for your equipment and preferences" : "No eligible matches. Try another search."
+      : matches.length ? "" : "No matches. Try an alias or create an exercise in the library.";
   };
+  query.oninput = () => show(searchExercises(athlete, catalog, { text: query.value.trim(), omit, limit: 60 }));
   query.oninput();
+  button(parent, omit ? "Suggest replacements" : "Suggest for my equipment", () => {
+    show(suggestions(ui, omit, query.value.trim()), true);
+    if (!choice.disabled) choice.focus();
+  }, "secondary");
+  add(parent, "a", "Browse exercise library").href = "#exercises";
   return () => {
-    const exerciseId = choice.value;
-    if (!exerciseId) throw new Error("Search for an exercise and choose a match.");
-    if (!workoutCatalog(ui.athlete, catalog).some(e => e.id === exerciseId)) {
-      const { id, name, equipmentIds, movementTags, muscleContributions } =
-        project(records.find(e => e.id === exerciseId));
-      (ui.athlete.training.extras ??= []).push({ id, name, equipmentIds, movementTags, muscleContributions });
-    }
-    return exerciseId;
+    if (!choice.value) throw new Error("Search for an exercise and choose a match.");
+    return choice.value;
   };
+}
+
+export function addCatalogExercise(ui, exerciseId) {
+  const state = ui.athlete.training ??= {};
+  includeExercise(ui.athlete, ui.catalog, exerciseId);
+  state.selected = id();
+  delete state.setId;
+  return edit(ui, newExercise(exerciseId, state.selected, [{}]));
 }
 
 function addExercise(parent, ui) {
-  const { details, athlete, active, button } = ui;
+  const { details, active, button } = ui;
   const panel = details(parent, "Add exercise");
+  panel.classList.add("add-exercise");
   panel.open = !active.workout.exercises.length;
   const choose = picker(panel, ui);
-  button(panel, "Add exercise", () => {
-    const membershipId = id();
-    athlete.training.selected = membershipId;
-    return edit(ui, [
-      ["addExercise", { membershipId, exerciseId: choose(), anchor: atEnd }],
-      ["addSet", { membershipId, setId: id(), kind: "working", anchor: atEnd }],
-    ]);
-  });
+  button(panel, "Add exercise", () => addCatalogExercise(ui, choose()));
 }
 
 function exerciseControls(parent, ui, exercise, set) {
-  const { athlete, active, add, button, details, row } = ui;
+  const { athlete, active, add, button, details, field, row } = ui;
   const membershipId = exercise.id;
   const panel = details(parent, "Edit exercise & sets");
   const changes = row(panel);
   const index = active.workout.exercises.indexOf(exercise);
-  if (index > 0) button(changes, "Move exercise up", () => edit(ui, [
-    ["reorderExercise", { membershipId, anchor: { before: active.workout.exercises[index - 1].id } }],
-  ]), "secondary");
+  const move = (anchor, setId) => {
+    athlete.training.selected = membershipId;
+    if (setId) athlete.training.setId = setId;
+    return edit(ui, [[setId ? "reorderSet" : "reorderExercise", { membershipId, setId, anchor }]]);
+  };
+  if (index > 0) button(changes, "Move exercise up", () =>
+    move({ before: active.workout.exercises[index - 1].id }), "secondary");
+  const next = active.workout.exercises[index + 1];
+  if (next) button(changes, "Move exercise down", () => move({ after: next.id }), "secondary");
   if (exercise.sets.some(isOpen)) button(changes, "Skip remaining sets", () => {
     delete athlete.training.selected;
     return edit(ui, exercise.sets.filter(isOpen).map(s =>
@@ -181,22 +281,53 @@ function exerciseControls(parent, ui, exercise, set) {
   }, "secondary");
   if (set) {
     const key = { membershipId, setId: set.id };
+    if (isOpen(set)) {
+      const kind = field(panel, "Set type", set.kind, {
+        warmup: "Warm-up", working: "Working", top: "Top set", backoff: "Backoff",
+      });
+      kind.onchange = () => ui.run(() => edit(ui, [["reviseSet", {
+        ...key, kind: kind.value, targetMetrics: set.targetMetrics, group: set.group,
+      }]]));
+    }
     const order = row(panel);
     const position = exercise.sets.indexOf(set);
-    if (position > 0) button(order, "Move set up", () => edit(ui, [
-      ["reorderSet", { ...key, anchor: { before: exercise.sets[position - 1].id } }],
-    ]), "secondary");
+    if (position > 0) button(order, "Move set up", () =>
+      move({ before: exercise.sets[position - 1].id }, set.id), "secondary");
+    const following = exercise.sets[position + 1];
+    if (following) button(order, "Move set down", () =>
+      move({ after: following.id }, set.id), "secondary");
+    button(order, "Duplicate set", () => {
+      athlete.training.setId = id();
+      return edit(ui, [["duplicateSet", {
+        ...key, newSetId: athlete.training.setId, anchor: { after: set.id },
+      }]]);
+    }, "secondary");
     button(order, "Remove set", () => {
       if (!isOpen(set) && !confirm("Remove this recorded set?")) return;
       return edit(ui, [["removeSet", key]]);
     }, "secondary");
   }
-  if (exercise.sets.every(isOpen)) {
+  const open = exercise.sets.filter(isOpen);
+  if (open.length || !exercise.sets.length) {
+    const partial = open.length !== exercise.sets.length;
     const choose = picker(panel, ui, exercise.exerciseId);
-    add(panel, "p", "A swap keeps the original targets. Check the load before recording.");
-    button(panel, "Swap exercise", () => {
+    add(panel, "p", partial
+      ? "Recorded sets stay on this exercise. Open targets move to the replacement."
+      : "A swap keeps the original targets. Check the load before recording.");
+    button(panel, partial ? "Swap remaining sets" : "Swap exercise", () => {
+      const exerciseId = choose();
+      includeExercise(athlete, ui.catalog, exerciseId);
       delete athlete.training.draft;
-      return edit(ui, [["swapExercise", { membershipId, exerciseId: choose() }]]);
+      if (!partial) return edit(ui, [["swapExercise", { membershipId, exerciseId }]]);
+      // The engine only permits swapping a wholly unperformed exercise. Split
+      // remaining work so a substitution never relabels an actual performance.
+      athlete.training.selected = id();
+      delete athlete.training.setId;
+      return edit(ui, [
+        ...open.map(s => ["removeSet", { membershipId, setId: s.id }]),
+        ...newExercise(exercise.exerciseId, athlete.training.selected, open, { after: membershipId }),
+        ["swapExercise", { membershipId: athlete.training.selected, exerciseId }],
+      ]);
     }, "secondary");
   }
 }
@@ -211,36 +342,79 @@ function numberField(parent, field, label, value, integer = false) {
   return input;
 }
 
-function setEditor(parent, ui, exercise, set, previous, seconds) {
-  const { add, athlete, button, field, row, metrics } = ui;
-  const state = athlete.training;
-  const target = set.targetMetrics ?? [];
-  const editing = !isOpen(set);
-  const defaults = set.actualMetrics?.length ? set.actualMetrics : target.length ? target : previous ?? [];
+function measurementFields(parent, { add, athlete, field }, defaults, exerciseId) {
   const value = code => defaults.find(m => m.code === code)?.value;
   const unit = athlete.config.unit ?? "lb";
   const weight = value("load");
   const amount = weight && weight.unit !== unit
     ? Number((Number(weight.amount) * (unit === "kg" ? 0.45359237 : 1 / 0.45359237)).toFixed(2))
     : weight?.amount;
-  const index = exercise.sets.indexOf(set);
-  add(parent, "strong", "Set " + (index + 1) + (target.length ? " · Target " + metrics(target) : " · Unplanned"));
+  const snapshot = athlete.training.extras?.find(item => item.id === exerciseId);
+  const dimensions = (snapshot ?? catalogRecords.get(exerciseId))?.knowledge?.trackingDimensions ?? [];
+  const hints = [];
+  if (dimensions.some(d => d.metricCode === "load" && d.scope === "per_hand")) hints.push("Load per hand");
+  if (dimensions.some(d => d.metricCode === "repetitions" && d.scope === "per_side")) hints.push("Reps per side");
+  if (hints.length) add(parent, "small", hints.join(" · "));
   const inputs = add(parent, "div", null, "set-numbers");
   const load = numberField(inputs, field, "Load (" + unit + ")", amount);
   const reps = numberField(inputs, field, "Reps", value("repetitions")?.amount, true);
   const rpe = numberField(inputs, field, "RPE", value("rpe")?.amount);
   const rir = numberField(inputs, field, "RIR", value("rir")?.amount);
+  const time = value("duration");
+  const length = value("distance");
+  const duration = numberField(inputs, field, "Duration (" + (time?.unit ?? "s") + ")", time?.amount);
+  const distance = numberField(inputs, field, "Distance (" + (length?.unit ?? "m") + ")", length?.amount);
+  // Put timed work first without hiding alternatives or changing saved draft order.
+  if (time || length || dimensions.some(d => d.metricCode === "duration" || d.metricCode === "distance")) {
+    inputs.prepend(duration.parentElement, distance.parentElement);
+  }
+  const fields = [load, reps, rpe, rir, duration, distance];
+  const read = () => {
+    if (fields.some(input => !input.checkValidity())) {
+      throw new Error("Enter whole reps and non-negative measurements.");
+    }
+    if (!reps.value && !duration.value && !distance.value) {
+      throw new Error("Enter reps, duration or distance for this set.");
+    }
+    // Preserve the engine's exact load when the rounded display value is untouched.
+    const mass = load.value === "" ? undefined : weight && Number(load.value) === Number(amount)
+      ? weight : (unit === "kg" ? kg : lb)(load.value);
+    const extra = [];
+    if (duration.value) extra.push({
+      code: "duration", value: time?.unit === "min" ? minutes(duration.value) : durationSeconds(duration.value),
+    });
+    if (distance.value) extra.push({
+      code: "distance", value: { amount: distance.value, unit: length?.unit ?? "m" },
+    });
+    return measurements({
+      reps: reps.value === "" ? undefined : Number(reps.value), load: mass,
+      rpe: rpe.value || undefined, rir: rir.value || undefined, metrics: extra,
+    });
+  };
+  return { fields, read };
+}
+
+function setEditor(parent, ui, exercise, set, previous, seconds) {
+  const { add, athlete, button, field, row, metrics } = ui;
+  const state = athlete.training;
+  const target = set.targetMetrics ?? [];
+  const editing = !isOpen(set);
+  const defaults = set.actualMetrics?.length ? set.actualMetrics : target.length ? target : previous ?? [];
+  const index = exercise.sets.indexOf(set);
+  add(parent, "strong", "Set " + (index + 1) + " · " + set.kind + (target.length ? " · Target " + metrics(target) : " · Unplanned"));
+  const { fields, read } = measurementFields(parent, ui, defaults, exercise.exerciseId);
   const controls = row(parent);
   controls.classList.add("set-actions");
   const outcome = field(controls, "Outcome", logged(set) ? set.status : "completed",
     { completed: "Completed", partial: "Partial", failed: "Failed" });
-  const fields = [load, reps, rpe, rir, outcome];
+  // Keep outcome in the original draft position for workouts saved before timed sets.
+  const draftFields = [...fields.slice(0, 4), outcome, ...fields.slice(4)];
   if (state.draft?.setId === set.id) {
-    fields.forEach((input, i) => { input.value = state.draft.values[i]; });
+    draftFields.forEach((input, i) => { input.value = state.draft.values[i] ?? input.value; });
   }
-  for (const input of fields) input.oninput = () => {
+  for (const input of draftFields) input.oninput = () => {
     // Timer changes and pausing also save and redraw the workout.
-    state.draft = { setId: set.id, values: fields.map(el => el.value) };
+    state.draft = { setId: set.id, values: draftFields.map(el => el.value) };
   };
   const key = { membershipId: exercise.id, setId: set.id };
   const advance = () => {
@@ -249,15 +423,7 @@ function setEditor(parent, ui, exercise, set, previous, seconds) {
     if (!exercise.sets.some(s => s !== set && isOpen(s))) delete state.selected;
   };
   button(controls, editing ? "Save correction" : "Record set", () => {
-    if (!reps.value || [load, reps, rpe, rir].some(input => !input.checkValidity())) {
-      throw new Error("Enter whole reps and non-negative measurements.");
-    }
-    // Preserve the engine's exact load when the rounded display value is untouched.
-    const mass = load.value === "" ? undefined : weight && Number(load.value) === Number(amount)
-      ? weight : (unit === "kg" ? kg : lb)(load.value);
-    const actualMetrics = measurements({
-      reps: Number(reps.value), load: mass, rpe: rpe.value || undefined, rir: rir.value || undefined,
-    });
+    const actualMetrics = read();
     const changes = editing ? [["reopenSet", key]] : [];
     changes.push(["completeSet", {
       ...key, actualMetrics, status: outcome.value, completedAt: set.recordedAt ?? now(athlete),
@@ -266,6 +432,11 @@ function setEditor(parent, ui, exercise, set, previous, seconds) {
     if (!editing) state.restUntil = Date.now() + seconds * 1000;
     return edit(ui, changes);
   });
+  if (!editing) button(controls, "Use as target", () => {
+    const targetMetrics = read();
+    delete state.draft;
+    return edit(ui, [["reviseSet", { ...key, kind: set.kind, targetMetrics, group: set.group }]]);
+  }, "secondary");
   if (!editing) button(controls, "Skip set", () => {
     advance();
     return edit(ui, [["skipSet", { ...key, at: now(athlete) }]]);
@@ -280,23 +451,30 @@ function currentExercise(parent, ui, exercise) {
   const set = exercise.sets.find(s => s.id === state.setId) ?? exercise.sets.find(isOpen);
   const prior = athlete.entries.findLast(entry =>
     entry.completion?.exercises.some(e => e.exerciseId === exercise.exerciseId && e.sets.some(logged)));
-  const last = prior?.completion.exercises.find(e => e.exerciseId === exercise.exerciseId)?.sets.filter(logged);
-  const index = exercise.sets.indexOf(set);
-  const previous = last?.[index] ?? last?.at(-1);
+  const last = prior?.completion.exercises.filter(e => e.exerciseId === exercise.exerciseId)
+    .flatMap(e => e.sets.filter(logged));
+  const sameKind = last?.filter(item => item.kind === set?.kind);
+  const index = exercise.sets.slice(0, exercise.sets.indexOf(set)).filter(item => item.kind === set?.kind).length;
+  const previous = sameKind?.[index] ?? sameKind?.at(-1) ?? last?.at(-1);
   const prescription = ui.active.workout.prescription?.find(p => p.membershipId === exercise.id);
   const original = prescription?.sets?.findIndex(s => s.setId === set?.id);
-  const plan = athlete.preview?.result.recommendation.exercises.find(e => e.exerciseId === exercise.exerciseId);
+  const plan = athlete.preview?.result.recommendation.exercises.find(e => e.exerciseId === prescription?.exerciseId);
   const rest = plan?.sets[original]?.restDuration;
   const seconds = rest ? Math.ceil(Number(rest.amount) * (rest.unit === "min" ? 60 : 1))
     : athlete.config.rest ?? 90;
   timer(parent, ui, seconds);
   add(parent, "h3", title);
   if (exercise.substitutedFrom) {
-    add(parent, "p", "Swapped from " + names[exercise.substitutedFrom] + ". Original targets retained.");
+    add(parent, "p", "Swapped from " + names[exercise.substitutedFrom] + ". Check the target before recording.");
   }
-  if (previous) add(parent, "p", "Last time · " + metrics(previous.actualMetrics));
+  if (previous) add(parent, "p", "Last time · " + metrics(previous.actualMetrics) +
+    (previous.status === "completed" ? "" : " · " + previous.status));
   if (set) {
-    const recent = exercise.sets.findLast(logged)?.actualMetrics ?? previous?.actualMetrics;
+    const prescribed = prescription?.sets[original];
+    if (prescribed && metrics(prescribed.targetMetrics) !== metrics(set.targetMetrics)) {
+      add(parent, "small", "Originally prescribed · " + metrics(prescribed.targetMetrics));
+    }
+    const recent = exercise.sets.findLast(item => logged(item) && item.kind === set.kind)?.actualMetrics ?? previous?.actualMetrics;
     setEditor(parent, ui, exercise, set, recent, seconds);
   }
   const list = add(parent, "div", null, "set-list");
@@ -324,11 +502,11 @@ function currentExercise(parent, ui, exercise) {
 
 // Program methods compare loads in the configured unit. Convert only the
 // evaluation copy so the history keeps exactly what the athlete entered.
-function forEvaluation(completion) {
+export function forEvaluation(completion) {
   const copy = structuredClone(completion);
   for (const exercise of copy.exercises) {
     for (const set of exercise.sets) {
-      for (const metric of set.actualMetrics) {
+      for (const metric of [...(set.actualMetrics ?? []), ...(set.targetMetrics ?? [])]) {
         if (metric.code === "load" && metric.value.unit === "kg") {
           metric.value = lb(Number((Number(metric.value.amount) / 0.45359237).toFixed(4)));
         }
@@ -348,32 +526,46 @@ function finish(parent, ui) {
     for (const set of exercise.sets) add(panel, "p", set.status + " · " + metrics(set.actualMetrics));
   }
   const fields = row(panel);
-  const stimulus = preview?.context.intent.roleId === "upper" &&
+  const chestExercises = chestCatalog(athlete.training);
+  const chest = active.workout.exercises.some(e => chestExercises.has(e.exerciseId) && e.sets.some(logged));
+  const stimulus = chest &&
     field(fields, "Chest stimulus", "", { "": "Unreported", low: "Low", moderate: "Moderate", high: "High" });
-  const performance = preview && field(fields, "Performance", "unknown", {
+  const performance = (preview || chest) && field(fields, "Performance", "unknown", {
     unknown: "Unreported", met: "Met", exceeded: "Exceeded", missed: "Missed", declined: "Declined",
   });
   const swapped = active.workout.exercises.some(e => e.substitutedFrom) || preview?.context.excludedIds;
-  const attribution = preview && field(fields, "Conditions", swapped ? "substituted" : "comparable",
+  const attribution = (preview || chest) && field(fields, "Conditions", swapped ? "substituted" : preview ? "comparable" : "unknown",
     { comparable: "Comparable", interrupted: "Interrupted", substituted: "Substituted", unknown: "Unknown" });
-  if (!preview) add(panel, "p", "This extra workout goes into history without advancing your program.");
+  if (!preview && athlete.planning) add(panel, "p", "This workout goes into history without advancing your program.");
   button(panel, preview ? "Finish & review" : "Finish workout", async () => {
     const completion = await active.complete();
-    const extras = athlete.training.extras;
+    const recorded = {
+      completion, tracked: active.workout, extras: athlete.training.extras,
+      templateName: athlete.training.templateName,
+      stimulus: stimulus?.value, performance: performance?.value ?? "unknown",
+      attribution: attribution?.value ?? "unknown",
+    };
     if (preview) {
       const { context: { intent }, result } = preview;
-      const evaluation = call("evaluateProgram", {
-        schemaVersion: 1, asOf: completion.completedAt, catalog: workoutCatalog(athlete, catalog),
-        recommendation: result.recommendation, completedWorkout: forEvaluation(completion),
-      });
+      let evaluation, evaluationError;
+      try {
+        evaluation = call("evaluateProgram", {
+          schemaVersion: 1, asOf: completion.completedAt, catalog: workoutCatalog(athlete, catalog),
+          recommendation: result.recommendation, completedWorkout: forEvaluation(completion),
+        });
+      } catch (error) {
+        // An evaluation failure must not invalidate a successfully tracked workout.
+        evaluationError = error.message;
+      }
       const proposal = proposeProgramAdvancement({ ...athlete.planning, intent, status: "completed" });
-      athlete.pending = {
-        intent, proposal, evaluation, completion, extras, stimulus: stimulus?.value,
-        performance: performance.value, attribution: attribution.value,
-      };
+      athlete.pending = { ...recorded, intent, proposal, evaluation, evaluationError };
     } else {
       athlete.entries.push({
-        completion, extras, cycle: athlete.cycle, date: completion.completedAt, phase: "unplanned", manual: true,
+        ...recorded, repeatedFrom: athlete.training.repeatedFrom,
+        prescription: athlete.training.suggestion?.recommendation,
+        metadata: athlete.training.suggestion?.metadata,
+        explanations: athlete.training.suggestion?.explanations,
+        cycle: athlete.cycle, date: completion.completedAt, phase: "unplanned", manual: true,
       });
     }
     await releaseScreen();
@@ -415,6 +607,13 @@ export function track(ui) {
       currentExercise(panel, ui, exercise);
     }
     addExercise(panel, ui);
+    if (remaining && sets.some(logged)) button(panel, "Skip all remaining sets", () => {
+      if (!confirm("Skip all " + remaining + " open sets and review your workout?")) return;
+      delete state.draft;
+      delete state.setId;
+      return edit(ui, workout.exercises.flatMap(e => e.sets.filter(isOpen).map(s =>
+        ["skipSet", { membershipId: e.id, setId: s.id, at: now(athlete) }])));
+    }, "secondary");
     screenControl(panel, ui);
     if (!remaining && sets.some(logged)) finish(panel, ui);
     else if (!remaining && sets.length) add(panel, "p", "Log at least one set or abandon this workout.");

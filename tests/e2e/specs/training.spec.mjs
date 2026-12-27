@@ -1,7 +1,7 @@
 import { test, expect } from "../test.mjs";
 import { stored } from "./playground.mjs";
 
-async function training(page) {
+async function training(page, onboarding = "Create athlete") {
   await page.goto("./");
   const coach = page.locator("#coach");
   const click = async name => {
@@ -9,13 +9,14 @@ async function training(page) {
     await expect(coach).not.toHaveAttribute("inert", "");
     await expect(coach.getByRole("alert")).toHaveCount(0);
   };
-  await click("Create athlete");
+  await click(onboarding);
   return { coach, click, workout: async () => (await stored(page))[0].tracking.snapshot.workouts[0] };
 }
 
 test("pause, reorder, swap, skip and correct a prescribed workout", async ({ page }) => {
   const { coach, click, workout } = await training(page);
   await click("Generate workout");
+  const prescription = (await stored(page))[0].preview.result.recommendation;
   await click("Accept & start");
   const first = await workout();
   const [press, fly] = first.exercises;
@@ -23,7 +24,7 @@ test("pause, reorder, swap, skip and correct a prescribed workout", async ({ pag
   const edit = coach.getByText("Edit exercise & sets", { exact: true });
   await edit.click();
   const other = fly.exerciseId === "fly" ? "db-fly" : "fly";
-  await coach.getByLabel("Replacement").selectOption(other);
+  await coach.getByRole("combobox", { name: "Replacement", exact: true }).selectOption(other);
   await click("Swap exercise");
   expect((await workout()).exercises[1]).toMatchObject({ exerciseId: other, substitutedFrom: fly.exerciseId });
   await edit.click();
@@ -59,7 +60,85 @@ test("pause, reorder, swap, skip and correct a prescribed workout", async ({ pag
   await click("Keep previous loads & advance");
   const [after] = await stored(page);
   expect(after.entries[0].completion.exercises[0]).toMatchObject({ exerciseId: other });
+  expect(after.entries[0].prescription).toEqual(prescription);
+  expect(after.entries[0].tracked).toMatchObject({
+    id: first.id, origin: "recommendation", status: "completed", provenance: first.provenance,
+    prescription: first.prescription,
+  });
+  expect(after.entries[0].tracked.exercises[0]).toMatchObject({
+    id: fly.id, exerciseId: other, substitutedFrom: fly.exerciseId,
+  });
   expect(after.planning.state.revision).toBe(1);
+});
+
+test("track, resume and repeat a timed workout offline without a program", async ({ page, context }) => {
+  const { coach, click, workout } = await training(page, "Track without a program");
+  await expect(page.locator("#offline-status")).toContainText("Offline ready");
+  await context.setOffline(true);
+  await click("Start empty workout");
+  await coach.getByLabel("Search exercises").fill("plank");
+  await coach.getByLabel("Exercise to add").selectOption("free-exercise-db:Plank");
+  await click("Add exercise");
+  const duration = coach.getByLabel("Duration (s)", { exact: true });
+  await duration.fill("60");
+  expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+  await click("Use as target");
+  const original = await workout();
+  const [exercise] = original.exercises;
+  const [set] = exercise.sets;
+  expect(set.status).toBe("open");
+  expect(set.targetMetrics).toEqual([{ code: "duration", value: { amount: "60", unit: "s" } }]);
+  await duration.fill("48");
+  await coach.getByLabel("RPE", { exact: true }).fill("8");
+  await click("Record set");
+  await click("Pause");
+  expect((await page.reload()).fromServiceWorker()).toBe(true);
+  await click("Resume workout");
+  await click("Finish workout");
+  const [saved] = await stored(page);
+  const [entry] = saved.entries;
+  expect(saved.planning).toBeUndefined();
+  expect(saved.lanes).toEqual({});
+  expect(saved.tracking).toBeUndefined();
+  expect(entry.manual).toBe(true);
+  expect(entry.tracked).toMatchObject({ id: original.id, status: "completed", origin: "manual" });
+  const [logged] = entry.completion.exercises[0].sets;
+  expect(logged.targetMetrics).toEqual(set.targetMetrics);
+  expect(logged.actualMetrics).toHaveLength(2);
+  expect(logged.actualMetrics).toContainEqual({ code: "duration", value: { amount: "48", unit: "s" } });
+  expect(logged.actualMetrics).toContainEqual({ code: "rpe", value: { amount: "8", unit: "rpe" } });
+  await page.goto("./#history");
+  await coach.locator("summary").filter({ hasText: "Completed" }).click();
+  await expect(coach).toContainText("Plank");
+  await expect(coach).toContainText("completed · 48 s");
+  await expect(coach).toContainText("Planned · 60 s");
+  await click("Repeat workout");
+  const repeat = await workout();
+  const [copy] = repeat.exercises;
+  expect(repeat.id).not.toBe(original.id);
+  expect(copy.id).not.toBe(exercise.id);
+  expect(copy.exerciseId).toBe(exercise.exerciseId);
+  expect(copy.sets[0].id).not.toBe(set.id);
+  expect(copy.sets[0].status).toBe("open");
+  expect(copy.sets[0].actualMetrics ?? []).toEqual([]);
+  expect(copy.sets[0].targetMetrics).toEqual(logged.actualMetrics);
+  await expect(duration).toHaveValue("48");
+  await expect(coach).toContainText(/Last time.*48 s/);
+  await duration.fill("50");
+  await click("Record set");
+  await click("Finish workout");
+  const [after] = await stored(page);
+  expect(after.entries).toHaveLength(2);
+  expect(after.entries[0]).toEqual(entry);
+  expect(after.entries[1].repeatedFrom).toBe(original.id);
+  await click("Repeat last workout");
+  page.once("dialog", dialog => dialog.accept());
+  await click("Abandon workout");
+  await page.reload();
+  await expect(coach.getByText("Start empty workout", { exact: true })).toBeVisible();
+  const [discarded] = await stored(page);
+  expect(discarded.entries).toEqual(after.entries);
+  expect(discarded.tracking).toBeUndefined();
 });
 
 test("unplanned catalog work survives restart without consuming the next prescription", async ({ page }) => {
@@ -86,6 +165,138 @@ test("unplanned catalog work survives restart without consuming the next prescri
   expect(logged.exerciseId).toBe(exercise.exerciseId);
   expect(logged.sets).toHaveLength(2);
   expect(logged.sets[1].actualMetrics).toContainEqual({ code: "rir", value: { amount: "2", unit: "rir" } });
+  await coach.getByLabel("Since last chest workout").selectOption("before_next");
+  await click("Generate workout");
+  const [review] = await stored(page);
+  expect(review.pending.volume.inputs.exposures.at(-1).volume).toMatchObject({
+    completed_credit: 2_000_000, prescribed_credit: 0,
+  });
+  await click("Accept volume");
+  const [next] = await stored(page);
+  const compose = next.log.findLast(event => event.input.operation?.compose).input.operation.compose;
+  expect(compose.prior_history.workouts.map(w => w.id.bytes)).toEqual([after.entries[0].completion.id]);
+  expect(next.planning).toEqual(before.planning);
+  expect(next.lanes).toEqual(before.lanes);
+  expect(next.preview.result.ok).toBe(true);
+});
+
+test("restored tracker-only history informs a newly enrolled program", async ({ page }) => {
+  const { coach, click } = await training(page, "Track without a program");
+  await click("Start empty workout");
+  await coach.getByLabel("Exercise to add").selectOption("bench");
+  await click("Add exercise");
+  await coach.getByLabel("Load (lb)").fill("85");
+  await coach.getByLabel("Reps", { exact: true }).fill("8");
+  await click("Record set");
+  await click("Finish workout");
+  const [before] = await stored(page);
+  await page.goto("./#settings");
+  const download = page.waitForEvent("download");
+  await click("Export backup");
+  const path = await (await download).path();
+  page.once("dialog", dialog => dialog.accept());
+  await click("Delete athlete");
+  expect(await stored(page)).toEqual([]);
+  page.once("dialog", dialog => dialog.accept());
+  await coach.getByLabel("Restore backup").setInputFiles(path);
+  await expect.poll(async () => (await stored(page))[0]?.id).toBe(before.id);
+  const [restored] = await stored(page);
+  expect(restored.entries).toEqual(before.entries);
+  expect(restored.planning).toBeUndefined();
+  await coach.getByRole("combobox", { name: "Program", exact: true }).selectOption("upper");
+  await click("Save preferences");
+  await page.goto("./#today");
+  await coach.getByLabel("Since last chest workout").selectOption("before_next");
+  await click("Generate workout");
+  await click("Accept volume");
+  const [enrolled] = await stored(page);
+  const { input } = enrolled.log.findLast(event => event.operation === "recommendProgram");
+  expect(input.history.workouts).toEqual([before.entries[0].completion]);
+  expect(enrolled.planning.state.revision).toBe(0);
+  expect(enrolled.lanes).toEqual({});
+  expect(enrolled.preview.result.ok).toBe(true);
+});
+
+test("starting independently from a preview cannot attribute manual results to the plan", async ({ page }) => {
+  const { coach, click, workout } = await training(page);
+  await click("Generate workout");
+  const [before] = await stored(page);
+  expect(before.preview.result.ok).toBe(true);
+  await click("Start empty workout");
+  expect(await workout()).toMatchObject({ origin: "manual", exercises: [] });
+  await coach.getByLabel("Exercise to add").selectOption("squat");
+  await click("Add exercise");
+  await coach.getByLabel("Reps", { exact: true }).fill("5");
+  await click("Record set");
+  await click("Finish workout");
+  const [after] = await stored(page);
+  expect(after.entries[0].manual).toBe(true);
+  expect(after.entries[0].prescription).toBeUndefined();
+  expect(after.preview).toBeUndefined();
+  expect(after.pending).toBeUndefined();
+  expect(after.planning).toEqual(before.planning);
+  expect(after.lanes).toEqual(before.lanes);
+});
+
+test("the exercise library starts a workout and appends to the same live session", async ({ page }) => {
+  const { coach, click, workout } = await training(page, "Track without a program");
+  async function choose(name, action) {
+    await page.goto("./#exercises");
+    await expect(coach.getByRole("heading", { name: "Exercises", exact: true })).toBeVisible();
+    await coach.getByLabel("Search exercises").fill(name);
+    await coach.getByText(name, { exact: true }).click();
+    await click(action);
+    await expect(coach.getByLabel("Current exercise")).toBeVisible();
+  }
+  await choose("Incline Dumbbell Press", "Start with this exercise");
+  const start = await workout();
+  await coach.getByLabel("Reps", { exact: true }).fill("9");
+  await click("Record set");
+  await choose("Plank", "Add to workout");
+  const during = await workout();
+  expect(during.id).toEqual(start.id);
+  expect(during.exercises.map(e => e.exerciseId)).toEqual(["free-exercise-db:Incline_Dumbbell_Press", "free-exercise-db:Plank"]);
+  expect(during.exercises[0].sets[0].status).toBe("completed");
+  await coach.getByLabel("Duration (s)").fill("30");
+  await click("Record set");
+  await click("Finish workout");
+  expect((await stored(page))[0].entries[0].completion.exercises).toHaveLength(2);
+});
+
+test("all prescribed exercises can be removed and replaced without losing the original plan", async ({ page }) => {
+  const { coach, click, workout } = await training(page);
+  await click("Generate workout");
+  const [{ preview }] = await stored(page);
+  await click("Accept & start");
+  const original = await workout();
+  for (const exercise of original.exercises) {
+    await coach.getByText("Edit exercise & sets", { exact: true }).click();
+    page.once("dialog", dialog => dialog.accept());
+    await click("Remove exercise");
+    expect((await workout()).exercises.map(e => e.id)).not.toContain(exercise.id);
+  }
+  await coach.getByLabel("Search exercises").fill("plank");
+  await coach.getByLabel("Exercise to add").selectOption("free-exercise-db:Plank");
+  await click("Add exercise");
+  await coach.getByLabel("Duration (s)").fill("42");
+  await click("Record set");
+  await click("Finish & review");
+  await click("Keep previous loads & advance");
+  const [after] = await stored(page);
+  const [entry] = after.entries;
+  expect(entry.prescription).toEqual(preview.result.recommendation);
+  expect(entry.tracked.prescription).toEqual(original.prescription);
+  expect(entry.tracked.provenance).toEqual(original.provenance);
+  expect(entry.completion.exercises.map(e => e.exerciseId)).toEqual(["free-exercise-db:Plank"]);
+  expect(entry.completion.exercises[0].sets[0].actualMetrics).toEqual([
+    { code: "duration", value: { amount: "42", unit: "s" } },
+  ]);
+  expect(after.lanes).toEqual({});
+  await page.goto("./#history");
+  await coach.locator("summary").filter({ hasText: "Completed" }).click();
+  await expect(coach.getByText("Plank", { exact: true })).toBeVisible();
+  await coach.getByText("Original prescription", { exact: true }).click();
+  await expect(coach.getByText("Bench press", { exact: true })).toBeVisible();
 });
 
 test("edited kilogram loads stay in history and can be evaluated in the program unit", async ({ page }) => {
@@ -114,4 +325,107 @@ test("edited kilogram loads stay in history and can be evaluated in the program 
   expect(pending.evaluation.ok).toBe(true);
   await click("Accept progression & advance");
   expect(Object.keys((await stored(page))[0].lanes)).toContain("bench");
+});
+
+test("swap just the remaining work and save without consuming the program occurrence", async ({ page }) => {
+  const { coach, click, workout } = await training(page);
+  await click("Generate workout");
+  const [before] = await stored(page);
+  await click("Accept & start");
+  const initial = await workout();
+  const original = initial.exercises.find(e => e.exerciseId === "bench");
+  await coach.getByLabel("Current exercise").selectOption(original.id);
+  await click("Record set");
+  const edit = coach.getByText("Edit exercise & sets", { exact: true });
+  await edit.click();
+  await coach.getByRole("combobox", { name: "Replacement", exact: true }).selectOption("squat");
+  await click("Swap remaining sets");
+  const edited = await workout();
+  const index = edited.exercises.findIndex(e => e.id === original.id);
+  const [bench, squat] = edited.exercises.slice(index, index + 2);
+  expect(bench.sets).toHaveLength(1);
+  expect(bench.sets[0]).toMatchObject({ id: original.sets[0].id, status: "completed" });
+  expect(squat).toMatchObject({ exerciseId: "squat", substitutedFrom: "bench" });
+  expect(squat.sets.map(s => s.targetMetrics)).toEqual(original.sets.slice(1).map(s => s.targetMetrics));
+  await coach.getByLabel("Reps", { exact: true }).fill("4");
+  await click("Record set");
+  page.once("dialog", dialog => dialog.accept());
+  await click("Skip all remaining sets");
+  await click("Finish & review");
+  await click("Save without advancing");
+  const [after] = await stored(page);
+  expect(after.planning).toEqual(before.planning);
+  expect(after.lanes).toEqual(before.lanes);
+  expect(after.entries[0].tracked.prescription).toEqual(initial.prescription);
+  expect(after.entries[0].completion.exercises[index + 1].sets[0].actualMetrics).toContainEqual({
+    code: "repetitions", value: { amount: "4", unit: "count" },
+  });
+  expect(after.entries[0].advanced).toBe(false);
+});
+
+test("manual working sets inform the next load while warm-ups stay distinct", async ({ page }) => {
+  const coach = page.locator("#coach");
+  await page.goto("./");
+  await coach.getByRole("combobox", { name: "Program", exact: true }).selectOption("full-body");
+  const click = async name => {
+    await coach.getByRole("button", { name, exact: true }).click();
+    await expect(coach).not.toHaveAttribute("inert", "");
+    await expect(coach.getByRole("alert")).toHaveCount(0);
+  };
+  await click("Create athlete");
+  await click("Start empty workout");
+  await coach.getByLabel("Exercise to add").selectOption("squat");
+  await click("Add exercise");
+  const edit = coach.getByText("Edit exercise & sets", { exact: true });
+  await edit.click();
+  await coach.getByRole("combobox", { name: "Set type" }).selectOption("warmup");
+  await expect(edit.locator("..")).not.toHaveAttribute("open", "");
+  const load = coach.getByLabel("Load (lb)");
+  const reps = coach.getByLabel("Reps", { exact: true });
+  await load.fill("25");
+  await reps.fill("5");
+  await click("Record set");
+  await click("Add set");
+  await load.fill("55");
+  await reps.fill("12");
+  await click("Use as target");
+  for (let i = 0; i < 2; i++) {
+    await edit.click();
+    await click("Duplicate set");
+  }
+  for (let i = 0; i < 3; i++) await click("Record set");
+  await click("Finish workout");
+  await click("Generate workout");
+  const [after] = await stored(page);
+  expect(after.entries[0].completion.exercises[0].sets.map(s => s.kind)).toEqual(["warmup", "working", "working", "working"]);
+  expect(after.preview.historyWarning).toBeUndefined();
+  const squat = after.preview.result.recommendation.exercises.find(e => e.exerciseId === "squat");
+  expect(Number(squat.sets[0].targetMetrics.find(m => m.code === "load").value.amount)).toBe(60);
+  expect(after.planning.state.revision).toBe(0);
+  expect(after.lanes).toEqual({});
+});
+
+test("timed distance efforts preserve measurements and rejected edits leave recorded work intact", async ({ page }) => {
+  const { coach, click, workout } = await training(page, "Track without a program");
+  await click("Start empty workout");
+  await coach.getByLabel("Search exercises").fill("Air Bike");
+  await click("Add exercise");
+  await expect(coach.locator(".set-numbers input").first()).toHaveAccessibleName("Duration (s)");
+  await coach.getByLabel("Duration (s)").fill("60");
+  await coach.getByLabel("Distance (m)").fill("245.5");
+  await click("Record set");
+  const before = await workout();
+  expect(before.exercises[0].sets[0].actualMetrics).toEqual([
+    { code: "duration", value: { amount: "60", unit: "s" } },
+    { code: "distance", value: { amount: "245.5", unit: "m" } },
+  ]);
+  await coach.locator(".set-list [data-status=completed]").click();
+  await coach.getByLabel("RPE", { exact: true }).fill("11");
+  await coach.getByRole("button", { name: "Save correction" }).click();
+  await expect(coach.getByRole("alert")).toContainText(/rpe/i);
+  expect(await workout()).toEqual(before);
+  await click("Cancel edit");
+  await click("Finish workout");
+  await expect(coach).toContainText("245.5 m");
+  expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
 });

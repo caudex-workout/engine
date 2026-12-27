@@ -42,7 +42,12 @@ async function rollout(baseURL) {
     });
   }
   const server = createServer((request, response) => {
-    const path = new URL(request.url, baseURL).pathname.slice("/engine/".length);
+    const pathname = new URL(request.url, baseURL).pathname;
+    if (pathname === "/outside") {
+      response.writeHead(200, { "Content-Type": "text/html" });
+      return response.end("<title>Outside training</title>");
+    }
+    const path = pathname.slice("/engine/".length);
     const file = files.get(path || "index.html");
     if (!file) return response.writeHead(404).end();
     response.writeHead(200, { "Content-Type": file.type, "Cache-Control": "no-store" });
@@ -108,7 +113,13 @@ test("reject a partial rollout and activate a complete update only after trainin
       const workout = async () => (await stored(page))[0].tracking.snapshot.workouts[0];
       await expect.poll(async () => (await workout()).exercises[0].sets[0].status).toBe("completed");
       const saved = await workout();
-      await page.goto("about:blank");
+      // Reopening immediately can create a new client of the old worker before
+      // the browser has finished activating the waiting release.
+      await page.goto(new URL("/outside", site.url).href);
+      await page.waitForFunction(async () => {
+        const registration = await navigator.serviceWorker.getRegistration("/engine/");
+        return registration?.active?.state === "activated" && !registration.waiting;
+      });
       await page.goto(site.url);
       await expect(page).toHaveTitle(/^Updated/);
       expect(await workout()).toEqual(saved);

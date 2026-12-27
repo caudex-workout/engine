@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Add a searchable exercise library, custom exercises, reusable templates,
+  equipment settings and engine-ranked alternatives to the browser app.
+  New journal entries retain exercise definitions across later edits.
+
+- Add independent workout tracking and repeat-from-history to the browser
+  app. Edit targets, record timed and distance efforts, and change prescribed
+  workouts while retaining the original plan. Manual work informs future
+  recommendations without advancing the program.
+
 - Update bundled SQLite from 3.49.1 to 3.55.0. Existing migrations are unchanged.
 
 - Protect existing CLI preferences from replacement after a failed read.

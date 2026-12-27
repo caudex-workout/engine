@@ -7,6 +7,7 @@
   font-variant-numeric: tabular-nums;
 }
 .training > * { min-width: 0; }
+#coach .training > .actions:first-child { justify-content: space-between; align-items: center; }
 .training .rest-clock {
   display: flex;
   flex-wrap: wrap;
@@ -15,14 +16,15 @@
   border-block: 1px solid var(--line);
   padding-block: .45rem;
 }
-.training .rest-clock strong { margin-right: auto; }
+.training .rest-clock strong { margin-right: auto; white-space: nowrap; }
 .training .rest-clock button { padding-inline: .55rem; }
 .training .set-numbers {
   display: grid;
-  grid-template-columns: 1.25fr 1fr 1fr 1fr;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: .45rem;
 }
 .training .set-numbers label { min-width: 0; }
+.training .set-numbers label:nth-last-child(-n + 2) { grid-column: span 2; }
 .training .set-numbers input {
   width: 100%;
   min-width: 0;
@@ -44,10 +46,34 @@
 .training details[open] > * + * { margin-top: .75rem; }
 .training > button:last-child { margin-top: 1rem; justify-self: start; }
 #coach .training .set-numbers input { padding-inline: .2rem; font-size: 1.14rem; }
-#coach .training .set-actions { display: grid; grid-template-columns: 1fr 1fr; gap: .55rem; }
-#coach .training .set-actions .primary { grid-row: 1; grid-column: 1 / -1; }
-#coach .training .set-actions button { min-height: 3.2rem; }
+#coach .training .set-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem;
+}
+#coach .training .set-actions .primary { min-height: 3.2rem; }
+#coach .training .set-actions .secondary { padding-inline: .4rem; }
+#coach .training .add-exercise {
+  color: var(--acid);
+  border-color: currentColor;
+  margin: 0;
+  padding-block: .2rem;
+}
+#coach .training .add-exercise button { width: 100%; }
+#coach .training details { margin: 0; padding-block: .2rem; }
+#coach .training details[open] { padding-bottom: 1rem; }
+#coach .training article > .primary { width: 100%; }
+#coach .training > p { margin-block: 0; }
+@media (max-width: 35.99rem) {
+  .training { gap: .6rem; }
+  .training .set-numbers { scroll-margin-block: 5rem 13rem; }
+  #coach .training .set-numbers label { font-size: .78rem; gap: .2rem; }
+  #coach .training .set-actions select { padding-inline: .4rem; }
+  #coach .training .rest-clock { gap: .25rem; }
+  #coach .training .rest-clock button { padding-inline: .4rem; }
+}
 @media (min-width: 36rem) {
-  #coach .training .set-actions { grid-template-columns: 1fr 1.3fr 1fr; }
-  #coach .training .set-actions .primary { grid-column: 2; }
+  #coach .training .set-actions { grid-template-columns: 1.3fr 1.2fr 1.2fr 1fr; }
+  .training .set-numbers { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .training .set-numbers label:nth-last-child(-n + 2) { grid-column: auto; }
 }

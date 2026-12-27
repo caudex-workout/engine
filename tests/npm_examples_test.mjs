@@ -149,7 +149,61 @@ URL.createObjectURL = () => "blob:fixture";
 URL.revokeObjectURL = () => {};
 await import("./browser/dist/app.js");
 const originalFetch = globalThis.fetch;
-globalThis.fetch = async () => ({ json: async () => (await import("./browser/adaptive.json", { with: { type: "json" } })).default });
+globalThis.fetch = async () => ({ ok: true, json: async () => (await import("./browser/adaptive.json", { with: { type: "json" } })).default });
+const { volumeEvidence, reviewVolume } = await import("./browser/volume-coach.js");
+const { createCaudex } = await import("@caudex-workout/engine");
+const engine = await createCaudex();
+try {
+  const bench = { exerciseId: "bench", sets: [{ kind: "top" }, { kind: "backoff" }] };
+  const logged = { kind: "working", status: "completed", actualMetrics: [{ code: "repetitions", value: { amount: "5", unit: "count" } }] };
+  const entry = (id, sets) => ({
+    cycle: 1, manual: true,
+    completion: {
+      id, startedAt: "2026-08-01T11:00:00Z", completedAt: "2026-08-01T12:00:00Z",
+      exercises: [{ exerciseId: "incline", sets }, { exerciseId: "squat", sets: [logged] }],
+    },
+    extras: [{ id: "incline", muscleContributions: [{ muscleId: "caudex.muscle:chest", role: "primary" }] }],
+  });
+  const replacement = entry("removed", []);
+  replacement.completion.exercises = replacement.completion.exercises.filter(e => e.exerciseId === "squat");
+  const entries = volumeEvidence({ cycle: 1, entries: [
+    entry("no-credit", [{ ...logged, kind: "warmup" }, { ...logged, status: "skipped", actualMetrics: [] }]),
+    entry("extra", [logged]),
+    { ...entry("swapped", [logged]), manual: false, phase: "accumulation", prescription: { exercises: [bench] } },
+    { ...replacement, manual: false, phase: "accumulation", prescription: { exercises: [bench] } },
+  ] }, engine);
+  const legacy = {
+    cycle: 1, phase: "accumulation", intent: { roleId: "upper" }, volumeDecision: {},
+    completion: { exercises: [bench] },
+  };
+  const current = { ...entry("new", [logged]), volumeDecision: { evidenceVersion: 2 } };
+  const migrated = volumeEvidence({ cycle: 1, entries: [entry("old", [logged]), legacy, current] }, engine);
+  if (migrated.length !== 2 || migrated[0] !== legacy || migrated[1].completion.id !== "new") {
+    throw new Error("Old manual workouts shifted an accepted adaptation watermark.");
+  }
+  const { inputs } = await reviewVolume((operation, request) => engine[operation](request), {
+    entries, instanceId: "adaptive", asOf: "2026-08-02T12:00:00Z",
+  });
+  const [extra, swapped, removed] = inputs.exposures;
+  if (inputs.exposures.length !== 3 || extra.workout_id.bytes !== "extra" ||
+      extra.volume.prescribed_credit !== 0 || extra.volume.completed_credit !== 1_000_000 ||
+      swapped.volume.prescribed_credit !== 2_000_000 || swapped.volume.completed_credit !== 1_000_000 ||
+      removed.volume.prescribed_credit !== 2_000_000 || removed.volume.completed_credit !== 0) {
+    throw new Error("Adaptive history did not distinguish the original prescription from actual work.");
+  }
+  const revised = entry("revised", [logged]);
+  revised.extras[0].muscleContributions[0].role = "secondary";
+  const mixed = await reviewVolume((operation, request) => engine[operation](request), {
+    entries: [entry("original", [logged]), revised], instanceId: "adaptive", asOf: "2026-08-02T12:00:00Z",
+  });
+  const [original, changed] = mixed.inputs.exposures;
+  if (original.volume.direct_raw_sets !== 1 || changed.volume.direct_raw_sets !== 0 ||
+      revised.completion.exercises[0].exerciseId !== "incline") {
+    throw new Error("A catalog revision changed historical muscle credit or exercise identity.");
+  }
+} finally {
+  engine.dispose();
+}
 elements["adapt-choice"].value = "accept";
 for (const [stimulus, minutes, sets] of [["low", "45", 4], ["moderate", "45", 3], ["low", "32", 3]]) {
   elements["adapt-stimulus"].value = stimulus;

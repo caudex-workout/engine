@@ -1,12 +1,15 @@
+import { library } from "./library.js";
+import { templates, addToTemplate } from "./templates.js";
+import { availableEquipment, configureMethod, equipmentSettings, progression } from "./equipment.js";
 import { openStore, dataControls, decodeBackup } from "./store.js";
-import { track as train, startManual, workoutCatalog, exerciseNames } from "./training.js";
-import { preferences, profile, excluded, progress, exercises, historyPage, displayMetrics, explanations, summary } from "./views.js";
+import { track as train, startManual, addCatalogExercise, includeExercise, forEvaluation, workoutCatalog, exerciseNames } from "./training.js";
+import { preferences, profile, excluded, progress, historyPage, displayMetrics, explanations, summary } from "./views.js";
 import {
   createCaudex, defineProgram, instantiateProgram, resolveNextSession,
   proposeProgramAdvancement, acceptProgramAdvancement,
 } from "@caudex-workout/engine";
 import { IndexedDbPersistenceAdapter } from "@caudex-workout/persistence-indexeddb";
-import { volumeCatalog, seedVolumeHistory, planVolume, reviewVolume, decideVolume } from "./volume-coach.js";
+import { volumeCatalog, volumeEvidence, seedVolumeHistory, planVolume, reviewVolume, decideVolume } from "./volume-coach.js";
 
 const seeds = [
   { name: "New athlete", goal: "hypertrophy", equipment: "full", sessions: 4, estimate: 135 },
@@ -15,13 +18,24 @@ const seeds = [
 ];
 const equipment = { full: ["barbell", "cable", "dumbbell"], home: ["barbell", "dumbbell"] };
 const catalog = [...volumeCatalog,
-  { id: "row", name: "Dumbbell row", equipmentIds: ["dumbbell"], movementTags: ["horizontal-pull"] },
-  { id: "press", name: "Dumbbell shoulder press", equipmentIds: ["dumbbell"], movementTags: ["vertical-push"] },
-  { id: "squat", name: "Barbell squat", equipmentIds: ["barbell"], movementTags: ["squat"] },
-  { id: "hinge", name: "Dumbbell Romanian deadlift", equipmentIds: ["dumbbell"], movementTags: ["hinge"] },
+  { id: "row", name: "Dumbbell row", equipmentIds: ["dumbbell"], movementTags: ["horizontal-pull"],
+    muscleContributions: [{ muscleId: "middle-back", role: "primary" }] },
+  { id: "press", name: "Dumbbell shoulder press", equipmentIds: ["dumbbell"], movementTags: ["vertical-push"],
+    muscleContributions: [{ muscleId: "shoulders", role: "primary" }] },
+  { id: "squat", name: "Barbell squat", equipmentIds: ["barbell"], movementTags: ["squat"],
+    muscleContributions: [{ muscleId: "quadriceps", role: "primary" }] },
+  { id: "hinge", name: "Dumbbell Romanian deadlift", equipmentIds: ["dumbbell"], movementTags: ["hinge"],
+    muscleContributions: [{ muscleId: "hamstrings", role: "primary" }] },
 ];
 const names = { ...exerciseNames, ...Object.fromEntries(catalog.map(e => [e.id, e.name])) };
 const rawMetrics = list => list.map(m => `${m.value.amount} ${m.value.unit} ${m.code}`).join(" · ");
+
+function personalConfig(input) {
+  if (input.program !== "manual") return { ...input, ...scenario(input) };
+  const name = input.name.trim();
+  if (!name || name.length > 60) throw new Error("Enter an athlete name of up to 60 characters.");
+  return { ...input, name };
+}
 
 function scenario({ name, goal, equipment: gear, sessions, estimate, program = "upper", seeded = false }) {
   if (typeof name !== "string" || !name.trim() || name.length > 60 ||
@@ -148,7 +162,21 @@ export async function mountAthlete(root, inspect, methods) {
   const engine = await createCaudex({ persistence, clock, wasmUrl: `../wasm/caudex.wasm${new URL(import.meta.url).search}` });
   const selectedKey = sandbox ? "caudex-sandbox-selected" : "caudex-training-selected";
   const metrics = list => sandbox ? rawMetrics(list) : displayMetrics(list, athlete.config.unit ?? "lb");
-  const ui = { add, row, field, details, button, metrics, names, save };
+  const ui = { root, add, row, field, details, button, metrics, names, save, run, engine, forEvaluation, startSuggested };
+  function gear() {
+    return sandbox ? equipment[athlete.config.equipment] : availableEquipment(athlete);
+  }
+  function exercisePreferences() {
+    const levels = { ...athlete.preferences };
+    for (const id of excluded(athlete.config.fly)) levels[id] = "excluded";
+    return Object.entries(levels).map(([targetId, level]) => ({ targetKind: "exercise", targetId, level }));
+  }
+  function syncProfile() {
+    athlete.profile.exercisePreferences = exercisePreferences();
+    athlete.profile.locations = [{ id: "usual", equipment: gear().map(equipmentId => ({
+      equipmentId, minimumLoadIncrement: athlete.inventory?.increments[equipmentId],
+    })) }];
+  }
   function route() {
     return location.hash.slice(1) || "today";
   }
@@ -162,16 +190,30 @@ export async function mountAthlete(root, inspect, methods) {
       picker.onchange = () => run(() => render(picker.value));
       if (!athlete.workoutId && !athlete.pending && !athlete.preview) {
         preferences(root, ui, athlete.config, input => {
-          const config = { ...input, ...scenario(input) };
+          const config = personalConfig(input);
           const restart = config.program !== athlete.config.program || config.sessions !== athlete.config.sessions ||
             config.method !== (athlete.config.method ?? "rpe") || config.estimate !== athlete.config.estimate;
-          if (restart && !confirm("Start a new cycle with these settings? History and accepted loads will be retained.")) return;
+          if (config.program === "manual") {
+            if (athlete.planning && !confirm("Stop the current program? History and accepted loads will be retained.")) return;
+            athlete.config = config;
+            if (athlete.planning) athlete.cycle++;
+            delete athlete.planning;
+            delete athlete.volume;
+            return save();
+          }
+          if (athlete.planning && restart && !confirm("Start a new cycle with these settings? History and accepted loads will be retained.")) return;
+          if (athlete.inventory && config.equipment !== (athlete.config.equipment ?? "full")) {
+            if (!confirm("Replace your equipment list and increments with this gym preset?")) return;
+            delete athlete.inventory;
+          }
           athlete.config = config;
           Object.assign(athlete.profile, profile(config, equipment));
-          if (restart) newCycle();
+          if (!athlete.planning) athlete.planning = cycle(athlete, methods);
+          else if (restart) newCycle();
           return save();
         });
       } else add(root, "p", "Finish the current session or clear your plan on Today before editing preferences.");
+      if (!athlete.pending && !athlete.preview) equipmentSettings(root, ui, athlete);
       preferences(details(root, "Add another athlete"), ui, null, create);
     }
     add(root, "h3", "Install Caudex");
@@ -185,6 +227,11 @@ export async function mountAthlete(root, inspect, methods) {
   }
   function programPage() {
     const { planning, config, cycle } = athlete;
+    if (!planning) {
+      add(root, "p", "You’re tracking independently. Your workouts are saved in History.");
+      add(root, "a", "Choose a program in Settings").href = "#settings";
+      return;
+    }
     add(root, "h2", planning.definition.displayName + " · cycle " + cycle);
     add(root, "p", config.goal + " · " + (config.frequency ?? 3) + " sessions per week · " + (config.minutes ?? 45) + " min");
     if (config.days?.length) add(root, "p", config.days.join(" · "));
@@ -202,20 +249,41 @@ export async function mountAthlete(root, inspect, methods) {
   }
   function personal(list) {
     const page = route();
-    const pages = { today: "Today", settings: "Settings", program: "Program", history: "History", progress: "Progress", exercises: "Exercises" };
+    const pages = { today: "Today", settings: "Settings", program: "Program", history: "History", progress: "Progress", exercises: "Exercises", templates: "Templates" };
     for (const link of document.querySelectorAll("#tabs a, .settings")) {
       link.setAttribute("aria-current", link.hash === "#" + page ? "page" : "false");
     }
     add(root, "div", new Date().toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" }) +
       (athlete ? " · " + athlete.config.name : ""), "eyebrow");
     add(root, "h1", Object.hasOwn(pages, page) ? pages[page] : "Today");
-    if (page === "exercises") exercises(root, ui);
-    else if (page === "settings") settings(list);
+    if (page === "exercises") {
+      const canAdd = athlete && !athlete.pending && athlete.tracking?.snapshot.workouts.find(w => w.id === athlete.workoutId)?.status !== "paused";
+      const action = canAdd && {
+        label: athlete.workoutId ? "Add to workout" : "Start with this exercise",
+        choose: async exerciseId => {
+          if (!athlete.workoutId) return manual({ exerciseId });
+          const current = await reloadWorkout();
+          selectToday();
+          return addCatalogExercise({ athlete, active: current, engine, persistence, save, catalog }, exerciseId);
+        },
+      };
+      if (athlete) add(root, "a", "Templates").href = "#templates";
+      library(root, ui, {
+        athlete, catalog, action,
+        addToTemplate: (panel, item) => addToTemplate(panel, item, ui, athlete),
+        progression: (panel, item) => progression(panel, item, ui, athlete, engine, methods),
+      });
+      if (athlete?.workoutId && !canAdd) add(root, "p", "Resume your workout to add exercises.");
+      if (!athlete) add(root, "a", "Set up tracking to start a workout").href = "#today";
+      if (athlete?.pending) add(root, "a", "Review your last session before starting another").href = "#today";
+    } else if (page === "settings") settings(list);
     else if (!athlete) {
       preferences(root, ui, null, create);
       dataControls(details(root, "Restore from a backup"), journal, athlete, run, render);
     } else if (page === "program") programPage();
-    else if (page === "history") historyPage(root, athlete, ui);
+    else if (page === "templates") templates(root, ui, athlete, startTemplate);
+    else if (page === "history") historyPage(root, athlete, ui,
+      !athlete.workoutId && !athlete.pending && (previous => manual({ previous })));
     else if (page === "progress") progress(root, athlete, ui);
     else return false;
     if (athlete?.workoutId) add(root, "a", "Return to workout").href = "#today";
@@ -242,6 +310,7 @@ export async function mountAthlete(root, inspect, methods) {
     const list = await journal.list();
     athlete = list.find(a => a.id === selected) ?? list.at(-1);
     active = null;
+    ui.names = { ...names, ...Object.fromEntries((athlete?.customExercises ?? []).map(e => [e.id, e.name])) };
     root.replaceChildren();
     if (athlete) {
       try { localStorage.setItem(selectedKey, athlete.id); } catch { /* IndexedDB remains authoritative. */ }
@@ -326,6 +395,46 @@ export async function mountAthlete(root, inspect, methods) {
       });
     }
   }
+  function reloadWorkout() {
+    return engine.workflows.reloadActiveWorkout({
+      hostScopeKey: athlete.id, workoutId: athlete.workoutId,
+      catalog: sandbox ? catalog : workoutCatalog(athlete, catalog),
+    });
+  }
+  function manual(options = {}) {
+    // A preview was never accepted. Regenerate it against the new history later.
+    delete athlete.preview;
+    selectToday();
+    return startManual({ athlete, engine, persistence, save, catalog, ...options });
+  }
+  async function startIndependent(exercises, source, launch) {
+    if (athlete.workoutId || athlete.pending) throw new Error("Finish the current session first.");
+    athlete.training = source;
+    for (const { exerciseId } of exercises) includeExercise(athlete, catalog, exerciseId);
+    const activeWorkout = await launch({
+      catalog: workoutCatalog(athlete, catalog), scope: { hostScopeKey: athlete.id, athleteId: athlete.id },
+    });
+    delete athlete.preview;
+    athlete.workoutId = activeWorkout.workout.id;
+    selectToday();
+    await save();
+  }
+  function startTemplate(template) {
+    return startIndependent(template.exercises, { templateName: template.displayName },
+      input => engine.workflows.startTemplate(template, input));
+  }
+  function startSuggested(item, result) {
+    return startIndependent(result.recommendation.exercises, { suggestion: result },
+      input => engine.startProgramWorkout(result, input));
+  }
+  function manualActions(work) {
+    const actions = row(work);
+    button(actions, "Start empty workout", () => manual());
+    const previous = athlete.entries.findLast(entry => entry.completion);
+    if (previous) button(actions, "Repeat last workout", () => manual({ previous }), "secondary");
+    add(actions, "a", "Templates").href = "#templates";
+    if (athlete.preview) add(work, "p", "Starting independently replaces this preview and keeps your program position.");
+  }
   async function session() {
     const { pending, planning, workoutId, preview } = athlete;
     const work = add(root, "div");
@@ -333,7 +442,7 @@ export async function mountAthlete(root, inspect, methods) {
     else work.id = "session";
     if (pending) review(work);
     else if (workoutId) {
-      active = await engine.workflows.reloadActiveWorkout({ hostScopeKey: athlete.id, workoutId, catalog: sandbox ? catalog : workoutCatalog(athlete, catalog) });
+      active = await reloadWorkout();
       if (!active) throw new Error("Saved workout unavailable. Reload to retry.");
       if (active.workout.status === "abandoned") {
         delete athlete.workoutId;
@@ -341,27 +450,44 @@ export async function mountAthlete(root, inspect, methods) {
         return save();
       }
       if (sandbox) track(work);
-      else train({ ...ui, parent: work, athlete, active, engine, persistence, call, save, catalog, run });
+      else train({ ...ui, names: { ...ui.names, ...Object.fromEntries((athlete.training?.extras ?? []).map(e => [e.id, e.name])) }, parent: work, athlete, active, engine, persistence, call, save, catalog, run });
+    } else if (!planning) {
+      manualActions(work);
+      const last = athlete.entries.at(-1);
+      if (last?.completion) {
+        add(work, "h3", "Last workout · " + new Date(last.date).toLocaleDateString());
+        summary(work, last.completion, ui, last);
+      }
     } else if (planning.state.completed) {
+      if (!sandbox) manualActions(work);
       add(work, "h3", "Mesocycle complete");
       button(work, "Start next mesocycle", () => {
         newCycle();
         return save();
       });
-    } else if (preview) prescription(work);
-    else today(work);
+    } else if (preview) {
+      prescription(work);
+      if (!sandbox) manualActions(work);
+    } else {
+      if (!sandbox) manualActions(work);
+      today(work);
+    }
     if (!sandbox) return;
     history(root);
     inspect({ ...athlete, active: active?.workout });
   }
   async function create(input) {
-    const config = sandbox ? scenario(input) : { ...input, ...scenario(input) };
+    const config = sandbox ? scenario(input) : personalConfig(input);
     const id = crypto.randomUUID();
     const fresh = { id, config, cycle: 1, entries: [], lanes: {}, log: [],
-      profile: { id, goals: { primary: { id: config.goal } },
-        locations: [{ id: "usual", equipment: equipment[config.equipment].map(equipmentId => ({ equipmentId })) }] } };
-    if (!sandbox) Object.assign(fresh.profile, profile(config, equipment));
-    fresh.planning = cycle(fresh, methods);
+      profile: { id } };
+    if (config.program !== "manual") {
+      Object.assign(fresh.profile, sandbox ? {
+        goals: { primary: { id: config.goal } },
+        locations: [{ id: "usual", equipment: equipment[config.equipment].map(equipmentId => ({ equipmentId })) }],
+      } : profile(config, equipment));
+      fresh.planning = cycle(fresh, methods);
+    }
     if (config.seeded) {
       if (config.program !== "upper") throw new Error("The chest history seed requires Adaptive chest.");
       if (config.sessions < 3) throw new Error("The two-session seed needs at least three build sessions.");
@@ -377,6 +503,13 @@ export async function mountAthlete(root, inspect, methods) {
     await render(id);
   }
   async function save() {
+    if (!sandbox) {
+      const before = athlete.profile.exercisePreferences ?? [];
+      syncProfile();
+      // An unaccepted preview may now contain an excluded exercise.
+      if (!athlete.workoutId && !athlete.pending &&
+          JSON.stringify(before) !== JSON.stringify(athlete.profile.exercisePreferences)) delete athlete.preview;
+    }
     await journal.save(athlete);
     await render();
   }
@@ -410,9 +543,7 @@ export async function mountAthlete(root, inspect, methods) {
     return el;
   }
   function evidence() {
-    return athlete.entries.filter(e => e.cycle === athlete.cycle && e.phase === "accumulation" &&
-      (e.seeded || e.intent?.roleId === "upper") &&
-      e.completion?.exercises.some(ex => volumeCatalog.some(item => item.id === ex.exerciseId)));
+    return volumeEvidence(athlete, engine);
   }
   function today(parent) {
     const { planning, cycle, config } = athlete;
@@ -434,12 +565,12 @@ export async function mountAthlete(root, inspect, methods) {
     const controls = row(parent);
     const minutes = field(controls, "Minutes", config.minutes ?? 45);
     const unavailable = field(controls, "Unavailable today", "", { "": "All available",
-      ...Object.fromEntries(equipment[config.equipment].map(id => [id, id])) });
+      ...Object.fromEntries(gear().map(id => [id, id])) });
     const adaptive = !intent.program.exercises.length;
     const last = adaptive && evidence().at(-1);
     const readiness = adaptive ? field(controls, "Readiness", last?.seeded ? "high" : "",
       { "": "Unreported", high: "High", moderate: "Moderate", low: "Low" }) : null;
-    const recovery = last && !last.volumeDecision && field(controls, "Since last build session", last.seeded ? "before_next" : "", {
+    const recovery = last && !last.volumeDecision && field(controls, last.manual ? "Since last chest workout" : "Since last build session", last.seeded ? "before_next" : "", {
       "": "Unreported", before_next: "Recovered", still_sore: "Still sore",
     });
     const delay = sandbox ? field(controls, "Simulate days ahead", 0) : { value: 0 };
@@ -452,7 +583,7 @@ export async function mountAthlete(root, inspect, methods) {
       athlete.offset = (athlete.offset ?? 0) + Number(delay.value) * 86400000;
       const asOf = clock.now();
       const context = { intent, minutes: +minutes.value, asOf, readiness: readiness?.value,
-        equipmentIds: equipment[config.equipment].filter(id => id !== unavailable.value) };
+        equipmentIds: gear().filter(id => id !== unavailable.value) };
       if (recovery) {
         last.recovery = recovery.value;
         last.recoveryAt = asOf;
@@ -461,29 +592,67 @@ export async function mountAthlete(root, inspect, methods) {
       }
       await generate(context);
     });
-    if (!sandbox) button(actions, "Start empty workout", () => startManual({ athlete, engine, persistence, save, catalog }), "secondary");
     button(actions, "Missed session", () => {
       athlete.pending = { intent, proposal: proposeProgramAdvancement({ ...planning, intent, status: "skipped" }) };
       return save();
     }, "secondary");
   }
   function volumeInput(context) {
-    return { ...context, excludedIds: context.excludedIds ?? excluded(athlete.config.fly), estimate: athlete.config.estimate, entries: evidence(), instanceId: athlete.planning.instance.id, accepted: athlete.volume };
+    const preferences = exercisePreferences();
+    const authored = level => preferences.filter(p => p.level === level && volumeCatalog.some(e => e.id === p.targetId))
+      .map(p => p.targetId);
+    return { ...context, excludedIds: [...new Set([...authored("excluded"), ...(context.excludedIds ?? [])])],
+      preferredIds: authored("preferred"), estimate: athlete.config.estimate, entries: evidence(),
+      instanceId: athlete.planning.instance.id, accepted: athlete.volume };
+  }
+  function configured(exerciseId, methodology) {
+    return sandbox ? methodology : configureMethod(athlete, catalog.find(item => item.id === exerciseId), methodology);
+  }
+  function trainingHistory(forProgression = false) {
+    if (sandbox) return { catalog };
+    // Bound the request independently of journal size. The engine checks every
+    // exercise reference, including catalog additions from older workouts.
+    const entries = [];
+    for (let i = athlete.entries.length - 1; i >= 0 && entries.length < 32; i--) {
+      if (athlete.entries[i].completion) entries.push(athlete.entries[i]);
+    }
+    const resolved = new Set();
+    const workouts = [];
+    for (const entry of entries) {
+      const workout = forEvaluation(entry.completion);
+      if (forProgression) {
+        // The athlete already accepted or declined progression for these lifts.
+        // Replaying them over the accepted lane could apply the decision twice.
+        if (!entry.manual) for (const lift of entry.prescription?.exercises ?? []) resolved.add(lift.exerciseId);
+        workout.exercises = workout.exercises.filter(e => !resolved.has(e.exerciseId));
+      }
+      if (workout.exercises.length) workouts.push(workout);
+    }
+    const available = new Map(catalog.map(item => [item.id, item]));
+    for (const entry of entries) {
+      for (const item of entry.extras ?? []) if (!available.has(item.id)) available.set(item.id, item);
+    }
+    return { catalog: [...available.values()], history: { workouts: workouts.reverse() } };
   }
   async function generate(context) {
     const { intent, asOf, equipmentIds, minutes } = context;
+    const preferences = exercisePreferences();
+    const excludedExerciseIds = preferences.filter(p => p.level === "excluded").map(p => p.targetId);
+    const required = intent.program.exercises.length ? intent.program.exercises.map(e => e.exerciseId) : ["bench"];
+    const conflict = required.find(id => excludedExerciseIds.includes(id));
+    if (conflict) throw new Error(names[conflict] + " is excluded and required for this program. Change your preferences or start an empty workout.");
     if (intent.program.exercises.length) {
       const { definition, instanceId, occurrenceId, roleId, blockId, planningStateRevision } = intent;
       const slots = intent.program.exercises.map(({ slotId, exerciseId, progression }) => ({
         id: slotId, presence: "required", selection: { fixed: { exerciseId } },
-        progression: { ...progression, state: athlete.lanes[progression.stateId] },
+        progression: { ...progression, methodology: configured(exerciseId, progression.methodology), state: athlete.lanes[progression.stateId] },
       }));
       const composition = call("composeSession", {
-        schemaVersion: 1, asOf, catalog,
+        schemaVersion: 1, asOf, ...trainingHistory(),
         intent: { definitionId: definition.id, definitionVersion: Number(definition.version),
           definitionFingerprint: definition.configurationFingerprint, instanceId, occurrenceId,
           roleId, blockId, planningStateRevision, strategy: "fixed", slots },
-        constraints: { availableEquipmentIds: equipmentIds, hardMaximumMinutes: minutes },
+        constraints: { availableEquipmentIds: equipmentIds, hardMaximumMinutes: minutes, excludedExerciseIds }, preferences,
         durationEstimates: slots.map(slot => ({ slotId: slot.id, exerciseId: slot.selection.fixed.exerciseId, minutes: 15 })),
       });
       const outcome = composition.successful ?? composition.constrained;
@@ -506,25 +675,35 @@ export async function mountAthlete(root, inspect, methods) {
       }
       const stateId = laneId(athlete.config, exerciseId);
       return { slotId: exerciseId, exerciseId, progression: {
-        stateId, methodology, state: athlete.lanes[stateId],
+        stateId, methodology: configured(exerciseId, methodology), state: athlete.lanes[stateId],
       } };
     });
     return prescribe(context, exercises, session.realization);
   }
   async function prescribe(context, exercises, realization) {
     const { intent, asOf, minutes, equipmentIds } = context;
-    const result = call("recommendProgram", {
-      schemaVersion: 1, asOf, catalog, athleteProfile: athlete.profile,
+    if (!sandbox) syncProfile();
+    const request = {
+      schemaVersion: 1, asOf, ...trainingHistory(true), athleteProfile: athlete.profile,
       program: { ...intent.program, exercises },
       trainingContext: { locationId: "usual", availableMinutes: minutes,
-        equipment: { removals: equipment[athlete.config.equipment].filter(id => !equipmentIds.includes(id)) } },
-    });
+        equipment: { removals: gear().filter(id => !equipmentIds.includes(id)) } },
+    };
+    let result = call("recommendProgram", request);
+    // Valid tracking data (for example, several loads in one exercise) may
+    // not satisfy a particular progression method. Let the engine decide.
+    let historyWarning;
+    if (!result.ok && request.history?.workouts.length && result.issues.some(i => i.code === "protocol.invalid_request")) {
+      result = call("recommendProgram", { ...request, history: { workouts: [] } });
+      historyWarning = "The program could not use recent sets for load progression. Targets use accepted or starting loads. Your history is unchanged.";
+    }
     if (!result.ok) throw new Error(JSON.stringify(result.issues));
-    athlete.preview = { context, result, realization };
+    athlete.preview = { context, result, realization, historyWarning };
     await save();
   }
   function prescription(parent) {
     const { context, result, realization } = athlete.preview;
+    if (athlete.preview.historyWarning) add(parent, "p", athlete.preview.historyWarning);
     const date = sandbox ? context.asOf.slice(0, 10) : new Date(context.asOf).toLocaleDateString();
     add(parent, "h3", `${context.intent.phase} · ${context.minutes} min · ${date}`);
     for (const exercise of result.recommendation.exercises) {
@@ -550,7 +729,11 @@ export async function mountAthlete(root, inspect, methods) {
         catalog, scope: { hostScopeKey: athlete.id, athleteId: athlete.id },
       });
       athlete.workoutId = workout.workout.id;
-      if (!sandbox) window.scrollTo(0, 0);
+      if (!sandbox) {
+        athlete.training = {};
+        for (const exercise of result.recommendation.exercises) includeExercise(athlete, catalog, exercise.exerciseId);
+        window.scrollTo(0, 0);
+      }
       return save();
     });
     button(actions, "Change constraints", () => { delete athlete.preview; return save(); }, "secondary");
@@ -627,22 +810,29 @@ export async function mountAthlete(root, inspect, methods) {
       for (const action of ["accept", "reject"]) {
         button(actions, action === "accept" ? "Accept volume" : "Reject volume", async () => {
           athlete.volume = decideVolume(call, pending.volume, action);
-          evidence().at(-1).volumeDecision = { proposal, action, accepted: athlete.volume };
+          evidence().at(-1).volumeDecision = { evidenceVersion: 2, proposal, action, accepted: athlete.volume };
           delete athlete.pending;
           await journal.save(athlete);
           athlete.revision++;
           await generate(pending.context);
         }, action === "accept" ? "primary" : "secondary");
       }
+      if (!sandbox) button(actions, "Return to Today", () => {
+        delete athlete.pending;
+        return save();
+      }, "secondary");
       return;
     }
     const { evaluation, proposal, intent, completion } = pending;
     add(parent, "h3", completion ? "Review progression" : "Skip this occurrence?");
     if (!sandbox && completion) {
       window.scrollTo(0, 0);
-      summary(details(parent, "Workout summary"), completion, ui);
+      summary(details(parent, "Workout summary"), completion, ui, pending);
       explanations(parent, evaluation, ui);
-      if (!evaluation.ok) add(parent, "p", "Progression unavailable for these results. Keep your previous loads to save the workout.");
+      if (!evaluation?.ok) {
+        add(parent, "p", "Progression unavailable for these results. You can still save the workout.");
+        if (pending.evaluationError) details(parent, "Evaluation error", pending.evaluationError);
+      }
     }
     if (sandbox) add(parent, "p", `${intent.phase} · program revision ${planning.state.revision} → ${proposal.nextState.revision}`);
     if (sandbox && evaluation) {
@@ -657,12 +847,12 @@ export async function mountAthlete(root, inspect, methods) {
     }
     if (sandbox) details(parent, "Full decision and proposal", pending);
     const actions = row(parent);
-    const accept = async progress => {
-      planning.state = acceptProgramAdvancement(planning.state, proposal);
+    const accept = async (progress, advance = true) => {
+      if (advance) planning.state = acceptProgramAdvancement(planning.state, proposal);
       if (progress) for (const lane of evaluation.progressionStateProposals) athlete.lanes[lane.stateId] = lane.state;
-      athlete.entries.push({ ...pending, cycle: athlete.cycle, phase: intent.phase, date: completion?.completedAt ?? clock.now(),
+      athlete.entries.push({ ...pending, cycle: athlete.cycle, phase: intent.phase, advanced: advance, date: completion?.completedAt ?? clock.now(),
         prescription: athlete.preview?.result.recommendation, acceptedProgression: progress,
-        ...(!sandbox && athlete.preview ? { context: athlete.preview.context, realization: athlete.preview.realization,
+        ...(!sandbox && athlete.preview ? { historyWarning: athlete.preview.historyWarning, context: athlete.preview.context, realization: athlete.preview.realization,
           explanations: athlete.preview.result.explanations, metadata: athlete.preview.result.metadata } : {}) });
       delete athlete.pending;
       delete athlete.preview;
@@ -670,6 +860,7 @@ export async function mountAthlete(root, inspect, methods) {
     };
     if (evaluation?.ok) button(actions, "Accept progression & advance", () => accept(true));
     button(actions, completion ? "Keep previous loads & advance" : "Accept missed session", () => accept(false), "secondary");
+    if (!sandbox && completion) button(actions, "Save without advancing", () => accept(false, false), "secondary");
     if (!completion) button(actions, "Return to session", () => { delete athlete.pending; return save(); }, "secondary");
   }
   function history(parent) {

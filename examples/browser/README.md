@@ -13,8 +13,59 @@ The test runner itself uses a temporary port and fresh browser profiles.
 
 ## Training on this device
 
-Create an athlete on **Today**. Choose a rolling program, set your available
-time and check the starting weights. The default example assumes a 135 lb
+On **Today**, enter a name, pick pounds or kilograms and choose **Track
+without a program**. No recommendation, starting estimate or schedule is
+required. Use **Settings → Program** to opt into programming later or
+choose **No program** to stop. Stopping retains history and accepted loads.
+
+- Choose **Start empty workout** and search under **Add exercise**, or
+  open a result in **Exercises** to start with it or add it during training.
+- **Repeat last workout** and **History → Repeat workout** create new open
+  sets with fresh IDs. Previous actuals become editable targets. Skipped sets
+  retain their targets. No previous result counts as newly performed work.
+- Enter reps, duration in seconds or distance in meters. Add load, RPE or
+  RIR as appropriate. **Use as target** saves the plan without recording a
+  result. **Record set** saves the actual effort. Select a logged set to
+  correct it. **Edit exercise & sets** includes set type, duplication, removal,
+  reordering and substitution. Swapping remaining sets leaves logged work
+  on the original exercise.
+- Pause and resume from Today. Recorded edits survive an offline reload.
+  **Skip all remaining sets** closes outstanding sets before review.
+  **Abandon workout** requires confirmation and discards the active workout.
+  **Finish workout** saves a manual session to History.
+
+### Exercises, templates and equipment
+
+Search **Exercises** by name or alias and combine muscle, movement, modality
+and equipment filters. **My equipment** checks all known required equipment.
+Open a match for instructions where available, recent sets, preferences and
+actions to start training, add to the current workout or build a template.
+During training, type in the exercise picker for immediate matches. Use
+**Suggest for my equipment** or **Suggest replacements** for engine ranking.
+Preferred exercises appear earlier. Exclusions prevent new selections and can
+be reversed under **Show → Excluded**. A required program lift must be
+available before that session can be generated.
+
+**Settings → Equipment & load increments** refines the gym preset. Enter the
+smallest load change in the displayed unit. Manual logging remains unrestricted.
+For eligible loaded lifts, **Suggest next load** uses the public double
+progression method independently of scheduled program slots.
+
+**New custom exercise** creates a local identity. Names, aliases and instructions
+remain editable. Once referenced, movement, equipment, modality and muscle are
+locked. Archive to hide an exercise and restore it under **Show → Archived**.
+Only unreferenced archived exercises can be permanently deleted. New workouts
+save exercise names and muscle assignments with the journal. Backups include
+the custom library, preferences, equipment, templates and workout records.
+
+Open **Templates** from Today or Exercises to revise sets and targets. Each
+start creates a fresh workout with the source template revision. Later template
+edits leave previous workouts intact.
+
+### Optional programming
+
+Choose a rolling program, set your available time and check the starting
+weights. The default example assumes a 135 lb
 estimated bench max. Double progression starts at 45 lb. Pick kilograms to
 display and log loads in kg. The program itself uses pounds and evaluation
 converts a copy of your results. Recorded measurements retain their units.
@@ -32,12 +83,26 @@ converts a copy of your results. Recorded measurements retain their units.
   keeps its accepted state. **Start empty workout** records extra work
   without consuming an occurrence or updating program loads.
 
-Generate a plan, review its targets and choose **Accept & start**. Edit
-actuals and tap **Record set**. Select a logged set to correct it before
-finishing. Use **Edit exercise & sets** for swaps, reordering and skips.
+Generate a plan, review its targets and choose **Accept & start**. You can
+change every exercise and set. History keeps the original prescription,
+the finished tracking record and the engine's completed-workout projection.
+Starting independently while previewing replaces the unaccepted preview.
+After **Finish & review**, accept progression, keep previous loads and
+advance, or **Save without advancing** to retain the program position.
+
+The app supplies the most recent 32 completed sessions to fixed composition.
+For load progression it excludes lifts already resolved by a program review
+and their earlier results, so an accepted or declined decision is not applied
+twice. It converts a copy of loads to pounds and keeps the original units in
+History. If a method rejects the history, the preview explains when it used
+accepted or starting loads instead. Manual work does not consume a program
+occurrence. The adaptive chest program considers the most recent 32 eligible
+exposures in the current cycle, including manual work credited by the engine.
+Manual work has no prescribed volume. Programmed work retains its original
+prescribed volume even when the athlete changes the workout.
+
 The rest timer stores a deadline, so it catches up after suspension. Alerts
 and wake locks depend on device support. Pausing keeps the deadline.
-After **Finish & review**, accept progression or keep the previous loads.
 History correction notes leave original results and calculations intact.
 The npm binding has no historical correction and downstream replay workflow.
 

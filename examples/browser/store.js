@@ -1,3 +1,6 @@
+import { validateLibrary } from "./library.js";
+import { validateEquipment } from "./equipment.js";
+import { validateTemplates } from "./templates.js";
 import { resolveNextSession, validateProgram } from "@caudex-workout/engine";
 import { IndexedDbPersistenceAdapter } from "@caudex-workout/persistence-indexeddb";
 
@@ -137,30 +140,57 @@ function checkExercises(exercises, tracking = false) {
   }
 }
 
+function checkCatalog(items = [], exercises = [], customIds) {
+  check(Array.isArray(items) && items.length <= 4096);
+  const ids = new Set();
+  for (const item of items) {
+    check(typeof item.id === "string" && item.id && !ids.has(item.id) &&
+      typeof item.name === "string" && item.name.trim() &&
+      [item.equipmentIds, item.movementTags].every(list => Array.isArray(list ?? []) &&
+        (list ?? []).every(id => typeof id === "string")) &&
+      Array.isArray(item.muscleContributions ?? []) && (item.muscleContributions ?? []).every(c =>
+        typeof c.muscleId === "string" && ["primary", "secondary"].includes(c.role)));
+    if (item.id.startsWith("custom:")) check(customIds.has(item.id));
+    ids.add(item.id);
+  }
+  for (const { exerciseId } of exercises) {
+    if (exerciseId.startsWith("custom:")) check(ids.has(exerciseId));
+  }
+}
+
 export async function decodeBackup(file) {
   check(file.size <= 128 * 1024 * 1024);
   const { format, version, athlete, sha256 } = JSON.parse(await file.text());
   check(format === "caudex-training" && version === 1 && sha256 === await checksum(athlete));
   const { id, config, profile, planning, entries, lanes, log, workoutId, tracking, preview, pending } = athlete;
   check(Number.isSafeInteger(athlete.cycle) && athlete.cycle > 0 && Number.isSafeInteger(athlete.offset ?? 0));
-  check(typeof id === "string" && id && profile.id === id && planning.instance.athleteId === id &&
+  check(typeof id === "string" && id && profile.id === id &&
     typeof config.name === "string" && config.name.trim() && config.name.length <= 60 &&
-    ["full", "home"].includes(config.equipment) && ["strength", "hypertrophy"].includes(config.goal) &&
-    ["upper", "split", "full-body"].includes(config.program) && ["lb", "kg"].includes(config.unit ?? "lb") &&
-    Number.isInteger(config.sessions) && config.sessions >= 1 && config.sessions <= 12 &&
-    Number.isInteger(config.estimate) && config.estimate >= 10 && config.estimate <= 1500 &&
-    ["rpe", "double"].includes(config.method ?? "rpe") &&
-    ["either", "only-db", "only-cable", "none"].includes(config.fly ?? "either") &&
-    ["", "novice", "intermediate", "advanced"].includes(config.experience ?? "") &&
-    Array.isArray(config.days ?? []) && (config.days ?? []).every(day =>
-      ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"].includes(day)) &&
+    ["lb", "kg"].includes(config.unit ?? "lb") &&
     Array.isArray(entries) && Array.isArray(log) &&
     lanes && typeof lanes === "object" && !Array.isArray(lanes));
   for (const [value, max] of [[config.minutes, 240], [config.frequency, 7], [config.rest, 1800]]) {
     if (value !== undefined) check(Number.isInteger(value) && value >= 1 && value <= max);
   }
-  check(validateProgram(planning.definition).valid && planning.state.instanceId === planning.instance.id);
-  if (!planning.state.completed) resolveNextSession({ ...planning, occurrence: { id: "restore" } });
+  if (config.program === "manual") {
+    check(!planning && !preview && !pending);
+  } else {
+    check(planning.instance.athleteId === id &&
+      ["full", "home"].includes(config.equipment) && ["strength", "hypertrophy"].includes(config.goal) &&
+      ["upper", "split", "full-body"].includes(config.program) &&
+      Number.isInteger(config.sessions) && config.sessions >= 1 && config.sessions <= 12 &&
+      Number.isInteger(config.estimate) && config.estimate >= 10 && config.estimate <= 1500 &&
+      ["rpe", "double"].includes(config.method ?? "rpe") &&
+      ["either", "only-db", "only-cable", "none"].includes(config.fly ?? "either") &&
+      ["", "novice", "intermediate", "advanced"].includes(config.experience ?? "") &&
+      Array.isArray(config.days ?? []) && (config.days ?? []).every(day =>
+        ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"].includes(day)));
+    check(validateProgram(planning.definition).valid && planning.state.instanceId === planning.instance.id);
+    if (!planning.state.completed) resolveNextSession({ ...planning, occurrence: { id: "restore" } });
+  }
+  validateLibrary(athlete);
+  check(validateEquipment(athlete) && validateTemplates(athlete));
+  const customIds = new Set((athlete.customExercises ?? []).map(e => e.id));
   const ids = new Set();
   for (const entry of [...entries, ...(pending?.completion ? [pending] : [])]) {
     if (entry !== pending) check(Number.isFinite(Date.parse(entry.date)));
@@ -171,6 +201,18 @@ export async function decodeBackup(file) {
     check(workout.id && !ids.has(workout.id) && Number.isFinite(Date.parse(workout.completedAt)));
     ids.add(workout.id);
     checkExercises(workout.exercises);
+    checkCatalog(entry.extras, workout.exercises, customIds);
+    if (entry.tracked) {
+      const tracked = entry.tracked;
+      check(tracked.id === workout.id && tracked.status === "completed" && tracked.scope.hostScopeKey === id &&
+        tracked.completedAt === workout.completedAt && tracked.exercises.length === workout.exercises.length);
+      checkExercises(tracked.exercises, true);
+      for (const [index, member] of tracked.exercises.entries()) {
+        const actual = workout.exercises[index];
+        check(member.exerciseId === actual.exerciseId && member.sets.length === actual.sets.length &&
+          member.sets.every((set, i) => set.id === actual.sets[i].id && set.status === actual.sets[i].status));
+      }
+    }
   }
   if (preview) {
     check(preview.result.ok && Array.isArray(preview.result.recommendation.exercises) && preview.context.intent &&
@@ -188,6 +230,7 @@ export async function decodeBackup(file) {
     check(["active", "paused", "completed", "abandoned"].includes(workout.status));
     check(Array.isArray(athlete.training?.extras ?? []) && Number.isFinite(athlete.training?.restUntil ?? 0));
     checkExercises(workout.exercises, true);
+    checkCatalog(athlete.training?.extras, workout.exercises, customIds);
   } else check(!tracking);
   return athlete;
 }

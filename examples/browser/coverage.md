@@ -1,5 +1,8 @@
 # Browser capability audit
 
+For the original athlete-facing gaps, current implementation and next work,
+see the [v0.2.0 stabilization roadmap](../../docs/implementation-plans/v0.2.0-stabilization/README.md).
+
 The original page could recommend with two methodologies, compose a mixed
 session, suggest swaps, preview three program schedules, calculate muscle
 volume and run a two-workout feedback example. Those panels used independent
@@ -18,8 +21,11 @@ operations, not exhaustive tests of every policy combination.
 
 ## Personal and sandbox journals
 
-Today uses the packaged tracking commands for pause, resume, corrections,
-skips, exercise changes and manual sessions. The program cursor and tracking
+Today uses the packaged tracking commands for independent, repeated and
+prescribed workouts. The editor supports timed and distance efforts, target
+revisions, set duplication, set types, corrections, skips and substitutions
+before or after an exercise has started. History retains the tracking record
+alongside the public completion projection for new workouts. The program cursor and tracking
 snapshot commit together. History annotations do not replay past decisions.
 Progress charts summarize saved measurements locally. The original scenario
 journal, request inspector, replay tools and independent demos live under
@@ -34,12 +40,14 @@ installation, migration and backup behavior.
 | Discovery and validation | Lab | Run `listCapabilities`, `listMethodologies`, `describeMethodology`, `validateMethodologyConfiguration` and `validateMethodologyState` against the loaded build. |
 | Standalone prescription | Demo, Lab | Switch between double progression and RPE top set/backoff. Edit the `recommendSession` snapshot and inspect explanation references. |
 | Standalone evaluation | Lab | Replay `evaluatePerformance` with changed results and inspect the proposed methodology state. |
-| Selection and substitution | Demo, Lab | Use `rankExercises` or `findSubstitutes` with explicit equipment, exclusions and preferences. Inspect rejected candidates and score components. |
+| Exercise library | Athlete | Search package aliases and custom exercises, filter by setup, inspect past sets, archive a referenced lift and restore it. |
+| Templates | Athlete | Add an exercise from the library, edit targets and start independent sessions with `workflows.startTemplate`. |
+| Selection and substitution | Athlete, Demo, Lab | Use `rankExercises` or `findSubstitutes` with explicit equipment, exclusions and preferences. Inspect rejected candidates and score components. |
 | Preference learning | Lab | Supply opportunity revisions to [`reviewPreferences`](../../docs/contracts/preferences.md). A forced swap and a voluntary one provide different evidence. |
 | Mixed progression | Athlete, Demo, Lab | Edit `composeSession` constraints. Run `recommendProgram` and `evaluateProgram` with stable state IDs for each lane. See the [mixed example](../typescript-node/mixed-progression.ts). |
 | Structural programs | Athlete, Demo, Lab | Run `defineProgram`, `validateProgram`, package-level `instantiateProgram` (shown as `instantiateStructuralProgram`), `resolveNextSession`, `proposeProgramAdvancement` and `acceptProgramAdvancement`. Compare a rolling rotation, fixed weekdays and an accumulation/deload block. |
 | Declarative compiler | Lab | Wrap [upper-lower.json](../typescript-node/upper-lower.json) in `{ "definition": … }` for `validateProgramDefinition`. Use the normalized result with **engine** `instantiateProgram`, then `prepareProgram` and adaptive `compose`. The [compiler](../../docs/contracts/declarative-programs.md) and structural helpers use distinct documents. |
-| Tracking and conversion | Lab | Run `instantiateRecommendation` or `instantiateTemplate`, then `applyTrackingCommand` or `applyTrackingBatch` with explicit IDs, timestamps and revisions. Use `completeForEvaluation` on a finished snapshot. See [tracking fixtures](../../fixtures/tracking/). |
+| Tracking and conversion | Athlete, Lab | Run `instantiateRecommendation` or `instantiateTemplate`, then `applyTrackingCommand` or `applyTrackingBatch` with explicit IDs, timestamps and revisions. Use `completeForEvaluation` on a finished snapshot. See [tracking fixtures](../../fixtures/tracking/). |
 | Durable workout lifecycle | Athlete | Use `startProgramWorkout`, `completeSet`, reload and `complete`. Inspect the `evaluateProgram` proposal and decide whether to accept state. Inspect history and continue, including missed sessions and deloads. |
 | Volume accounting | Demo, Lab | Compare `calculateVolume` and `estimateVolume` for prescribed versus completed work, direct and indirect credit, caps and remaining targets. |
 | Portable documents | Lab | Run `exportPortable` and `validatePortableImport` with [portable fixtures](../../fixtures/portable/). Validation is a dry run. Scenario loading is a separate host action. |
