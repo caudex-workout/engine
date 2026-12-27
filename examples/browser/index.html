@@ -2,21 +2,34 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1">
-    <meta name="description" content="Explore deterministic Caudex workout recommendations in your browser.">
-    <title>Caudex browser playground</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <meta name="description" content="Plan and log strength training offline on this device.">
+    <title>Caudex · Training</title>
+    <link rel="manifest" href="./manifest.webmanifest">
+    <link rel="apple-touch-icon" href="./icon-192.png">
+    <meta name="theme-color" content="#101411">
     <link rel="stylesheet" href="./styles.css">
+    <link rel="stylesheet" href="./training.css">
   </head>
   <body data-status="loading">
     <header class="site-header">
-      <a class="brand" href="./"><span class="brand-mark">C</span><span>Caudex <small>Workout Engine</small></span></a>
-      <span class="local-badge">Local · no backend</span>
+      <a class="brand" href="#today"><span class="brand-mark">C</span><span>Caudex <small>Training</small></span></a>
+      <span id="offline-status" role="status">Preparing offline access…</span>
+      <a href="#settings" class="settings">Settings</a>
     </header>
     <main>
+      <div id="training">
+        <nav aria-label="Training" id="tabs">
+          <a href="#today">Today</a><a href="#program">Program</a><a href="#history">History</a>
+          <a href="#progress">Progress</a><a href="#exercises">Exercises</a>
+        </nav>
+        <section id="coach" aria-label="Training journal">Opening your journal…</section>
+      </div>
+      <div id="developer" hidden>
       <section class="hero">
         <p class="eyebrow">Pre-release playground</p>
         <h1>Train and <em>inspect.</em></h1>
-        <p class="lede">Keep a training journal on this device or replay engine decisions in the programming lab.</p>
+        <p class="lede">Sandbox · Training here stays separate from your personal journal.</p>
         <!-- build-identity -->
       </section>
       <nav class="actions"><a href="#athlete">Training journal</a><a href="#lab">Programming lab</a><a href="#demos">Guided examples</a></nav>
@@ -43,7 +56,7 @@
             </div>
           </div>
           <p id="action-status" class="action-status" role="status" aria-live="polite">Loading the engine…</p>
-          <a class="retry-engine" href="./">Reload playground</a>
+          <a class="retry-engine" href="./#developer">Reload playground</a>
         </div>
         <div class="panel result-panel">
           <div class="panel-heading">
@@ -102,10 +115,26 @@
         <p id="adapt-summary" aria-live="polite"></p>
         <details class="raw-result"><summary>Evidence, decision, accepted state and actual sets</summary><pre id="adapt-output"></pre></details>
       </section>
+      </div>
     </main>
-    <footer><span>Runs entirely in this browser</span><span>Deterministic · Stateless · Explainable</span></footer>
+    <footer><a href="#today">Back to Today</a><a href="#developer">Developer playground</a></footer>
+    <script type="module" src="./install.js"></script>
+    <script>
+      document.querySelector(".retry-engine").onclick = event => {
+        event.preventDefault();
+        location.reload();
+      };
+      const inLab = () => ["#developer", "#lab", "#athlete", "#demos"].includes(location.hash);
+      const sandbox = inLab();
+      document.querySelector("#developer").hidden = !sandbox;
+      document.querySelector("#training").hidden = sandbox;
+      addEventListener("hashchange", () => {
+        if (sandbox !== inLab()) location.reload();
+      });
+    </script>
     <script type="module">
       import("./dist/app.js").catch(() => {
+        document.querySelector("#coach").textContent = "Startup failed. Check your connection and reload.";
         document.body.dataset.status = "failed";
         document.querySelector("#athlete").textContent = "Engine unavailable. Reload the playground to retry.";
         document.querySelector("#action-status").textContent = "The playground could not start.";

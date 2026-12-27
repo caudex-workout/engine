@@ -42,10 +42,11 @@ if (profile === "post") {
 } else {
   provenance = await prepare(reuse, candidate);
   const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css",
-    ".json": "application/json", ".wasm": "application/wasm" };
+    ".json": "application/json", ".wasm": "application/wasm", ".png": "image/png",
+    ".webmanifest": "application/manifest+json" };
   // Serve only verified bytes. A concurrent build cannot change a running test.
   const files = new Map();
-  for (const file of [...assets, "build.json"]) {
+  for (const file of [...assets, "build.json", "sw.js"]) {
     files.set("/engine/" + file, readFileSync(join(site, file)));
   }
   server = createServer((req, res) => {

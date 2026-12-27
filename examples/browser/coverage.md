@@ -16,6 +16,16 @@ JSON input. Start with the supplied samples or paste a snapshot from an earlier
 run. Running them does not modify an athlete. Coverage describes reachable
 operations, not exhaustive tests of every policy combination.
 
+## Personal and sandbox journals
+
+Today uses the packaged tracking commands for pause, resume, corrections,
+skips, exercise changes and manual sessions. The program cursor and tracking
+snapshot commit together. History annotations do not replay past decisions.
+Progress charts summarize saved measurements locally. The original scenario
+journal, request inspector, replay tools and independent demos live under
+`#developer` with separate storage. See the [app guide](README.md) for
+installation, migration and backup behavior.
+
 ## Public operations
 
 | Capability | Where | Exercise it |

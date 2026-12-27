@@ -237,7 +237,8 @@ const programExamples = {
 };
 
 const buildQuery = new URL(import.meta.url).search;
-try {
+const developer = typeof window === "undefined" || !document.querySelector("#developer").hidden;
+if (developer) try {
   caudex = await createCaudex({ wasmUrl: `../wasm/caudex.wasm${buildQuery}` });
   elements["run-request"].disabled = false;
   runRecommendation();
@@ -646,18 +647,19 @@ document.querySelector("#adapt-run").addEventListener("click", async () => {
 });
 
 
-if (!caudex && typeof window !== "undefined") {
-  document.querySelector("#athlete").textContent = "Engine unavailable. Reload the playground to retry.";
-} else if (caudex && typeof window !== "undefined") {
-  const inspect = mountLab(document.querySelector("#lab"), caudex, initialRequest, {
-    compositionRequest, volumeDemoRequest,
-  });
-  const journal = document.querySelector("#athlete");
+if (typeof window !== "undefined") {
+  const journal = document.querySelector(developer ? "#athlete" : "#coach");
   try {
+    if (developer && !caudex) throw new Error("Engine unavailable");
+    const inspect = developer && mountLab(document.querySelector("#lab"), caudex, initialRequest, {
+      compositionRequest, volumeDemoRequest,
+    });
     const moduleUrl = new URL(`./indexeddb-workout.js${buildQuery}`, import.meta.url);
     const { mountAthlete } = await import(moduleUrl.href);
     await mountAthlete(journal, inspect, methodologyReferences);
+    if (!developer) document.body.dataset.status = "passed";
   } catch (error) {
+    document.body.dataset.status = "failed";
     journal.textContent = `Journal unavailable · ${error.message}. Check browser storage and reload.`;
   }
 }

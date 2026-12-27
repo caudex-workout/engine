@@ -76,7 +76,7 @@ test("seeded volume changes the prescription and importing never replaces an ath
   await click(page, "Accept volume");
   await expect(page.locator("#today")).toContainText("4 sets");
   await journal.getByText("New athlete or import scenario").click();
-  await journal.locator('input[type=file]').setInputFiles({
+  await journal.getByLabel("Import scenario JSON as a new athlete").setInputFiles({
     name: "scenario.json", mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify({ name: "Test", goal: "strength", equipment: "home", sessions: 1, estimate: 170 })),
   });

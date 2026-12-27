@@ -112,3 +112,91 @@ nav a, #athlete a { color: var(--acid); padding: .7rem 0; }
   :is(input,select,textarea) { font-size: 16px; }
   :is(button,select,summary) { min-height: 44px; }
 }
+
+/* The training journal follows system appearance and keeps navigation within thumb reach. */
+body:has(#training:not([hidden])) {
+  --canvas: #0e100f;
+  --accent-text: #11130f;
+  background: var(--canvas);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+@media (prefers-color-scheme: light) {
+  body:has(#training:not([hidden])) {
+    color-scheme: light;
+    --canvas: #f4f5ef;
+    --ink: #16201b;
+    --surface: white;
+    --raised: #edf1e9;
+    --line: #c9d1c4;
+    --muted: #536054;
+    --acid: #306442;
+    --acid-soft: #dae9d8;
+    --accent-text: white;
+    --error: #a51c12;
+    color: var(--ink);
+  }
+}
+.site-header { gap: 1rem; }
+#offline-status { margin-left: auto; font-size: .8rem; color: var(--muted); }
+.settings, footer a, #coach a { color: var(--acid); padding-block: .85rem; font-weight: 600; }
+#training { max-width: 52rem; margin: auto; }
+#tabs { display: flex; margin: 0 0 2.5rem; gap: 1rem; }
+#tabs a {
+  flex: 1; text-align: center; text-decoration: none; font-weight: 650; color: var(--muted);
+  padding: 1rem 0; border-bottom: 3px solid transparent;
+}
+#tabs a[aria-current=page] { border-color: var(--acid); color: var(--acid); }
+#coach { overflow-wrap: anywhere; line-height: 1.5; }
+#coach h1 { margin-block: .7rem 1.8rem; font-size: clamp(2.5rem, 7vw, 4rem); }
+#coach h2, #coach h3, #coach h4 { line-height: 1.25; letter-spacing: -.025em; }
+#coach h2 { font-size: 1.65rem; }
+#coach h4 { font-size: 1.2rem; margin-bottom: .5rem; }
+#coach p { color: var(--muted); margin-block: .6rem; }
+#coach :is(article, section, details, #session) {
+  padding: clamp(.85rem, 3vw, 1.65rem);
+  border-radius: 1rem;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  margin-block: .85rem;
+}
+#coach summary { cursor: pointer; font-weight: 650; padding: .65rem 0; min-height: 3rem; }
+#coach .actions { align-items: end; justify-content: start; margin: 1rem 0; gap: .85rem; }
+#coach label {
+  flex: 1 1 13rem; display: grid; gap: .4rem; font-size: .88rem;
+  color: var(--muted); font-weight: 550; min-width: 0;
+}
+#coach label:has([type=checkbox]) { display: flex; align-items: center; flex: 1 0 8rem; text-transform: capitalize; }
+#coach :is(input, select) {
+  width: 100%; border: 1px solid var(--line); border-radius: .6rem;
+  padding: .7rem; font: inherit; font-size: 1rem; color: var(--ink); background: var(--raised);
+}
+#coach input[type=checkbox] { width: 1.4rem; accent-color: var(--acid); }
+#coach :is(button, input, select) { min-height: 3rem; touch-action: manipulation; }
+#coach button { border-radius: .65rem; }
+#coach section button { margin: .4rem .45rem .4rem 0; }
+#coach .primary { color: var(--accent-text); }
+#coach [role=alert] { color: var(--error); font-size: 1rem; }
+#coach .bar {
+  padding: .7rem; margin-block: .35rem; border-radius: .35rem; font-variant-numeric: tabular-nums;
+  background: linear-gradient(to right, var(--acid-soft) var(--width), var(--raised) var(--width));
+}
+#coach :focus-visible, #tabs :focus-visible { outline: 3px solid var(--acid); outline-offset: 2px; }
+#coach:has(.training) :is(h1, .eyebrow) { display: none; }
+#coach #session:has(.training) { border: none; padding: 0; background: transparent; }
+#coach .training .actions { margin: 0; }
+@media (max-width: 640px) {
+  .site-header { padding: .45rem 1rem; font-size: .9rem; }
+  #offline-status { font-size: .72rem; }
+  #tabs {
+    position: fixed; z-index: 2; inset: auto 0 0; gap: .25rem;
+    font-size: clamp(.72rem, 3.25vw, .9rem); margin: 0;
+    padding: 0 .35rem env(safe-area-inset-bottom); background: var(--surface); border-top: 1px solid var(--line);
+  }
+  #tabs a { border-top: 3px solid transparent; border-bottom: none; }
+  body:has(#training:not([hidden])) footer { padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
+  #coach .actions label { flex-basis: 8.5rem; }
+  #coach .actions .primary { flex-basis: 100%; }
+  #coach .training .actions .primary { flex-basis: auto; }
+  #coach :is(button, input, select) { scroll-margin-bottom: 6rem; }
+  main:has(.training) { padding-top: .45rem; }
+}

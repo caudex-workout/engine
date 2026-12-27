@@ -26,7 +26,7 @@ and whether a proposal is accepted or stored.
 - [Zig package integration](#zig-package)
 - [C integration and release artifacts](docs/release/c.md)
 - [CLI and TUI reference client](apps/caudex-cli/README.md)
-- [Live browser playground](https://caudex-workout.github.io/engine/) (unreleased main builds) · [Example guide](examples/browser/README.md)
+- [Workout app](https://caudex-workout.github.io/engine/) · [Developer playground](https://caudex-workout.github.io/engine/#developer) (unreleased main builds) · [Example guide](examples/browser/README.md)
 - [Program planning](docs/programs.md)
 - [Declarative custom programs](docs/contracts/declarative-programs.md) (unreleased)
 - [First-party program library](docs/contracts/program-library.md) (unreleased)
@@ -211,9 +211,10 @@ canonical fixture loading are available from
 
 The checked-in [Node](examples/typescript-node/recommend-and-evaluate.ts)
 example demonstrates recommendation and completed-performance evaluation. The
-static [browser playground](examples/browser/README.md) consumes the packed
-public API and lets developers edit requests, switch methodologies, inspect
-explanations, and export fixtures without a backend.
+installable [browser app](examples/browser/README.md) consumes the packed
+public API, stores workouts on device and works offline after setup. Its
+separate playground lets developers edit requests, switch methodologies,
+inspect explanations and export fixtures without a backend.
 
 Caudex Workout Engine is an open-source, embeddable exercise-programming and
 active-workout tracking SDK for developers. Applications supply explicit

@@ -39,7 +39,8 @@ function workout({ completion }) {
     id: bytes(completion.id),
     started_at: bytes(completion.startedAt),
     completed_at: bytes(completion.completedAt),
-    exercises: completion.exercises.map(({ exerciseId, sets }) => ({
+    // Extra catalog work is retained in history but has no role in this authored chest model.
+    exercises: completion.exercises.filter(e => volumeCatalog.some(item => item.id === e.exerciseId)).map(({ exerciseId, sets }) => ({
       exercise_id: bytes(exerciseId),
       sets: sets.map(({ kind, status, actualMetrics, targetMetrics }) => ({
         kind: bytes(kind), status, actual_metrics: actualMetrics.map(metric),

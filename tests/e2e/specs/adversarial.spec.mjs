@@ -23,7 +23,7 @@ test("malformed JSON and an unsupported version fail distinctly and recover", as
 for (const asset of ["dist/app.js", "wasm/caudex.wasm"]) {
   test(`startup recovers after a failed ${asset} download`, async ({ page }) => {
     await page.route(`**/${asset}*`, route => route.abort(), { times: 1 });
-    await page.goto("./");
+    await page.goto("./#developer");
     await expect(page.locator("#action-status")).toContainText("could not start");
     await expect(page.locator("#run-request")).toBeDisabled();
     await page.getByRole("link", { name: "Reload playground" }).click();

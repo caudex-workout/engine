@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { bundleBrowser } from "../browser_bundle.mjs";
@@ -10,7 +10,8 @@ export const site = join(root, "site");
 const engine = "packages/npm/workout-engine";
 const archive = join(root, "engine.tgz");
 const metadata = join(root, "provenance.json");
-export const assets = ["index.html", "styles.css", "adaptive.json", "upper-lower.json", "dist/app.js",
+export const assets = ["index.html", "styles.css", "training.css", "install.js",
+  "manifest.webmanifest", "icon-192.png", "icon-512.png", "adaptive.json", "upper-lower.json", "dist/app.js",
   "dist/indexeddb-workout.js", "wasm/caudex.wasm"];
 const digest = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const read = path => JSON.parse(readFileSync(path, "utf8"));
@@ -56,11 +57,10 @@ async function build(project, candidate) {
     "--no-audit", "--no-fund", ...tarballs);
   const browser = join(project, "browser");
   mkdirSync(browser);
-  for (const entry of ["lab.js", "athlete.js", "volume-coach.js"]) {
+  for (const entry of readdirSync("examples/browser").filter(name => name.endsWith(".js"))) {
     copyFileSync(join("examples/browser", entry), join(browser, entry));
   }
   for (const entry of ["app.js", "indexeddb-workout.js"]) {
-    copyFileSync(join("examples/browser", entry), join(browser, entry));
     await bundleBrowser(project, entry);
   }
   for (const file of assets) {
@@ -70,11 +70,20 @@ async function build(project, candidate) {
   return read(join(project, "node_modules/@caudex-workout/engine/package.json")).version;
 }
 
+// Bind the worker to both the exact distribution and its caching implementation.
+// The public manifest cannot hash the worker that embeds its own digest.
+export function releaseWorker(files) {
+  const source = readFileSync(new URL("../../examples/browser/worker.js", import.meta.url), "utf8");
+  const id = createHash("sha256").update(source).update(JSON.stringify(files)).digest("hex");
+  return source.replace("/* release */ null", JSON.stringify({ id, files }));
+}
+
 export async function prepare(reuse, candidate) {
   const before = source();
   if (reuse) {
     const saved = read(metadata);
     if (saved.origin !== "working tree" || saved.inputs !== before.inputs || saved.revision !== before.revision ||
+        saved.worker !== digest(join(site, "sw.js")) ||
         saved.tarball !== digest(archive) || saved.identity !== digest(join(site, "build.json")) ||
         assets.some(file => saved.files[file] !== digest(join(site, file)))) {
       throw new Error("Stale or changed browser artifacts. Rerun without --reuse.");
@@ -99,7 +108,7 @@ export async function prepare(reuse, candidate) {
     // A returning browser may still have the previous release's module cached.
     const html = readFileSync(index, "utf8")
       .replace("./dist/app.js", `./dist/app.js?rev=${before.revision}`)
-      .replace("./styles.css", `./styles.css?rev=${before.revision}`);
+      .replace(/(\.\/(?:styles\.css|training\.css|install\.js))"/g, `$1?rev=${before.revision}"`);
     writeFileSync(index, html.replace("<!-- build-identity -->",
       `<p id="build-identity">${label.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</p>`));
     const identity = {
@@ -108,7 +117,10 @@ export async function prepare(reuse, candidate) {
       files: Object.fromEntries(assets.map(file => [file, digest(join(site, file))])),
     };
     writeFileSync(join(site, "build.json"), JSON.stringify(identity, null, 2));
-    const saved = { ...identity, identity: digest(join(site, "build.json")),
+    const buildHash = digest(join(site, "build.json"));
+    const worker = join(site, "sw.js");
+    writeFileSync(worker, releaseWorker({ ...identity.files, "build.json": buildHash }));
+    const saved = { ...identity, identity: buildHash, worker: digest(worker),
       builtAt: new Date().toISOString(), node: process.version, zig: output("zig", "version") };
     writeFileSync(metadata, JSON.stringify(saved, null, 2));
     return saved;

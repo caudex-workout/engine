@@ -1,0 +1,53 @@
+.training {
+  max-width: 42rem;
+  margin-inline: auto;
+  display: grid;
+  gap: .85rem;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.training > * { min-width: 0; }
+.training .rest-clock {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+  border-block: 1px solid var(--line);
+  padding-block: .45rem;
+}
+.training .rest-clock strong { margin-right: auto; }
+.training .rest-clock button { padding-inline: .55rem; }
+.training .set-numbers {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1fr 1fr;
+  gap: .45rem;
+}
+.training .set-numbers label { min-width: 0; }
+.training .set-numbers input {
+  width: 100%;
+  min-width: 0;
+  padding: .75rem .25rem;
+  text-align: center;
+  font-size: 1.2rem;
+  font-weight: 650;
+  appearance: textfield;
+}
+.training input::-webkit-inner-spin-button { appearance: none; }
+.training .set-list { display: grid; gap: .35rem; }
+.training .set-list button { text-align: left; font-weight: 500; }
+.training .set-list [aria-pressed=true] { outline: 2px solid currentColor; outline-offset: -2px; }
+.training .set-list [data-status=completed]::before { content: "✓ "; }
+.training .set-list [data-status=skipped] { text-decoration: line-through; }
+.training .actions:has(.primary) { align-items: end; }
+.training .actions .primary { flex: 2 1 auto; }
+.training > h3, .training > p { margin: 0; }
+.training details[open] > * + * { margin-top: .75rem; }
+.training > button:last-child { margin-top: 1rem; justify-self: start; }
+#coach .training .set-numbers input { padding-inline: .2rem; font-size: 1.14rem; }
+#coach .training .set-actions { display: grid; grid-template-columns: 1fr 1fr; gap: .55rem; }
+#coach .training .set-actions .primary { grid-row: 1; grid-column: 1 / -1; }
+#coach .training .set-actions button { min-height: 3.2rem; }
+@media (min-width: 36rem) {
+  #coach .training .set-actions { grid-template-columns: 1fr 1.3fr 1fr; }
+  #coach .training .set-actions .primary { grid-column: 2; }
+}

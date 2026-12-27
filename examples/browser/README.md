@@ -1,6 +1,7 @@
-# Browser playground
+# Caudex workout app and developer playground
 
-[Try the live playground](https://caudex-workout.github.io/engine/) to test
+[Open Today](https://caudex-workout.github.io/engine/) or the
+[developer playground](https://caudex-workout.github.io/engine/#developer) to test
 unreleased changes from `main`. Include the engine version and full source
 commit shown above the request editor when reporting a bug.
 
@@ -10,7 +11,74 @@ with `node tests/e2e/run.mjs local` and serve `zig-out/e2e/site` over HTTP
 on localhost. Keep the same origin, including port, to reopen the journal.
 The test runner itself uses a temporary port and fresh browser profiles.
 
-## Training journal
+## Training on this device
+
+Create an athlete on **Today**. Choose a rolling program, set your available
+time and check the starting weights. The default example assumes a 135 lb
+estimated bench max. Double progression starts at 45 lb. Pick kilograms to
+display and log loads in kg. The program itself uses pounds and evaluation
+converts a copy of your results. Recorded measurements retain their units.
+
+- **Adaptive chest** combines bench and optional fly work. Review recovery
+  and decide on volume changes at the next build session.
+- **Upper / lower** alternates this with squats and Romanian deadlifts.
+- **Full body A / B** alternates squat, bench and row with Romanian deadlift,
+  shoulder press and row. Allow 45 minutes for the three required slots.
+- All three end with a two-set bench deload. Preferred days and weekly
+  frequency guide scheduling without blocking a session. The program
+  preview assumes each upcoming occurrence is completed.
+- **Settings** lets you revise preferences between sessions. Changing a
+  program definition starts a new cycle after confirmation. Each method
+  keeps its accepted state. **Start empty workout** records extra work
+  without consuming an occurrence or updating program loads.
+
+Generate a plan, review its targets and choose **Accept & start**. Edit
+actuals and tap **Record set**. Select a logged set to correct it before
+finishing. Use **Edit exercise & sets** for swaps, reordering and skips.
+The rest timer stores a deadline, so it catches up after suspension. Alerts
+and wake locks depend on device support. Pausing keeps the deadline.
+After **Finish & review**, accept progression or keep the previous loads.
+History correction notes leave original results and calculations intact.
+The npm binding has no historical correction and downstream replay workflow.
+
+Progress counts completed sets by session and primary muscle, including
+extra workouts. It compares completed and missed program occurrences.
+Strength estimates use the best loaded set per session, with measured
+singles and Epley estimates for 2–10 reps. These estimates do not drive
+prescriptions.
+
+## Install, update and protect your journal
+
+Use **Install app** in a supporting browser or **Share → Add to Home Screen**
+in iPhone Safari. Open the installed app while online and wait for **Offline
+ready**. Close every Caudex window after training to activate waiting updates.
+The shell, catalog, fixtures and engine are cached as a verified release.
+
+The personal journal stores each athlete and active workout together in
+IndexedDB. Each committed edit checks the previous revision and write stamp
+to reject stale tabs. On first launch, old playground profiles, including
+sample athletes, stay available here. Referenced active workouts are copied
+from the original tracking database. Close older tabs if migration is
+blocked. The old tracking database remains for recovery. To erase all
+legacy and sandbox copies, clear site data after backing up other athletes.
+
+Use **Settings → Export backup** for each athlete. Keep these unencrypted
+files private. Restore checks the format, version, checksum and record
+structure before asking for confirmation. Imports up to 128 MiB are
+supported. Restoring an existing ID replaces that athlete, including an
+active workout. Browser or installed-app storage may be separate, evicted
+or cleared. Request persistent storage where supported and keep backups.
+There is no cloud copy.
+
+## Developer playground and sandbox journal
+
+Open **Developer playground** in the footer for the original journal,
+laboratory and guided examples. Sandbox profiles and tracking use separate
+databases. Scenario imports and fixture runs stay in the sandbox. Choose
+**Inspect a personal backup** to explicitly load an exported copy into the
+lab inspector. This view lasts until the sandbox journal changes or you
+reload the page. It never writes back to the personal journal.
+
 
 Create a fresh athlete, select Mira for a short upper/lower rotation, or
 select Sam for two seeded low-stimulus sessions. With Sam, leave readiness

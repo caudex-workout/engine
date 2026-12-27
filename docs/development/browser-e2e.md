@@ -49,7 +49,7 @@ the inspected package. A supplied release archive bypasses that build. The
 runner compiles and packs the optional persistence, IndexedDB and exercise
 catalog packages, installs all four archives offline in an isolated temporary
 consumer, then uses the same Rollup helper as `zig build test-npm-examples`.
-Only the static files, bundled entries, identity and packaged WASM are served
+Only the static files, bundled entries, identity, generated worker and packaged WASM are served
 under `/engine/`. No application code resolves from the checkout at runtime.
 
 Inspect `zig-out/e2e/provenance.json` and the run log for HEAD, dirty status,
@@ -60,12 +60,44 @@ and the archive digest identifies the engine. Keep candidates outside
 `zig-out/e2e/`, which fresh runs replace. The public `site/build.json` omits
 local time and tool versions. Smoke compares the fetched WASM to its digest.
 
-`local --reuse` checks the last working-tree archive, build identity, static
+`local --reuse` checks the last working-tree archive, build identity, generated worker, static
 files, revision and input fingerprint. A supplied candidate cannot become a
 local cache hit. The fingerprint covers tracked and nonignored new files
 outside docs, workflow, release staging and test directories, plus the two
 artifact builders. Changes to specs or test data alone can reuse the bundle.
 Rebuild after changing installed tools. Run without `--reuse` on any mismatch.
+
+## Offline and upgrade qualification
+
+The Pages builder embeds SHA-256 digests for the entire runtime in `sw.js`.
+That includes the catalog bundled with the app, the second IndexedDB example
+module, both JSON fixtures, WASM, the shell, icons, manifest and `build.json`.
+The worker's own digest lives in local provenance to avoid a circular reference.
+Publish the directory as a unit. Never edit the deployed files after packaging.
+
+The worker verifies each response before installing a new cache. A mismatched
+file leaves the previous release in service. Close all tabs and standalone
+windows after finishing training to let a waiting update activate. A reload in
+an open tab can still use the previous release. The worker never reloads the
+client or changes IndexedDB records.
+
+Run `node tests/e2e/run.mjs local offline.spec.mjs` to exercise offline startup
+and a simulated rollout. The rollout fixture serves the packed site on a
+separate loopback origin, changes the HTML title and appends an inert custom
+section to the actual WASM. It first withholds that updated binary, then makes
+it available. This checks release integrity and persisted workout continuity
+across compatible artifacts. It does not exercise a change in engine semantics.
+
+Before relying on an installed phone for training, test on a physical Android
+device and iPhone. Install from the browser, launch standalone, wait for
+**Offline ready**, enable airplane mode, record a set, lock the screen through
+a rest interval, then reopen and check the timer and recorded set. Force-close
+and reopen offline, finish training and inspect history. Verify any supported
+wake lock, vibration and persistent-storage request on the device. Check that
+a backup exported in standalone mode restores in a fresh browser profile.
+Desktop emulation cannot establish platform installation behavior, background
+execution, browser eviction policy or whether standalone and browser storage
+are shared.
 
 ## CI, deployment and reproduction
 
@@ -118,7 +150,8 @@ before the next run. Reproduce deployed domain failures locally with
 | persistence | Bundled IndexedDB example, legacy journal upgrade, real page reload, completed history and accepted methodology state |
 | adversarial | Malformed editor input, unsupported schema diagnostics and successful recovery |
 | regression | Catalog-backed recommendation, closing open sets and converting a valid evaluation request |
-| Browser dogfooding gaps | No interactive active-workout logger, set correction, pause or abandonment, durable program acceptance, profile management, template editing, portable import/export or multi-tab conflict recovery. Exercise these as host controls arrive. The IndexedDB example is a separate public module. |
+| Athlete journal | Onboarding, logging, training history, backups and revision conflicts in the personal journal, isolated from laboratory scenarios |
+| Offline and updates | Service-worker navigation, offline fixture replay, rejection of a mixed rollout, delayed activation and recovery of a logged set |
 | Lower-level suites | Exhaustive programming arithmetic, optimizer permutations, protocol limits and fuzzing, ABI ownership, adapter transaction failures, migration permutations and cross-language conformance |
 
 Add a scenario when a change crosses a browser boundary. Import the shared
