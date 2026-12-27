@@ -452,7 +452,7 @@ fn sameMuscle(a: training.Exercise, b: training.Exercise) bool {
     return false;
 }
 
-test "hard equipment exclusion and stable tie" {
+test "hard equipment exclusion removes an otherwise eligible candidate" {
     const a = training.Exercise{ .id = try .parse("a"), .equipment_ids = &.{try .parse("rack")} };
     const b = training.Exercise{ .id = try .parse("b") };
     var candidates: [2]Candidate = undefined;
@@ -655,7 +655,8 @@ test "extreme policy weights remain bounded and deterministic" {
         } },
     }, &candidates, &rejected);
     try std.testing.expect(result.selected.?.exercise.id.eql(a.id));
-    try std.testing.expect(result.selected.?.score.total() <= std.math.maxInt(i64));
+    try std.testing.expectEqual(@as(i64, 2_147_483_647), result.selected.?.score.total());
+    try std.testing.expectEqual(0, result.alternatives[0].score.total());
 }
 
 test "undersized output storage and negative policy weights are rejected" {
@@ -727,4 +728,32 @@ test "accepted preferences are scoped, expire and defer to explicit choices and 
     request.context.available_equipment_ids = &.{};
     const unavailable = try rankExercises(request, &candidates, &rejected);
     try std.testing.expectEqual(EligibilityReason.equipment_unavailable, unavailable.rejected[0].reason);
+}
+
+test "bounded selection orders eligible and excluded ties independently of catalog order" {
+    const a = training.Exercise{ .id = try .parse("a") };
+    const b = training.Exercise{ .id = try .parse("b") };
+    const c = training.Exercise{ .id = try .parse("c") };
+    const d = training.Exercise{ .id = try .parse("d") };
+    const e = training.Exercise{ .id = try .parse("e") };
+    for ([_][5]training.Exercise{ .{ a, b, c, d, e }, .{ e, d, c, b, a }, .{ c, e, a, d, b } }) |catalog| {
+        var candidates: [2]Candidate = undefined;
+        var rejected: [1]Rejected = undefined;
+        const result = try rankExercises(.{
+            .role = .{},
+            .catalog = .{ .exercises = &catalog },
+            .context = .{
+                .policy = .{ .preferred_exercises = &.{ b.id, d.id } },
+                .excluded_exercise_ids = &.{ d.id, b.id },
+            },
+            .alternative_limit = 1,
+            .rejection_limit = 1,
+        }, &candidates, &rejected);
+        try std.testing.expectEqualStrings("a", result.selected.?.exercise.id.bytes);
+        try std.testing.expectEqual(1, result.alternatives.len);
+        try std.testing.expectEqualStrings("c", result.alternatives[0].exercise.id.bytes);
+        try std.testing.expectEqual(1, result.rejected.len);
+        try std.testing.expectEqualStrings("b", result.rejected[0].exercise.id.bytes);
+        try std.testing.expectEqual(.excluded, result.rejected[0].reason);
+    }
 }

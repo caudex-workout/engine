@@ -681,3 +681,58 @@ test "duplicate copies only prescription, respects capacity and rejects stale or
         } else try std.testing.expectEqual(n + 1, result.accepted.workout.exercises[0].sets.len);
     }
 }
+
+test "historical corrections require the exact completed workout revision" {
+    const recorded: tracking.Timestamp = .{ .bytes = "2026-07-26T12:02:00Z" };
+    const effort: tracking.Metric = .{
+        .code = .{ .bytes = "rpe" },
+        .value = .{ .value = .{ .mantissa = 8, .scale = 0 }, .unit = .rpe },
+    };
+    const history: tracking.Workout = .{
+        .id = command.workout_id,
+        .scope = scope,
+        .revision = 5,
+        .status = .completed,
+        .started_at = command.started_at,
+        .completed_at = .{ .bytes = "2026-07-26T12:03:00Z" },
+        .exercises = &.{.{
+            .id = .{ .bytes = "membership-1" },
+            .exercise_id = .{ .bytes = "bench" },
+            .sets = &.{.{
+                .id = .{ .bytes = "set-1" },
+                .kind = .{ .bytes = "working" },
+                .status = .completed,
+                .actual_metrics = &.{effort},
+                .recorded_at = recorded,
+            }},
+        }},
+    };
+    var replacement = effort;
+    replacement.value.value.mantissa = 9;
+    var correction: tracking.CorrectSetCommand = .{
+        .metadata = .{
+            .command_id = .{ .bytes = "correct-effort" },
+            .occurred_at = .{ .bytes = "2026-07-26T12:04:00Z" },
+        },
+        .scope = scope,
+        .workout_id = history.id,
+        .expected_revision = 5,
+        .membership_id = .{ .bytes = "membership-1" },
+        .set_id = .{ .bytes = "set-1" },
+        .actual_metrics = &.{replacement},
+        .completed_at = recorded,
+    };
+    var issues: [1]tracking.Issue = undefined;
+    const valid = try tracking.validateCorrection(history, correction, &issues);
+    try std.testing.expect(valid == .accepted);
+    try std.testing.expectEqual(@as(u64, 6), valid.accepted.workout.revision);
+    for ([_]u64{ 4, 6 }) |mismatch| {
+        correction.expected_revision = mismatch;
+        const result = try tracking.validateCorrection(history, correction, &issues);
+        try std.testing.expect(result == .rejected);
+        try std.testing.expectEqualStrings(
+            tracking.issue_codes.revision_conflict,
+            result.rejected.issues[0].code,
+        );
+    }
+}

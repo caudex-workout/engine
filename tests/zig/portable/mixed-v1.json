@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "exportedAt": "2026-08-10T14:00:00Z",
+  "catalogReferences": [],
+  "customExercises": [],
+  "templates": [],
+  "activeWorkouts": [],
+  "completedWorkouts": [],
+  "acceptedRecommendations": [],
+  "acceptedProgramRecommendations": [
+    {
+      "id": "accepted-mixed",
+      "hostScopeKey": "scope-1",
+      "acceptedAt": "2026-08-10T14:00:00Z",
+      "result": {
+        "ok": true,
+        "recommendation": {
+          "exercises": [
+            {
+              "exerciseId": "a",
+              "sets": [],
+              "programming": {
+                "slotId": "slot-a",
+                "stateId": "state-a",
+                "progression": {
+                  "id": "caudex.double-progression",
+                  "version": "0.1.0",
+                  "configVersion": 1
+                },
+                "config": {}
+              },
+              "explanationRefs": []
+            },
+            {
+              "exerciseId": "b",
+              "sets": [],
+              "programming": {
+                "slotId": "slot-b",
+                "stateId": "state-b",
+                "progression": {
+                  "id": "caudex.rpe-top-set-backoff",
+                  "version": "0.1.0",
+                  "configVersion": 1
+                },
+                "config": {}
+              },
+              "explanationRefs": []
+            }
+          ],
+          "programming": {
+            "strategy": {
+              "id": "caudex.fixed-session",
+              "version": "0.1.0",
+              "configVersion": 1
+            },
+            "config": {}
+          }
+        },
+        "metadata": {
+          "engineVersion": "0.1.0",
+          "schemaVersion": 1,
+          "programStrategy": {
+            "id": "caudex.fixed-session",
+            "version": "0.1.0",
+            "configVersion": 1
+          },
+          "inputFingerprint": "input",
+          "resultFingerprint": "result"
+        },
+        "explanations": [],
+        "issues": [],
+        "warnings": []
+      }
+    }
+  ],
+  "methodologyStates": [],
+  "progressionStates": [
+    {
+      "hostScopeKey": "scope-1",
+      "stateId": "state-a",
+      "progressionId": "caudex.double-progression",
+      "progressionVersion": "0.1.0",
+      "state": {
+        "schemaVersion": 1,
+        "data": {}
+      },
+      "revision": "1",
+      "updatedAt": "2026-08-10T14:00:00Z"
+    },
+    {
+      "hostScopeKey": "scope-1",
+      "stateId": "state-b",
+      "progressionId": "caudex.rpe-top-set-backoff",
+      "progressionVersion": "0.1.0",
+      "state": {
+        "schemaVersion": 1,
+        "data": {}
+      },
+      "revision": "1",
+      "updatedAt": "2026-08-10T14:00:00Z"
+    }
+  ],
+  "programStates": [],
+  "workflowRecovery": []
+}

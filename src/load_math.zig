@@ -115,3 +115,15 @@ test "invalid scales and non-mass quantities fail before scaling" {
     try std.testing.expectError(error.InvalidConfig, roundLoad(.{ .unit = .kg, .value = .{ .mantissa = 1, .scale = 255 } }, rounding));
     try std.testing.expectError(error.InvalidConfig, roundLoad(.{ .unit = .count, .value = try .parse("1") }, .{ .mode = .nearest, .quantum = .{ .unit = "count", .amount = "1" } }));
 }
+
+test "rounding up preserves exact multiples and crosses only the next boundary" {
+    const quantum: canonical.Measurement = .{ .amount = "2.5", .unit = "kg" };
+    for ([_]i64{ 0, 9999, 10000, 10001 }, [_]i64{ 0, 10000, 10000, 10250 }) |input, expected| {
+        const rounded = try roundLoad(.{
+            .value = .{ .mantissa = input, .scale = 2 },
+            .unit = .kg,
+        }, .{ .mode = .up, .quantum = quantum });
+        try std.testing.expectEqual(.kg, rounded.unit);
+        try std.testing.expectEqual(primitives.Decimal{ .mantissa = expected, .scale = 2 }, rounded.value);
+    }
+}

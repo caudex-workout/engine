@@ -622,8 +622,11 @@ test "actual substitutions and added sets do not rewrite prescription" {
         .prescribed_workouts = &prescribed,
     });
     defer owned.deinit();
-    try std.testing.expectEqual(3 * units_per_set, owned.state.find(chest).?.prescribed_credit);
-    try std.testing.expectEqual(2 * units_per_set, owned.state.find(chest).?.completed_credit);
+    const chest_volume = owned.state.find(chest).?;
+    try std.testing.expectEqual(1, chest_volume.prescribed_exposure_count);
+    try std.testing.expectEqual(1, chest_volume.exposure_count);
+    try std.testing.expectEqual(3 * units_per_set, chest_volume.prescribed_credit);
+    try std.testing.expectEqual(2 * units_per_set, chest_volume.completed_credit);
     try std.testing.expectEqual(3 * units_per_set / 2, owned.state.find(triceps).?.prescribed_credit);
     try std.testing.expectEqual(@as(u64, 0), owned.state.find(triceps).?.completed_credit);
 }
@@ -634,19 +637,51 @@ test "explicit interval accumulates exposures without weekday assumptions" {
     const set = [_]training.CompletedSet{.{ .kind = try .parse("working"), .actual_metrics = &.{}, .status = .completed }};
     const exercise = [_]training.CompletedExercise{.{ .exercise_id = row.id, .sets = &set }};
     const workouts = [_]training.CompletedWorkout{
-        .{ .id = try .parse("before"), .started_at = try .parse("2026-07-29T10:00:00Z"), .completed_at = try .parse("2026-07-29T11:00:00Z"), .exercises = &exercise },
-        .{ .id = try .parse("saturday"), .started_at = try .parse("2026-08-01T10:00:00Z"), .completed_at = try .parse("2026-08-01T11:00:00Z"), .exercises = &exercise },
-        .{ .id = try .parse("tuesday"), .started_at = try .parse("2026-08-04T10:00:00Z"), .completed_at = try .parse("2026-08-04T11:00:00Z"), .exercises = &exercise },
+        .{
+            .id = try .parse("before"),
+            .started_at = try .parse("2026-08-01T09:00:00Z"),
+            .completed_at = try .parse("2026-08-01T10:59:59Z"),
+            .exercises = &exercise,
+        },
+        .{
+            .id = try .parse("saturday"),
+            .started_at = try .parse("2026-08-01T10:00:00Z"),
+            .completed_at = try .parse("2026-08-01T11:00:00Z"),
+            .exercises = &exercise,
+        },
+        .{
+            .id = try .parse("sunday"),
+            .started_at = try .parse("2026-08-02T10:00:00Z"),
+            .completed_at = try .parse("2026-08-02T11:00:00Z"),
+            .exercises = &exercise,
+        },
+        .{
+            .id = try .parse("tuesday"),
+            .started_at = try .parse("2026-08-04T10:00:00Z"),
+            .completed_at = try .parse("2026-08-04T11:00:00Z"),
+            .exercises = &exercise,
+        },
+        .{
+            .id = try .parse("after"),
+            .started_at = try .parse("2026-08-04T10:30:00Z"),
+            .completed_at = try .parse("2026-08-04T11:00:01Z"),
+            .exercises = &exercise,
+        },
     };
     var owned = try calculate(std.testing.allocator, .{
         .catalog = .{ .exercises = &.{row} },
         .history = .{ .workouts = &workouts },
         .scope = .{ .interval = .{
-            .from = try .parse("2026-08-01T00:00:00Z"),
-            .through = try .parse("2026-08-06T00:00:00Z"),
+            .from = try .parse("2026-08-01T11:00:00Z"),
+            .through = try .parse("2026-08-04T11:00:00Z"),
         } },
     });
     defer owned.deinit();
-    try std.testing.expectEqual(2 * units_per_set, owned.state.find(back).?.completed_credit);
-    try std.testing.expectEqual(@as(u16, 2), owned.state.find(back).?.exposure_count);
+    // Filtering by start time would select the same count but different workouts.
+    try std.testing.expectEqual(3, owned.state.contributions.len);
+    try std.testing.expectEqualStrings("saturday", owned.state.contributions[0].workout_id.bytes);
+    try std.testing.expectEqualStrings("sunday", owned.state.contributions[1].workout_id.bytes);
+    try std.testing.expectEqualStrings("tuesday", owned.state.contributions[2].workout_id.bytes);
+    try std.testing.expectEqual(3_000_000, owned.state.find(back).?.completed_credit);
+    try std.testing.expectEqual(@as(u16, 3), owned.state.find(back).?.exposure_count);
 }

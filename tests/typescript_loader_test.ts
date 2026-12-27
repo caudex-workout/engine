@@ -1,3 +1,4 @@
+import { deepStrictEqual } from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import {
@@ -1115,6 +1116,15 @@ const portableExport = caudex.exportPortable(portableDocument);
 if (!("accepted" in portableExport.outcome) || portableExport.outcome.accepted.completedWorkouts?.[0]?.workout.exercises[0]?.sets[0]?.actualMetrics[0]?.value.amount !== "185.00") {
   throw new Error("portable export did not preserve an exact decimal through WASM");
 }
+const mixedDocument = JSON.parse(
+  await readFile(new URL("./zig/portable/mixed-v1.json", import.meta.url), "utf8"),
+) as PortableDocument;
+const mixedExport = caudex.exportPortable(mixedDocument);
+if (!("accepted" in mixedExport.outcome)) throw new Error("mixed portable export rejected");
+const exported = mixedExport.outcome.accepted;
+deepStrictEqual(exported.acceptedProgramRecommendations, mixedDocument.acceptedProgramRecommendations);
+deepStrictEqual(exported.progressionStates, mixedDocument.progressionStates);
+
 const portablePlan = caudex.validatePortableImport({
   schemaVersion: 1,
   mode: "merge",

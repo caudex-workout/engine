@@ -12,7 +12,7 @@ for the independent security jobs, baseline and repository settings.
 | `zig build fuzz-smoke` | Fixed-seed bounded smoke cases for all six parsing and public-boundary fuzz drivers. |
 | `zig build mutation-smoke` | Small representative mutation subset; included by `check-release`. |
 | `zig build fuzz-json` (and sibling targets) | Manual bounded fuzz session with a reproducible seed and input artifact. |
-| `zig build mutation-test` | Full curated methodology mutation suite and JSON report. |
+| `zig build mutation-test` | Full [curated mutation suite](mutation-testing.md) and JSON report. |
 | `zig build clean` | Remove `.zig-cache` and `zig-out`. |
 | `zig build clean-all` | Also remove generated package `dist/` directories. |
 | `./tools/dev/doctor --strict` | Require the declared CI tool versions where applicable. |

@@ -57,10 +57,9 @@ test "portable validation returns structured duplicate and reference issues" {
 }
 
 test "portable protocol rejects unsupported versions and byte limits" {
-    const fixture = assets.portable_export;
-    var unsupported = try std.testing.allocator.dupe(u8, fixture);
-    defer std.testing.allocator.free(unsupported);
-    unsupported[17] = '2';
+    const unsupported =
+        \\{"schemaVersion":2,"exportedAt":"2026-08-04T12:00:00Z"}
+    ;
     try std.testing.expectError(error.UnsupportedVersion, portable.decodeDocument(std.testing.allocator, unsupported));
     const oversized = try std.testing.allocator.alloc(u8, portable.max_input_bytes + 1);
     defer std.testing.allocator.free(oversized);
@@ -69,9 +68,7 @@ test "portable protocol rejects unsupported versions and byte limits" {
 }
 
 test "portable document round-trips mixed progression provenance and isolated states" {
-    const input =
-        \\{"schemaVersion":1,"exportedAt":"2026-08-10T14:00:00Z","catalogReferences":[],"customExercises":[],"templates":[],"activeWorkouts":[],"completedWorkouts":[],"acceptedRecommendations":[],"acceptedProgramRecommendations":[{"id":"accepted-mixed","hostScopeKey":"scope-1","acceptedAt":"2026-08-10T14:00:00Z","result":{"ok":true,"recommendation":{"exercises":[{"exerciseId":"a","sets":[],"programming":{"slotId":"slot-a","stateId":"state-a","progression":{"id":"caudex.double-progression","version":"0.1.0","configVersion":1},"config":{}}},{"exerciseId":"b","sets":[],"programming":{"slotId":"slot-b","stateId":"state-b","progression":{"id":"caudex.rpe-top-set-backoff","version":"0.1.0","configVersion":1},"config":{}}}],"programming":{"strategy":{"id":"caudex.fixed-session","version":"0.1.0","configVersion":1},"config":{}}},"metadata":{"engineVersion":"0.1.0","schemaVersion":1,"programStrategy":{"id":"caudex.fixed-session","version":"0.1.0","configVersion":1},"inputFingerprint":"input","resultFingerprint":"result"}}}],"methodologyStates":[],"progressionStates":[{"hostScopeKey":"scope-1","stateId":"state-a","progressionId":"caudex.double-progression","progressionVersion":"0.1.0","state":{"schemaVersion":1,"data":{}},"revision":"1","updatedAt":"2026-08-10T14:00:00Z"},{"hostScopeKey":"scope-1","stateId":"state-b","progressionId":"caudex.rpe-top-set-backoff","progressionVersion":"0.1.0","state":{"schemaVersion":1,"data":{}},"revision":"1","updatedAt":"2026-08-10T14:00:00Z"}],"programStates":[],"workflowRecovery":[]}
-    ;
+    const input = @embedFile("mixed-v1.json");
     const parsed = try portable.decodeDocument(std.testing.allocator, input);
     defer parsed.deinit();
     try std.testing.expectEqual(@as(usize, 1), parsed.value.acceptedProgramRecommendations.len);
@@ -81,6 +78,41 @@ test "portable document round-trips mixed progression provenance and isolated st
     try std.testing.expectEqualStrings("caudex.rpe-top-set-backoff", recommendation.exercises[1].programming.?.progression.id);
     var output: [8192]u8 = undefined;
     const encoded = try portable.encode(parsed.value, &output);
+    // A stable second encoding also passes if the first export discarded the recommendation.
+    // Read the public wire keys independently of the Caudex decoder and its defaults.
+    const WireExercise = struct {
+        exerciseId: []const u8,
+        programming: struct { stateId: []const u8, progression: struct { id: []const u8 } },
+    };
+    const WireDocument = struct {
+        acceptedProgramRecommendations: []const struct {
+            id: []const u8,
+            result: struct {
+                recommendation: struct { exercises: []const WireExercise },
+                metadata: struct { resultFingerprint: []const u8 },
+            },
+        },
+        progressionStates: []const struct { stateId: []const u8, progressionId: []const u8 },
+    };
+    const wire = try std.json.parseFromSlice(WireDocument, std.testing.allocator, encoded, .{
+        .ignore_unknown_fields = true,
+    });
+    defer wire.deinit();
+    try std.testing.expectEqual(1, wire.value.acceptedProgramRecommendations.len);
+    const accepted = wire.value.acceptedProgramRecommendations[0];
+    try std.testing.expectEqualStrings("accepted-mixed", accepted.id);
+    try std.testing.expectEqualStrings("result", accepted.result.metadata.resultFingerprint);
+    const exercises = accepted.result.recommendation.exercises;
+    try std.testing.expectEqual(2, exercises.len);
+    try std.testing.expectEqual(2, wire.value.progressionStates.len);
+    const methods = [_][]const u8{ "caudex.double-progression", "caudex.rpe-top-set-backoff" };
+    for (exercises, wire.value.progressionStates, methods, 0..) |exercise, state, method, i| {
+        try std.testing.expectEqualStrings(if (i == 0) "a" else "b", exercise.exerciseId);
+        try std.testing.expectEqualStrings(if (i == 0) "state-a" else "state-b", state.stateId);
+        try std.testing.expectEqualStrings(state.stateId, exercise.programming.stateId);
+        try std.testing.expectEqualStrings(method, exercise.programming.progression.id);
+        try std.testing.expectEqualStrings(method, state.progressionId);
+    }
     const replayed = try portable.decodeDocument(std.testing.allocator, encoded);
     defer replayed.deinit();
     try std.testing.expectEqualStrings("state-b", replayed.value.progressionStates[1].stateId);

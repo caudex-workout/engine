@@ -230,6 +230,7 @@ test "phase targets take accepted changes, then athlete preferences under all ha
     _ = try phase.resolveVolume(planned.intent, .{ .volume_targets = &.{target(delt, 1)} }, inputs, &targets);
     try testing.expectEqual(2 * unit, targets[0].preferred_maximum.?);
     try testing.expectEqual(.temporary_adjustment, targets[0].source.kind);
+    try testing.expectEqualStrings("travel", targets[0].source.id.bytes);
     try testing.expectEqual(3 * unit, targets[1].hard_cap.?);
     try testing.expectEqual(4 * unit, priorities[0].preferred_minimum.?);
     try testing.expectError(error.OutputTooSmall, phase.resolveVolume(planned.intent, .{}, inputs, targets[0..1]));

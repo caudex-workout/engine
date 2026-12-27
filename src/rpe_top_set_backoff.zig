@@ -1212,6 +1212,14 @@ test "top-set recommendation falls back to state then initial config" {
         .schemaVersion = 1,
         .data = .{ .exercises = &states },
     };
+    var incomplete: TestTopSetHistory = undefined;
+    try incomplete.init("rpe", .{ .mantissa = 8, .scale = 0 }, .lb, false);
+    incomplete.set[0].actual_metrics = incomplete.metrics[0..2]; // Load and reps only.
+    const fallback = try recommendTopSet(validConfig(), state, incomplete.history(), exercise_id);
+    try std.testing.expectEqual(EstimateSource.state, fallback.estimate_source);
+    try expectDecimal("195.000", fallback.load.value);
+    try std.testing.expectEqualStrings("history.insufficient_evidence", fallback.warning.?.code);
+
     const from_state = try recommendTopSet(validConfig(), state, .{}, exercise_id);
     const from_initial = try recommendTopSet(validConfig(), null, .{}, exercise_id);
 
