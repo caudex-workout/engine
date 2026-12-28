@@ -115,6 +115,7 @@ if (
   !ciWorkflow.includes("if: steps.head.outputs.current == 'true'") ||
   !ciWorkflow.includes("uses: actions/deploy-pages@") ||
   !ciWorkflow.includes("uses: ./.github/workflows/browser.yml") ||
+  !ciWorkflow.split("\n  smoke:")[1]?.includes("permissions:\n      contents: read\n      actions: read") ||
   !ciWorkflow.includes("site_url: ${{ needs.deploy.outputs.url }}") ||
   !browserWorkflow.includes('node tests/e2e/run.mjs post --url "${SITE_URL:?}" --revision "$GITHUB_SHA"')
 ) {

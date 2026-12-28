@@ -185,6 +185,10 @@ jobs:
 
   smoke:
     needs: deploy
+    # GitHub validates the scheduled activity job even when it will be skipped.
+    permissions:
+      contents: read
+      actions: read
     if: needs.deploy.outputs.url != ''
     # Same-commit workflow. actionlint 1.7.12 rejects the newer $/ syntax.
     uses: ./.github/workflows/browser.yml # zizmor: ignore[self-repository]
