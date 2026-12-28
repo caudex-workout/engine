@@ -1,5 +1,10 @@
 # v0.2.0 browser stabilization
 
+For the everyday tracker initiative, start with the
+[dogfooding audit and remediation sequence](dogfooding.md#re-entry).
+It tracks both workout feedback rounds and updates the sequencing of the
+earlier stabilization handoff below.
+
 **Status** — Manual tracking and exercise management implemented and tested locally.
 Historical correction is the recommended next milestone. This is a working plan,
 not a release or deployment record.

@@ -1,0 +1,525 @@
+# v0.2.0 browser dogfooding remediation
+
+## Re-entry
+
+Make the offline PWA reliable enough to be someone's only everyday workout
+tracker. Keep decisions reproducible from explicit inputs and explainable
+across hosts. **W01 complete at `4a08ef6` on 2026-12-28. W02–W15 pending.**
+This is an investigation baseline. No remediation shipped or started here.
+Next, run **W02** against the three 45-minute cases below. Agree on the
+utilization objective and estimate components before changing prescriptions.
+
+Use this sequence for dogfooding. Reuse the [stabilization roadmap](roadmap.md)
+for contracts and gates, [implementation notes](implementation.md) for prior
+work and [capabilities](capabilities.md) for original scope. The older handoff
+recommends correction first. This checkout already has browser set corrections
+and varied template editing. Shared correction semantics still gate history
+changes. Whole-workout deletion explicitly reopens deferred scope for design
+only. No automatic rewrite of accepted state is authorized.
+
+Keep the intake frozen. Update the audit by ID with decision, status, change
+reference, failing then passing regression and verification date. Split work
+under the same ID if necessary. Close only after its acceptance checks pass.
+W15 verifies all IDs again. Open decisions and blocking dependencies appear
+in the sequence and corresponding entries. Check the checkout and build
+identity before comparing a deployed app with these results.
+
+## Immutable intake
+
+### First round
+
+- DF01 — why does the optional program show a bench estimated max (that's one exercise, why hardcode that and why there)?
+- DF02 — each workout seems to only have two or three exercises with each having three sets, even when it's obvious that you could fit more into 45 minutes
+- DF03 — The create athlete button is confusing in that it doesn't specify that it starts a program
+- DF04 — you should be able to add exercises at the proposed workout page
+- DF05 — during the workout, what is the "use as target" button?
+- DF06 — in the workout, after hitting "add exercise", hitting "suggest for my equipment" limits the drop-down options without notifying the user and there's no way to reset the drop-down list to all exercises
+- DF07 — "add set" doesn't use the current set to automatically fill the load, reps, etc values
+- DF08 — probably need a timer to help populate actual duration, also need a better field for time than just numbers of seconds
+- DF09 — is there a way to have holding the plus and minus buttons increment the values repeatedly while holding?
+- DF10 — "remove exercise" button should be red
+- DF11 — "search alternatives" isn't clear that it's filtering the "replacement" drop-down; make it a better UX
+- DF12 — "keep screen on" toggling to " allow lock screen" is confusing, especially because it doesn't prevent the lock screen
+- DF13 — there's an "add set" but no "remove set"
+- DF14 — "x logged • y left" should include "set" or "sets"
+- DF15 — integrate the current exercise drop-down with the current exercise's title/name so it's one thing
+- DF16 — auto rest should be "default" or a number input instead of a drop-down of hardcoded values
+- DF17 — it should slowly blink several times (or otherwise visually indicate) and do a notification when the rest is done
+- DF18 — the page should flash (or otherwise visually indicate) when finishing the last set of an exercise and transitioning to the next exercise
+- DF19 — "record set" should be as big a button as "start rest"
+- DF20 — workout summary's "performance" drop-down is confusing because we've already recorded load/sets/reps/duration; "conditions" drop-down is also confusing
+- DF21 — why can't added or swapped exercises get program targets?
+- DF22 — "cancel edit" should be red
+- DF23 — what does "save without advancing" do? Advance vs don't advance is confusing
+- DF24 — show a settings icon for the link/button instead of the word "settings" in the header
+- DF25 — what's the training rotation drop-down values vs the original drop-down choosing a program when creating an athlete
+- DF26 — should be able to provide name when creating an athlete
+- DF27 — "equipment kit" drop-down options are too limited
+- DF28 — "main load", "assistance load", and "increment" all say "(kg)" even when lbs has been selected
+- DF29 — "New rotation · changing the program, kit or time limit starts at visit one." Does that mean the next visit?
+- DF30 — what does "missed session" do? Because it seems like it should allow you to record a session at a different time because you forgot to record it (but it should be "add previous session"). "Missed session" should stay "mark session as missed" to actually miss the session in the program/progression
+- DF31 — there's no button to delete a workout from history (make sure it's red)
+- DF32 — there's no way to add an exercise to an existing template
+- DF33 — "move exercise up" and "move exercise down" should have arrows
+- DF34 — the history page should have a subpage showing the upcoming scheduled workouts (or wherever makes the most sense to put that, maybe a new page or a renaming of the history page)
+- DF35 — the progress page should have a few graphs
+- DF36 — there should be a timer for the whole workout that pauses when you press "pause" (do we have a field for total recorded workout time and/or for each exercise?)
+- DF37 — should also be able to make a program from a collection of templates
+
+### Second round
+
+- DF38 — in "new custom exercise", "exercise equipment" should be multiple choice (the engine should support this), "exercise modality" should also be multiple choice, there should be a "secondary muscle" input that's multiple choice
+- DF39 — the items in "Usual equipment" should have a place where you can view what equipment that entails, they should be duplicate-able, and the user should be able to make custom equipment collections
+- DF40 — "bench progression" drop-down seems too specific to one exercise to hardcode (there are a number of things hardcoded to "bench" when they shouldn't be)
+- DF41 — the athlete name at the top should be a drop-down when there is more than one athlete saved (make it fit in visually)
+- DF42 — next to athlete name at the top should be the equipment set game (as a drop-down; make it fit in visually)
+- DF43 — "Delete athlete" should be red
+- DF44 — what does " request persistent storage" do? Isn't that automatic?
+- DF45 — I'm convinced that half the things on the developer page don't actually work (the values don't seem to change when I change inputs)
+- DF46 — does "undo last restore" restore what was there before the backup was loaded or does it just delete?
+
+## Investigation and verification baseline
+
+DF42 means equipment set **name**. The observation above preserves “game”.
+
+Ran `node tests/e2e/run.mjs local` against the fresh package with Zig 0.16.0
+and Node v23.2.0 (guide specifies Node 24). Initial sandboxed npm pack lacked
+cache access. Rerun with access passed **72/72 desktop Chromium**. See
+[runner and profile guide](../../development/browser-e2e.md), `tests/e2e/artifacts.mjs`
+and generated `zig-out/e2e/provenance.json`. This is local evidence only.
+No installed-device, OS notification, screen-lock or release qualification.
+
+Additional one-off Playwright checks used the same packaged site on loopback,
+fresh pages at 360 × 720. Repeat with the accessible selectors in
+`athlete.spec.mjs` and `mobile-workout.spec.mjs`.
+
+1. Leave initial defaults, choose each guided Program in turn, Create athlete,
+   Generate workout. Adaptive chest and Upper / lower each gave three dumbbell
+   fly and three bench sets. Full body A / B gave three sets each of squat,
+   bench and dumbbell row. All headers said 45 min. No elapsed work measured.
+2. Select No program, Create athlete, Start empty workout, search bench press,
+   choose `bench`, Add exercise. Record set measured 160 × 54 CSS pixels,
+   Start rest 328 × 48. Enter 81 lb and 7 reps without recording, Add set.
+   Both new fields were empty. Edit exercise & sets exposed Remove set.
+3. Expand Add exercise with empty search. Suggestions changed 60 choices to
+   8 with “Suggested for your equipment and preferences”. Type b and clear
+   to return to 60. This is a capped search, not the entire catalog.
+
+## Sequential work and acceptance register
+
+Each heading owns its entries. **Every DF remains open for remediation or
+usability validation.** Findings below are source inspections unless measured
+above or explicitly exercised by a named test. Spec names abbreviate
+`tests/e2e/specs/<name>.spec.mjs`. They identify existing adjacent coverage,
+not proof of the new checks after the arrow. Browser paths are relative to
+`examples/browser/`. Host owns UI, clock, permissions, identities and storage.
+Shared decisions belong in Zig. For changed contracts follow the
+[SDK plan](../programming-tracking-sdk.md) and [npm plan](../v0.2-library-ergonomics.md),
+including relevant JSON/schema, C/WASM, TypeScript, compatibility fixtures,
+migration, release metadata and deterministic cross-surface tests.
+
+### W01 — Dogfooding preservation and architectural audit
+
+Complete for DF01–DF46. Preserve this baseline, including counterexamples.
+The sequence is cumulative. Resolve a later dependency at its first consumer
+or block that work explicitly. Do not simulate missing rules in JavaScript.
+
+### W02 — Prescription quality and session utilization
+
+- **DF02 · confirmed shape, policy gap.** See probe 1. `athlete.js` cycle and
+  generation give lower two required 15-minute slots and full body three,
+  three sets apiece. `adaptive.json` and `volume-coach.js` budget bench at
+  20 minutes and one optional fly choice at 12, with adaptive accessory
+  bounds of 2–5 sets at four minutes each and a chest volume objective.
+  `src/session_composer.zig` constrains authored work. More minutes create
+  neither slots nor a reason to exceed volume. Library rotations separately
+  use finite recipes in `src/programs/library.zig` (`makeItem`, `prepare`),
+  12 minutes primary and eight for other slots. The header shows the limit.
+  → Decide how to balance desired volume, rest, transitions and spare time.
+  Show estimated use and why work stopped. Offer appropriate eligible work
+  when justified. Test below/at/above slot thresholds, 45 vs 60, exclusions,
+  no equipment, deload and repeatability in `athlete`, `programming`,
+  `src/programs/library_test.zig` and [composition](../../session-composition.md)
+  fixtures. Never infer actual duration from estimates.
+
+Before changing selection, settle W03 requirement semantics and W11 inventory
+identity for any new candidates. Define transient budget versus plan identity
+with W05. If richer duration inputs are needed, define W06 units here first.
+Keep the [roadmap §4](roadmap.md#4-expand-training-and-programming-after-the-invariants-are-stable)
+program configuration and catalog work as the shared scope.
+
+### W03 — Exercise domain model and custom exercise authoring
+
+- **DF38 · host restriction and contract gap.** `library.js` editor and
+  validation allow one equipment item, one primary muscle and one category.
+  `customProjection` drops category and knowledge. Used definitions restrict
+  semantic edits. `src/canonical.zig` Exercise/ExerciseKnowledge and
+  `packages/npm/workout-engine/src/index.ts` already expose equipment IDs,
+  movement patterns, tracking dimensions and multiple muscle contributions
+  including secondary. Loading mode is singular. Decide whether modalities
+  are search tags or change loading and validation before extending the API.
+  → Author, filter, export, restore and use multi-gear, multi-modality lifts
+  with several secondary muscles. Verify partial volume credit once, reject
+  conflicting duplicates, preserve old definitions and historical identity.
+  Extend `library`, `equipment` and Zig knowledge tests.
+
+`src/exercise_knowledge.zig` requiredEquipmentSatisfied requires all required
+items plus at least one per one_of group. Optional items do not bind and
+legacy IDs fall back to all required when no binding rules apply.
+Independent groups can admit invalid mixes of paired alternatives. Decide
+how to represent (A and B) or (C and D) before offering those configurations.
+`equipment.js` requirements and `library.js` available filtering flatten or
+omit choices and require a nonempty list with every item present. Test both
+complete pairs, missing items, invalid cross-pairs, optional and unknown gear
+through Zig, packaged search and prescription. Use shared eligibility for W04
+and W11. Bring W14 backup validation/versioning forward before new data writes.
+
+### W04 — Exercise selection, customization, and dynamic targets
+
+Use W03 eligibility and establish W05 ownership of progression before attaching
+targets. Keep original prescription, revised intent and actuals distinct.
+
+- **DF04 · missing host path.** `athlete.js` prescription renders target edits
+  and conditional fly substitution. `startProgramWorkout` creates memberships
+  only on acceptance. Library start can instead create independent work.
+  → Add, edit and remove extras in preview, reload, cancel or accept exactly
+  once with original attribution intact. Test `training` preview isolation
+  and failed starts.
+- **DF06 · misleading filter.** Probe 3, `training.js` picker replaces results
+  and moves focus. Status exists, input silently exits ranking. → Show mode,
+  result count and explicit reset, distinguish capped results from full
+  library and allow reaching later matches. Exercise empty and zero-result
+  searches by touch and keyboard in `library` and `mobile-workout`.
+- **DF11 · unclear relationship.** Same picker with omitted current ID
+  separates query and Replacement select. → Group and label them, announce
+  counts and clear stale choices. Verify no self-swap, empty results, reset
+  and selected replacement in `training`.
+- **DF21 · deliberate attribution boundary, missing optional recommendation.**
+  `training.js` adds unplanned sets and can retain old targets on swap.
+  `history-input.js` prescribedCompletion matches membership and exercise.
+  Compatible history can inform later work. `composeSession`, `recommendProgram`
+  and `evaluateProgram` support configured slots and progression state,
+  not automatic equivalence. → Offer explained targets for eligible new
+  lifts using their own history, method, units and state ID. Explain manual
+  fallback. Decide independent progression vs explicit program amendment.
+  Test partial swaps, no history, incompatible metrics, reload and acceptance
+  without awarding the original lane credit (`training` extra and swap cases).
+
+### W05 — Workout lifecycle and program advancement semantics
+
+A program defines roles and progression. A guided occurrence resolves a role
+from saved state. A library rotation has its own instance and ordered visits.
+A visit number identifies a position, not a date. Logging, consuming a position
+and adopting proposed targets are separate decisions. See
+[programs](../../programs.md) and `tests/program_planning_test.ts`.
+
+- **DF20 · legitimate feedback, overbroad prompt.** `training.js` finish asks
+  on guided preview or logged chest work. Performance defaults unknown.
+  Conditions describe attribution (substituted after swaps, otherwise
+  comparable for guided and unknown for manual). `volume-coach.js` feeds
+  `src/adaptation.zig` where comparable adherent met/exceeded supports
+  favorable evidence and comparable missed/declined can signal poor results.
+  This differs from evaluating actual sets. `src/adaptive_workflow.zig`
+  supports evaluation or explicit performance. → Derive where valid, explain
+  optional context only when consequential. Test interrupted, substituted,
+  unknown and contradictory reports without double counting (`journal`,
+  `adaptive-journey`, adaptation tests).
+- **DF23 · unclear decision.** `athlete.js` review can save and accept targets
+  plus advance, advance alone, or retain actuals without moving or accepting.
+  `rotations.js` hold reuses before, advance selects next. → Show current and
+  resulting role and load for each choice, including no proposal or evaluation
+  failure. Reload and retry without duplicate credit (`training`, `athlete-storage`).
+- **DF25 · parallel workflows.** `views.js` setup selects guided plans or
+  manual. `athlete.js` uses defineProgram. Program also exposes independent
+  `rotations.js` adaptVolume/program_library recipes. → Explain enrollment,
+  separate positions and how to resume each before selection. Verify switching
+  leaves the other cursor and targets intact (`athlete`, `training`).
+- **DF29 · structural reset with ambiguous timing.** `rotations.js` current
+  consults the latest rotation. Changed ID, kit, minutes or completed state
+  means prepare makes a fresh instance at visit one for the proposed workout.
+  Preview alone does not overwrite history. Accepted lanes are instance-scoped.
+  `src/programs/library.zig` freeze/fingerprint/validate bind kit, catalog and
+  minutes. Guided Today constraints can vary separately. → Distinguish
+  temporary availability from intentional restart. Show the affected visit
+  before starting. Test edit/revert, cancel, advance, hold, changed kit/time
+  and returning to a prior program (`training`, library tests). Define safe
+  continuation or explicit migration in the engine before retaining state
+  across changed definitions. Never transplant an incompatible cursor.
+- **DF30 · ambiguous action and missing backfill.** `athlete.js` Missed session
+  proposes skipped. Accepting consumes the occurrence without a performed
+  completion or load gain. Returning discards the proposal. → Label “Mark
+  session as missed”, preview the next role and test cancel/accept/retry
+  (`journal`, planning tests). Route “Add previous session” to W09, require
+  explicit attribution before any progression effect.
+
+### W06 — Temporal modeling and workout duration
+
+`tracking/root.zig` Workout start/completion timestamps allow wall span.
+Pause/resume change status with command times but the snapshot lacks accumulated
+pause time and ExerciseMembership intervals. TrackedSet recorded_at is an
+instant. Effort segments are not clock intervals. Planned restDuration,
+composition estimates, actual duration metrics and host rest deadlines differ.
+
+- **DF08 · missing effort timer.** `training.js` measurementFields accepts
+  numeric seconds or minutes inherited from the metric. → Start/stop a set
+  timer, review or enter minutes and seconds, preserve precision through
+  `completeSet`, edits and restore. Reject invalid boundaries and avoid
+  recording rest as effort (`training` timed-distance cases).
+- **DF36 · missing active time.** Endpoints cannot recover pauses or per-lift
+  attention. → Define whether rest counts, how backgrounding, clock changes
+  and overlapping exercise switches work. Persist intervals or elapsed state
+  across pause, reload, resume, finish and recovery. Show legacy unknowns,
+  never fabricated zeros. Test deterministic timestamp replay, multiple
+  pauses and no double counting (`tracking/root.zig`, `mobile-workout`,
+  `athlete-storage`). Host samples time. Version shared tracking and portable
+  data if elapsed totals must follow the athlete across clients.
+
+### W07 — Active workout interaction and ergonomics
+
+Host changes in `training.js` and `training.css`. Extend `mobile-workout`
+for touch, keyboard and narrow layouts and `training` for persisted results.
+Use W04 target identity and W06 draft semantics.
+
+- **DF05 · hidden explanation.** setEditor sends `reviseSet` with target
+  metrics. Help is collapsed. → Explain beside the action that it changes
+  this plan only. Verify no actual, completion, rest or advancement until Record.
+- **DF07 · draft gap.** Probe 2. `addSet` creates an empty working set.
+  Defaults prefer actuals then target then same-kind logged work or history.
+  Draft is keyed by set ID. Existing touch test repeats recorded 85 × 8.
+  → Define which fields carry forward from valid current input. Preserve
+  source draft, units and prior target, never copy completion or silently
+  record effort. Test draft, recorded, timed, failed and warm-up cases.
+- **DF09 · missing repeat.** stepField handles click only. → One step per tap,
+  delayed bounded repeat respecting increments and minimum, immediate stop on
+  release, cancellation, blur or navigation. Test no extra synthetic click.
+- **DF10 · visual risk.** exerciseControls uses secondary styling despite
+  confirmed removal of all sets. → Use red with explicit destructive wording,
+  test cancel preserves work and confirm removes only selected membership.
+- **DF13 · discoverability.** Probe 2. `removeSet` is inside Edit exercise &
+  sets for a selected set. Recorded removal asks confirmation. → Surface next
+  to Add set and test open, recorded, last-set and cancellation behavior.
+- **DF14 · unclear units.** Header counts logged and open sets without nouns.
+  → Check zero, singular and plural labels after record, skip and reopen.
+- **DF15 · duplication.** train renders a selector then currentExercise adds
+  a heading. → One accessible heading/selector with remaining count, unique
+  repeated memberships and correct focus after reorder or resume.
+- **DF18 · missing transition cue.** advance clears selection on last open
+  set and render falls through to first open exercise. → Announce destination
+  visibly and to assistive technology, respect reduced motion and distinguish
+  final workout, skip and correction from a genuine transition.
+- **DF19 · confirmed layout mismatch.** Probe 2. Narrow rest grid spans both
+  columns while set actions share space. → Equal primary width and comparable
+  touch height without obstruction at 360 px, larger text and landscape.
+- **DF22 · visual ambiguity.** Cancel edit clears draft and selected set with
+  secondary styling. → Red discard cue plus explicit label distinct from
+  deletion. Verify saved actuals survive cancellation and reload.
+- **DF33 · text-only controls.** exerciseControls and `templates.js`
+  editExercise both render move labels. → Add directional arrows with
+  accessible names. Verify boundaries, focus and persisted order in both
+  editors (`templates` too).
+
+### W08 — Rest timers, notifications, and screen wake lock
+
+Host only, using W06 time definitions. Extend `mobile-workout` elapsed-rest
+and defaults cases with mocked capabilities and installed-device checks.
+
+- **DF12 · unclear state, physical lock unverified.** screenControl requests
+  a sentinel, changes to an inverse action and handles release. Pause releases
+  it. No durable intent to reacquire on return. → Show requested vs held,
+  denied, released and unavailable states. Test visibility return, pause,
+  finish and user opt-out without promising OS behavior.
+- **DF16 · constrained override.** timer offers Default, Off and 30/60/90/120/180.
+  Prescribed rest precedes athlete default (normally 90 s). → Support bounded
+  whole seconds alongside Default and Off, align with settings validation,
+  persist custom values and test invalid input, reload and reset.
+- **DF17 · partial signal.** restUntil survives suspension. Expiry shows
+  “Rest over” with status role and brief vibration only on a timely visible
+  tick. No notification path. → Give one accessible visual cue and opt-in
+  notification where supported. Test denied permission, reduced motion,
+  skip/restart and overdue return without duplicates. Document background
+  delivery limits on tested devices.
+
+### W09 — Historical workout management and reconciliation
+
+Follow [roadmap §§1–2](roadmap.md#1-correct-a-completed-set) and the
+[correction contract](../../tracking/history-and-corrections-cwe-133.md).
+`corrections.js` correctSet already revises tracked data, reprojects completion
+(with a legacy fallback), rolls back affected accepted evidence, supersedes
+dependent decisions and clears preview while keeping position and later
+actuals. `tracking/root.zig` validateCorrection checks revision decisions.
+`adapters/sqlite.zig` correctTrackedSet applies set changes. Neither gives
+the PWA whole-session deletion. Bring W14 atomic recovery and backup
+compatibility forward before any destructive or retroactive write.
+
+- **DF31 · missing shared operation and host action.** `history.js` exposes
+  correction, not workout deletion. → Decide tombstone vs purge, audit,
+  undo and cursor policy for manual, guided and rotation history. Preview
+  consequences behind a red confirmed action. Test cancel, stale revision,
+  failed write, retry and restore. Last performance, graphs, volume, targets
+  and next role must agree without orphaning later work. Extend `history`,
+  `athlete-storage` and `tests/zig/persistence/sqlite_tracking_test.zig`
+  where shared semantics apply.
+- **DF30 · backfill dependency from W05.** Live start/finish supplies current
+  timestamps. → Enter historical date, zone and actuals independently of
+  missed status. Validate chronology, duplicate submission and ordering.
+  Test older insert with later accepted decisions, reload and export in
+  `history`. Decide whether linking a past occurrence is allowed before
+  modifying any cursor.
+
+### W10 — Athlete onboarding, switching, and settings
+
+Host work in `views.js` preferences, `athlete.js` personal/settings and
+`index.html`. Extend `athlete`, `mobile-workout` and `athlete-storage`.
+Use W05 distinctions. Agree on W11 collection identity before header work.
+
+- **DF01 · misplaced seed.** Bench estimated max defaults to 135 lb across
+  guided plans even for double progression. RPE uses it to seed initial
+  load. `volume-coach.js` can seed adaptive composition before final method
+  mapping. → Show only necessary estimates with lift, units and effect.
+  Test manual, RPE, double, kg and previously accepted targets without
+  hidden dependence on a removed input.
+- **DF03 · ambiguous action.** Create athlete submits the selected program
+  (default Adaptive chest) or manual. Enrollment does not start recording.
+  → Preview selected outcome on the action. Verify both paths, no active
+  workout or consumed position after creation.
+- **DF24 · presentation.** Header settings anchor is literal text. → Icon
+  retains accessible Settings name, focus, selected state and direct route.
+- **DF26 · already available.** Name defaults to Athlete above the two paths.
+  `athlete` creates Kit. → Make editing obvious, test names on both paths,
+  empty-name handling, reload and identifying duplicate display names.
+- **DF28 · confirmed unit inconsistency.** `rotations.js` renders and validates
+  kg, passes decimal values straight into kg method config regardless of
+  display preference. → Convert all three inputs and saved defaults at the
+  boundary. Test lb/kg round trips, precision, increments and unchanged old
+  kg records in `training`. Relabeling alone would corrupt intent.
+- **DF40 · exercise-specific policy.** `athlete.js` cycle, benchMethod and
+  laneId specialize bench, including separate double and RPE state, bench
+  deload and other lifts on double progression. `training.js` also prompts
+  for bench effort. Chest specialization is intentional in its recipe.
+  → Drive general UI from authored lift/method metadata. Test non-bench
+  roles, method switching, deload and intact legacy lanes (`adaptive-journey`).
+  Resolve shared metadata in W02/W04 if needed there.
+- **DF41 · hidden switch.** Header prints name. Settings already selects
+  Local athlete by ID. → Show inline selector only for multiple profiles.
+  Test same names, active draft isolation, return and offline persistence.
+- **DF43 · visual risk.** `store.js` dataControls assigns ordinary secondary
+  style even to confirmed removal of journal and recovery copies. → Red
+  labeled action, explicit identity and scope. Verify cancellation, failed
+  delete and unaffected neighboring athletes.
+
+### W11 — Equipment collection management
+
+Use [training context](../../athlete-profiles-and-training-context.md) locations
+and temporary deltas with W03 eligibility and W05 reset rules. Host owns
+named collections. Decide athlete-private copies versus linked shared records,
+edit rights, backup dependencies and deletion of referenced collections.
+Do not silently change historical snapshots. Extend `equipment`, `athlete`,
+`training` and storage round trips.
+
+- **DF27 · constrained recipe.** `rotations.js` uses allowed kits from
+  `src/programs/catalog.zig` equipmentIds. It checks inventory against the
+  example kit and instantiates its catalog, not arbitrary gear. → Show
+  contents, compatible options and missing items. Test partial kits, aliases,
+  travel and custom inventory. Extend library contracts only for supported
+  new configurations.
+- **DF39 · partial capability.** `views.js` offers Full/Home. `equipment.js`
+  availableEquipment and equipmentSettings expand presets and already support
+  per-athlete checkboxes and increments with mandatory bodyweight. Changing
+  preset can replace overrides after confirmation. One usual inventory lacks
+  named reuse. → Inspect, duplicate, name, edit and select collections.
+  Verify copy independence, increments, archive, athlete isolation and restore.
+- **DF42 · missing contextual switch.** `athlete.js` header does not expose
+  the active inventory. → Pair equipment name with athlete selector. Show
+  temporary vs usual selection. Test narrow layout, active-workout guards,
+  preview invalidation, switching athletes and no unintended restart.
+
+### W12 — Template editing and user-authored programs
+
+- **DF32 · indirect host path.** `library.js` calls `templates.js` addToTemplate
+  from exercise detail. Only empty templates point there. → Add from inside
+  populated templates. Test ordering, revision, cancel, varied targets,
+  archived exercises and independence of already started workouts (`templates`).
+- **DF37 · missing authoring bridge.** A template snapshots exercises and set
+  targets for independent tracking. `examples/typescript-node/custom-program.ts`
+  demonstrates authored roles via public composition (`tests/npm_examples_test.mjs`).
+  A list alone supplies no advancement or methodology rules. → Following
+  roadmap §4, map pinned revisions to ordered roles, slots, stable lane IDs,
+  schedule, method and explicit handling of unsupported metrics. Test two
+  templates, repeat/advance, equipment conflicts, source edits, offline
+  restore and deterministic replay (`templates`, `programming`). Require
+  W04/W05 semantics before deciding which public extensions are missing.
+
+### W13 — Upcoming workouts and progress visualization
+
+Use W05 projection and W09 reconciled evidence. Keep navigation and visuals
+in the host. Follow roadmap §2 for analytics definitions.
+
+- **DF34 · partial discovery.** `athlete.js` Program → Coming up simulates
+  up to six guided roles on copied state using resolveNextSession and assumed
+  completion. Preferred days are reminders. `rotations.js` previews visits
+  separately. → Provide a discoverable upcoming view distinguishing projected
+  order from dates, manual mode and readiness-dependent uncertainty. Test
+  no state writes, hold, skip and cycle end (`athlete`, `mobile-workout`).
+- **DF35 · partial visualization.** `progress.js` bars already shows recent
+  completed sets, muscle credit and conditional estimated-max trends. Data
+  and qualifying lifts determine what appears. → Verify discoverable dated
+  trends with units, text equivalents, sparse/omitted data and corrected
+  history. Decide which additional trends matter after testing populated
+  profiles (`history`, `equipment`, `training`).
+
+### W14 — Developer tools, persistence, and backup integrity
+
+Use [roadmap §3](roadmap.md#3-harden-data-portability-and-recovery).
+`store.js` owns browser durability. Qualify recovery before W03 schema writes
+and W09 destructive operations, then repeat against all new data.
+
+- **DF44 · unexplained permission.** dataControls offers persist() when
+  available, reports the boolean transiently and never checks persisted().
+  Ordinary IndexedDB writes do not establish an eviction-protection grant.
+  Clearing site data can still remove it. → Explain scope and export need,
+  show current status on revisit. Mock unsupported, granted, denied and
+  rejected requests in `athlete-storage` alongside offline restart tests.
+- **DF45 · broad failure unconfirmed.** `app.js` runRecommendation submits
+  editor JSON to recommendSession on Run. Method changes clear method state.
+  renderRecommendation emphasizes the first exercise. Composition projects
+  context, equipment and preferences into fixed slots. Swap changes local
+  acceptedSwap and display. Volume demo uses a fixed sample. Program demo
+  has separate in-memory state. `lab.js` mountLab retains prior output until
+  Run. Diffs include inputs, so a changed diff alone proves little.
+  `programming` exercises adaptation with low stimulus, acceptance and
+  45 minutes yielding four fly sets versus three on rejection or at 32
+  minutes with a time limit. → Label independent demos and stale results.
+  For each control compare request and consequential output or explain an
+  invariant. Include non-first lifts, swap scope, budget boundaries, import
+  then rerun, error recovery and no personal journal mutation (`journal`,
+  `lifecycle`, `programming`). Capture exact input/build for residual reports.
+- **DF46 · legitimate replacement with loss risk.** decodeBackup checks v1
+  size (128 MiB), checksum and structure. Restore validates runtime data.
+  replace/commit guards identity, revision and integrity in a strict IndexedDB
+  transaction across athletes, integrity and recovery. A healthy same-ID
+  predecessor including active work occupies one recovery slot. New IDs have
+  no predecessor. Damaged data is isolated. Undo validates and replaces the
+  entire athlete, displacing intervening edits. A healthy displaced copy
+  becomes the next recovery candidate, so repeated undo can toggle versions.
+  Deleting the athlete clears recovery. → Preview which version and edits
+  will be displaced, offer export and confirm. Extend `athlete-storage`
+  restart/undo, damage and stale-tab cases with fresh import, cancellation,
+  repeated undo after edits, corrupt recovery, quota and transaction abort
+  during both operations. Failures must preserve both committed copies.
+
+### W15 — Integrated regression and release qualification
+
+Pending all prior gates. Reconcile DF01–DF46 with test names, changes and
+remaining product decisions. Review compatibility and migration for existing
+athletes, templates, active workouts, history, accepted lanes and old backups.
+Run `zig build check-fast` during work, `zig build check` before merge and
+`zig build check-release` for the candidate. Follow the browser guide for
+`node tests/e2e/run.mjs verify` and the exact candidate `release` profile.
+Record tool versions, artifact identity, results, failures and reproducers.
+
+Exercise manual, guided, rotation and template journeys offline on real
+phones through interruption, restart, update, correction and restore.
+Include screen reader, reduced motion, touch reach, lock and permission
+changes, large journals, quota failures and competing tabs. Verify the next
+prescription and accepted state against saved evidence. Do not infer release
+readiness from a green desktop suite or close unresolved data-loss cases.
