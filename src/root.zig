@@ -45,6 +45,7 @@ pub const adaptive_workflow = @import("adaptive_workflow.zig");
 pub const bounds = @import("bounds.zig");
 
 test "library test target is wired" {
+    _ = engine;
     _ = bounds;
     _ = history.analytics;
     _ = history.activity;
@@ -56,6 +57,7 @@ test "library test target is wired" {
     _ = progression.policy;
     _ = progression.extensions;
     _ = progression.capability;
+    _ = program_planning;
     _ = programming;
     _ = discovery;
     _ = session_composer;

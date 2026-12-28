@@ -113,6 +113,7 @@ pub const Contribution = struct {
     workout_id: primitives.Id,
     exercise_id: primitives.Id,
     set_id: ?primitives.Id,
+    anonymous_set_index: ?u32 = null,
     role: training.MuscleRole,
     credit: u64,
 };
@@ -183,14 +184,19 @@ pub fn calculate(backing_allocator: std.mem.Allocator, inputs: Inputs) Calculate
     for (inputs.targets) |target| {
         try muscles.append(allocator, .{ .muscle_id = target.muscle_id, .target = target });
     }
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    defer seen.deinit(backing_allocator);
     for (inputs.prescribed_workouts) |workout| {
+        _ = primitives.Timestamp.parse(workout.scheduled_at.bytes) catch return error.InvalidScope;
         if (!includes(inputs.scope, workout.scheduled_at)) continue;
+        var exposed = [_]bool{false} ** max_muscles;
+        const first = contributions.items.len;
         for (workout.exercises) |exercise_work| {
             const exercise = inputs.catalog.find(exercise_work.exercise_id) orelse
                 return error.MissingExercise;
             for (exercise_work.sets) |set| {
                 if (!qualifiesKind(inputs.policy, set.kind)) continue;
-                try creditSet(allocator, &muscles, &contributions, inputs.policy, exercise.*, .{
+                try creditSet(allocator, &muscles, &contributions, &exposed, inputs.policy, exercise.*, .{
                     .phase = .prescribed,
                     .workout_id = workout.id,
                     .set_id = set.id,
@@ -198,22 +204,36 @@ pub fn calculate(backing_allocator: std.mem.Allocator, inputs: Inputs) Calculate
                 });
             }
         }
+        if (contributions.items.len != first and (try seen.getOrPut(backing_allocator, workout.id.bytes)).found_existing)
+            return error.InvalidContribution;
     }
+    seen.clearRetainingCapacity();
     for (inputs.history.workouts) |workout| {
+        _ = primitives.Timestamp.parse(workout.completed_at.bytes) catch return error.InvalidScope;
         if (!includes(inputs.scope, workout.completed_at)) continue;
+        var exposed = [_]bool{false} ** max_muscles;
+        const first = contributions.items.len;
+        // Count every raw set, including excluded kinds and repeated exercises.
+        var raw_index: u32 = 0;
         for (workout.exercises) |exercise_work| {
             const exercise = inputs.catalog.find(exercise_work.exercise_id) orelse
                 return error.MissingExercise;
             for (exercise_work.sets) |set| {
+                const index = raw_index;
+                raw_index = std.math.add(u32, raw_index, 1) catch return error.TooManyContributions;
                 if (!qualifiesCompleted(inputs.policy, set)) continue;
-                try creditSet(allocator, &muscles, &contributions, inputs.policy, exercise.*, .{
+                if (set.completed_at) |at| _ = primitives.Timestamp.parse(at.bytes) catch return error.InvalidScope;
+                try creditSet(allocator, &muscles, &contributions, &exposed, inputs.policy, exercise.*, .{
                     .phase = .completed,
                     .workout_id = workout.id,
                     .set_id = set.id,
+                    .anonymous_set_index = if (set.id == null) index else null,
                     .at = set.completed_at orelse workout.completed_at,
                 });
             }
         }
+        if (contributions.items.len != first and (try seen.getOrPut(backing_allocator, workout.id.bytes)).found_existing)
+            return error.InvalidContribution;
     }
     for (muscles.items) |*observation| resolveTarget(observation);
     std.mem.sort(Observation, muscles.items, {}, lessObservation);
@@ -329,6 +349,7 @@ const SetContext = struct {
     phase: ContributionPhase,
     workout_id: primitives.Id,
     set_id: ?primitives.Id,
+    anonymous_set_index: ?u32 = null,
     at: primitives.Timestamp,
 };
 
@@ -336,22 +357,18 @@ fn creditSet(
     allocator: std.mem.Allocator,
     muscles: *std.ArrayList(Observation),
     contributions: *std.ArrayList(Contribution),
+    exposed: *[max_muscles]bool,
     policy: CreditPolicy,
     exercise: training.Exercise,
     context: SetContext,
 ) CalculateError!void {
     for (exercise.muscle_contributions) |muscle| {
         const credit = try contributionCredit(policy, muscle);
-        var prior_same_workout = false;
-        for (contributions.items) |prior| {
-            if (prior.phase == context.phase and prior.workout_id.eql(context.workout_id) and
-                prior.muscle_id.eql(muscle.muscle_id))
-            {
-                prior_same_workout = true;
-                break;
-            }
-        }
-        const observation = try findOrAppendObservation(allocator, muscles, muscle.muscle_id);
+        // Observation indices are stable until the final sort.
+        const index = try findOrAppendObservation(allocator, muscles, muscle.muscle_id);
+        const observation = &muscles.items[index];
+        const prior_same_workout = exposed[index];
+        exposed[index] = true;
         switch (context.phase) {
             .prescribed => {
                 observation.prescribed_raw_sets = std.math.add(u32, observation.prescribed_raw_sets, 1) catch return error.Overflow;
@@ -362,7 +379,7 @@ fn creditSet(
                 observation.completed_raw_sets = std.math.add(u32, observation.completed_raw_sets, 1) catch return error.Overflow;
                 if (muscle.role == .primary) observation.direct_raw_sets = std.math.add(u32, observation.direct_raw_sets, 1) catch return error.Overflow else observation.indirect_raw_sets = std.math.add(u32, observation.indirect_raw_sets, 1) catch return error.Overflow;
                 observation.completed_credit = std.math.add(u64, observation.completed_credit, credit) catch return error.Overflow;
-                if (observation.last_exposure == null or timestampLess(observation.last_exposure.?, context.at))
+                if (observation.last_exposure == null or laterExposure(context.at, observation.last_exposure.?))
                     observation.last_exposure = context.at;
                 if (!prior_same_workout) observation.exposure_count = std.math.add(u16, observation.exposure_count, 1) catch return error.Overflow;
             },
@@ -374,6 +391,7 @@ fn creditSet(
             .workout_id = context.workout_id,
             .exercise_id = exercise.id,
             .set_id = context.set_id,
+            .anonymous_set_index = context.anonymous_set_index,
             .role = muscle.role,
             .credit = credit,
         });
@@ -418,11 +436,15 @@ fn roleCredit(policy: CreditPolicy, role: training.MuscleRole) u64 {
 fn validateInputs(inputs: Inputs) CalculateError!void {
     try validatePolicy(inputs.policy);
     switch (inputs.scope) {
-        .interval => |interval| if (timestampLess(interval.through, interval.from))
-            return error.InvalidScope,
+        .interval => |interval| {
+            _ = primitives.Timestamp.parse(interval.from.bytes) catch return error.InvalidScope;
+            _ = primitives.Timestamp.parse(interval.through.bytes) catch return error.InvalidScope;
+            if (timestampLess(interval.through, interval.from)) return error.InvalidScope;
+        },
         .all_history, .program_window => {},
     }
     for (inputs.catalog.exercises) |exercise| {
+        if (exercise.muscle_contributions.len > max_muscles) return error.TooManyMuscles;
         for (exercise.muscle_contributions, 0..) |contribution, index| {
             _ = try contributionCredit(inputs.policy, contribution);
             for (exercise.muscle_contributions[0..index]) |prior| {
@@ -431,6 +453,7 @@ fn validateInputs(inputs: Inputs) CalculateError!void {
             }
         }
     }
+    if (inputs.targets.len > max_muscles) return error.TooManyMuscles;
     for (inputs.targets, 0..) |target, index| {
         if (!validTarget(target)) return error.InvalidTarget;
         for (inputs.targets[0..index]) |prior| if (prior.muscle_id.eql(target.muscle_id)) return error.DuplicateTarget;
@@ -500,19 +523,20 @@ fn includes(scope: Scope, at: primitives.Timestamp) bool {
         .program_window => true,
     };
 }
-fn timestampLess(left: primitives.Timestamp, right: primitives.Timestamp) bool {
-    return std.mem.lessThan(u8, left.bytes, right.bytes);
+fn laterExposure(candidate: primitives.Timestamp, current: primitives.Timestamp) bool {
+    if (current.before(candidate)) return true;
+    return !candidate.before(current) and std.mem.lessThan(u8, candidate.bytes, current.bytes);
 }
 
-fn findObservation(items: []Observation, id: primitives.Id) ?*Observation {
-    for (items) |*item| if (item.muscle_id.eql(id)) return item;
-    return null;
+fn timestampLess(left: primitives.Timestamp, right: primitives.Timestamp) bool {
+    return left.before(right);
 }
-fn findOrAppendObservation(allocator: std.mem.Allocator, items: *std.ArrayList(Observation), id: primitives.Id) CalculateError!*Observation {
-    if (findObservation(items.items, id)) |item| return item;
+
+fn findOrAppendObservation(allocator: std.mem.Allocator, items: *std.ArrayList(Observation), id: primitives.Id) CalculateError!usize {
+    for (items.items, 0..) |item, index| if (item.muscle_id.eql(id)) return index;
     if (items.items.len == max_muscles) return error.TooManyMuscles;
     try items.append(allocator, .{ .muscle_id = id });
-    return &items.items[items.items.len - 1];
+    return items.items.len - 1;
 }
 fn findOrAppendImpact(allocator: std.mem.Allocator, items: *std.ArrayList(Impact), id: primitives.Id) CalculateError!*Impact {
     for (items.items) |*item| if (item.muscle_id.eql(id)) return item;
@@ -535,6 +559,8 @@ fn lessContribution(_: void, left: Contribution, right: Contribution) bool {
     const left_set = if (left.set_id) |id| id.bytes else "";
     const right_set = if (right.set_id) |id| id.bytes else "";
     if (!std.mem.eql(u8, left_set, right_set)) return std.mem.lessThan(u8, left_set, right_set);
+    if (left.anonymous_set_index != right.anonymous_set_index)
+        return (left.anonymous_set_index orelse 0) < (right.anonymous_set_index orelse 0);
     return std.mem.lessThan(u8, left.muscle_id.bytes, right.muscle_id.bytes);
 }
 
@@ -556,6 +582,8 @@ test "first-party policy separates prescribed completed direct and indirect volu
     const prescribed = [_]PrescribedWorkout{.{ .id = try .parse("w1"), .scheduled_at = try .parse("2026-08-01T10:00:00Z"), .exercises = &prescribed_exercises }};
     var owned = try calculate(std.testing.allocator, .{ .catalog = .{ .exercises = &.{exercise} }, .history = .{ .workouts = &workouts }, .prescribed_workouts = &prescribed });
     defer owned.deinit();
+    try std.testing.expectError(error.InvalidContribution, calculate(std.testing.allocator, .{ .catalog = .{ .exercises = &.{exercise} }, .history = .{ .workouts = &.{ workouts[0], workouts[0] } } }));
+    try std.testing.expectError(error.InvalidContribution, calculate(std.testing.allocator, .{ .catalog = .{ .exercises = &.{exercise} }, .prescribed_workouts = &.{ prescribed[0], prescribed[0] } }));
     const chest_volume = owned.state.find(chest) orelse return error.TestExpectedNonNull;
     try std.testing.expectEqual(@as(u32, 2), chest_volume.prescribed_raw_sets);
     try std.testing.expectEqual(@as(u32, 1), chest_volume.completed_raw_sets);
@@ -684,4 +712,48 @@ test "explicit interval accumulates exposures without weekday assumptions" {
     try std.testing.expectEqualStrings("tuesday", owned.state.contributions[2].workout_id.bytes);
     try std.testing.expectEqual(3_000_000, owned.state.find(back).?.completed_credit);
     try std.testing.expectEqual(@as(u16, 3), owned.state.find(back).?.exposure_count);
+}
+
+test "inclusive volume windows compare instants across offsets and decimal precision" {
+    const start = try primitives.Timestamp.parse("2026-08-01T00:00:00Z");
+    const end = try primitives.Timestamp.parse("2026-08-01T00:00:00.5Z");
+    const scope = Scope{ .interval = .{ .from = start, .through = end } };
+    for ([_][]const u8{ "2026-07-31T20:00:00-04:00", "2026-08-01T00:00:00.000Z", "2026-08-01T02:00:00.500+02:00" }) |at|
+        try std.testing.expect(includes(scope, try .parse(at)));
+    try std.testing.expect(!includes(scope, try .parse("2026-08-01T00:00:00.50000000001Z")));
+}
+
+test "compound exposure totals are invariant to history order and equivalent offsets" {
+    const chest = try primitives.Id.parse("chest");
+    const arm = try primitives.Id.parse("arm");
+    const bench = training.Exercise{ .id = try .parse("bench"), .muscle_contributions = &.{
+        .{ .muscle_id = chest, .role = .primary }, .{ .muscle_id = arm, .role = .secondary },
+    } };
+    const at = try primitives.Timestamp.parse("2026-08-01T12:00:00Z");
+    const same = try primitives.Timestamp.parse("2026-08-01T08:00:00-04:00");
+    var sets = [_]training.CompletedSet{.{ .kind = try .parse("working"), .status = .completed, .actual_metrics = &.{} }} ** 8;
+    var workouts = [_]training.CompletedWorkout{
+        .{ .id = try .parse("a"), .started_at = at, .completed_at = at, .exercises = &.{.{ .exercise_id = bench.id, .sets = &sets }} },
+        .{ .id = try .parse("b"), .started_at = same, .completed_at = same, .exercises = &.{.{ .exercise_id = bench.id, .sets = &sets }} },
+    };
+    for (0..256) |mask| {
+        for (&sets, 0..) |*set, i| set.status = if (mask & (@as(usize, 1) << @intCast(i)) != 0) .completed else .skipped;
+        const count: u64 = @popCount(mask);
+        for (0..2) |_| {
+            var result = try calculate(std.testing.allocator, .{
+                .catalog = .{ .exercises = &.{bench} },
+                .history = .{ .workouts = &workouts },
+                .targets = &.{.{ .muscle_id = arm, .source = .{ .kind = .program_strategy, .id = bench.id } }},
+            });
+            defer result.deinit();
+            const indirect = result.state.find(arm).?;
+            try std.testing.expectEqual(count * 1_000_000, indirect.completed_credit);
+            try std.testing.expectEqual(@as(u16, if (count == 0) 0 else 2), indirect.exposure_count);
+            if (count != 0) {
+                try std.testing.expectEqual(count * 2_000_000, result.state.find(chest).?.completed_credit);
+                try std.testing.expectEqualStrings(same.bytes, indirect.last_exposure.?.bytes);
+            }
+            std.mem.swap(training.CompletedWorkout, &workouts[0], &workouts[1]);
+        }
+    }
 }

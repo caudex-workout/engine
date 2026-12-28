@@ -137,8 +137,8 @@ fn validate(a: std.mem.Allocator, r: Request) !void {
         for (r.history.workouts[0..i]) |prev| if (prev.id.eql(w.id)) return error.DuplicateWorkout;
         const start = try training.Timestamp.parse(w.started_at.bytes);
         const end = try training.Timestamp.parse(w.completed_at.bytes);
-        if (start.unixSeconds() > end.unixSeconds()) return error.InvalidWorkoutTime;
-        if (end.unixSeconds() > r.as_of.unixSeconds()) return error.FutureEvidence;
+        if (end.before(start)) return error.InvalidWorkoutTime;
+        if (r.as_of.before(end)) return error.FutureEvidence;
         if (w.exercises.len > remaining_exercises) return error.TooManyEntries;
         remaining_exercises -= w.exercises.len;
         sets.clearRetainingCapacity();

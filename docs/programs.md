@@ -351,6 +351,21 @@ a new instance from v4; it must not silently reinterpret v3 history.
 
 ## Advance only by accepting a proposal
 
+Advance only active, unfinished instances. TypeScript structural helpers
+allow previewing a planned instance. Set `lifecycle: "active"` when starting
+the run before proposing completion or skip. Keep the original definition
+reference, instance, occurrence and accepted revision together. The
+TypeScript acceptance helper checks the completion count against the
+occurrence status. Skips consume a position without adding a completion
+to the portable count.
+
+For v0.1 basic slots, an explicit pool limits selection to listed exercise
+IDs or families. Explicit exercise IDs have priority in listed order.
+Each nonempty muscle, movement or family filter needs one match. Every
+required equipment ID must be present as required equipment on the exercise.
+These filters describe the exercise. Session availability and restrictions
+are checked separately at prescription, even without an athlete profile.
+
 After a completed workout has been evaluated, ask the planner for its state
 proposal using that accepted recommendation, the completed-workout snapshot,
 the same instance, and the state revision that was current when the occurrence

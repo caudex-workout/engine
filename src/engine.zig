@@ -313,7 +313,8 @@ pub fn recommendSession(
     const as_of = primitives.Timestamp.parse(request.as_of.bytes) catch return error.InvalidRequest;
     for (request.history.workouts) |workout| {
         const completed = primitives.Timestamp.parse(workout.completed_at.bytes) catch return error.InvalidRequest;
-        if (completed.unixSeconds() > as_of.unixSeconds()) {
+        const started = primitives.Timestamp.parse(workout.started_at.bytes) catch return error.InvalidRequest;
+        if (completed.before(started) or as_of.before(completed)) {
             return error.InvalidRequest;
         }
     }
@@ -391,7 +392,8 @@ pub fn evaluatePerformance(
     if (training_issues.len != 0) return error.InvalidRequest;
     const as_of = primitives.Timestamp.parse(request.as_of.bytes) catch return error.InvalidRequest;
     const completed = primitives.Timestamp.parse(request.completed_workout.completed_at.bytes) catch return error.InvalidRequest;
-    if (completed.unixSeconds() > as_of.unixSeconds()) {
+    const started = primitives.Timestamp.parse(request.completed_workout.started_at.bytes) catch return error.InvalidRequest;
+    if (completed.before(started) or as_of.before(completed)) {
         return error.InvalidRequest;
     }
     var destination = MethodologyEvaluationOutput{

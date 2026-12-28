@@ -423,8 +423,8 @@ fn similarity(original: training.Exercise, candidate: training.Exercise, role: R
         if (anyMuscle(candidate, role.target_muscles)) score += 35;
     } else if (sameMuscle(original, candidate)) score += 35;
     if (original.knowledge != null and candidate.knowledge != null) {
-        if (original.knowledge.?.structuralType == candidate.knowledge.?.structuralType) score += 15;
-        if (original.knowledge.?.loadingMode == candidate.knowledge.?.loadingMode) score += 15;
+        if (original.knowledge.?.structuralType != null and original.knowledge.?.structuralType == candidate.knowledge.?.structuralType) score += 15;
+        if (original.knowledge.?.loadingMode != null and original.knowledge.?.loadingMode == candidate.knowledge.?.loadingMode) score += 15;
     }
     if (sharedFamily(original, candidate)) score += 20;
     if (containsBytes(knowledge.relationshipIds(original, .substitutes), candidate.id.bytes)) score += 20;
@@ -433,16 +433,14 @@ fn similarity(original: training.Exercise, candidate: training.Exercise, role: R
 
 fn sharedFamily(left: training.Exercise, right: training.Exercise) bool {
     for (left.family_ids) |family| if (anyFamily(right, &.{family})) return true;
-    if (left.knowledge) |item| if (item.familyId) |family| {
-        if (right.knowledge) |other| if (other.familyId) |candidate|
-            return std.mem.eql(u8, family, candidate);
-        for (right.family_ids) |candidate| if (std.mem.eql(u8, family, candidate.bytes)) return true;
-    };
+    if (left.knowledge) |item| if (item.familyId) |family|
+        return anyFamily(right, &.{.{ .bytes = family }});
     return false;
 }
 
 fn sameMovement(a: training.Exercise, b: training.Exercise) bool {
     const patterns = knowledge.movementPatterns(a);
+    if (patterns.len == 0) return anyMovement(b, a.movement_tags);
     for (patterns) |pattern| if (knowledge.hasMovementPattern(b, pattern)) return true;
     return false;
 }
@@ -755,5 +753,20 @@ test "bounded selection orders eligible and excluded ties independently of catal
         try std.testing.expectEqual(1, result.rejected.len);
         try std.testing.expectEqualStrings("b", result.rejected[0].exercise.id.bytes);
         try std.testing.expectEqual(.excluded, result.rejected[0].reason);
+    }
+}
+
+test "substitute similarity needs positive evidence and respects legacy movement tags" {
+    const tag = try Id.parse("press");
+    const source = training.Exercise{ .id = try .parse("source"), .movement_tags = &.{tag}, .knowledge = .{} };
+    const other = training.Exercise{ .id = try .parse("a"), .knowledge = .{} };
+    const match = training.Exercise{ .id = try .parse("b"), .movement_tags = &.{tag} };
+    var candidates: [2]Candidate = undefined;
+    for ([_][3]training.Exercise{ .{ source, other, match }, .{ match, other, source } }) |catalog| {
+        const result = try findSubstitutes(.{ .exercise = source.id, .catalog = .{ .exercises = &catalog } }, &candidates, &.{});
+        try std.testing.expectEqualStrings("b", result.selected.?.exercise.id.bytes);
+        try std.testing.expectEqual(35, result.selected.?.score.substitution_similarity);
+        try std.testing.expectEqual(0, result.alternatives[0].score.substitution_similarity);
+        try std.testing.expect(!hasReason(&result.alternatives[0], .substitution_similarity));
     }
 }

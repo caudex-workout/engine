@@ -897,7 +897,13 @@ pub fn startWorkout(
     for (snapshot.start_receipts) |receipt| {
         if (!receipt.command.metadata.command_id.eql(command.metadata.command_id))
             continue;
-        if (!startCommandsEqual(receipt.command, command)) {
+        const original = receipt.accepted;
+        if (!startCommandsEqual(receipt.command, command) or
+            !original.command_id.eql(command.metadata.command_id) or
+            !original.workout.id.eql(command.workout_id) or
+            !scopesEqual(original.workout.scope, command.scope) or
+            !timestampsEqual(original.workout.started_at, command.started_at))
+        {
             return reject(
                 command.metadata.command_id,
                 issue_storage,
@@ -984,7 +990,7 @@ pub fn endWorkout(
             .severity = .@"error",
             .message = "The expected workout revision does not match.",
         });
-    if (ended_at.unixSeconds() < workout.started_at.unixSeconds())
+    if (ended_at.before(workout.started_at))
         return reject(metadata.command_id, issue_storage, .{
             .code = issue_codes.invalid_timestamp_order,
             .category = .validation,
@@ -1640,7 +1646,9 @@ pub fn readWorkout(
 /// Validates a historical correction against the supplied completed workout.
 /// Storage applies the replacement and returns a freshly loaded workout.
 pub fn validateCorrection(workout: Workout, command: CorrectSetCommand, issues: []Issue) DecisionError!CorrectionResult {
-    if (!validId(command.metadata.command_id) or !validId(command.scope.host_scope_key) or !validId(command.workout_id) or !validId(command.membership_id) or !validId(command.set_id))
+    if (!validId(command.metadata.command_id) or !validId(command.scope.host_scope_key) or
+        (command.scope.athlete_id != null and !validId(command.scope.athlete_id.?)) or
+        !validId(command.workout_id) or !validId(command.membership_id) or !validId(command.set_id))
         return correctionReject(command.metadata.command_id, issues, invalidIdIssue());
     if (!validTimestamp(command.metadata.occurred_at) or !validTimestamp(command.completed_at) or !validMetrics(command.actual_metrics))
         return correctionReject(command.metadata.command_id, issues, .{ .code = issue_codes.invalid_metric, .category = .validation, .severity = .@"error", .message = "A correction timestamp or metric is invalid." });
@@ -1734,7 +1742,7 @@ fn applySessionEdit(snapshot: LifecycleSnapshot, command: Command, storage: []Ex
         .ready => |value| value,
         .rejected => |result| return result,
     };
-    if (common.metadata.occurred_at.unixSeconds() < workout.started_at.unixSeconds())
+    if (common.metadata.occurred_at.before(workout.started_at))
         return reject(id, issues, .{ .code = issue_codes.invalid_timestamp_order, .category = .validation, .severity = .@"error", .message = "The command precedes the workout start." });
     switch (command) {
         .pause_workout => workout.status = .paused,

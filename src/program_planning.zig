@@ -211,16 +211,22 @@ pub fn validateDefinition(definition: ProgramDefinition, storage: []Issue) error
     if (definition.schema_version != schema_version or definition.id.len == 0 or definition.version == 0 or
         definition.configuration_fingerprint.len == 0)
         try issue(storage, &count, "program.definition.identity_invalid", "/definition", "Program identity, version, and fingerprint are required.");
-    if (definition.blocks.len == 0 or definition.blocks.len > max_blocks)
+    if (definition.blocks.len == 0 or definition.blocks.len > max_blocks) {
         try issue(storage, &count, "program.definition.blocks_invalid", "/definition/blocks", "A program requires a bounded non-empty block sequence.");
+        return storage[0..count];
+    }
     for (definition.blocks, 0..) |block, block_index| {
-        if (block.roles.len == 0 or block.roles.len > max_roles)
+        if (block.roles.len == 0 or block.roles.len > max_roles) {
             try issue(storage, &count, "program.block.roles_invalid", "/definition/blocks/roles", "Each block requires bounded session roles.");
+            return storage[0..count];
+        }
         for (definition.blocks[0..block_index]) |prior| if (std.mem.eql(u8, prior.id, block.id))
             try issue(storage, &count, "program.block.id_duplicate", "/definition/blocks/id", "Block IDs must be unique.");
         for (block.roles, 0..) |role, role_index| {
-            if (role.items.len > max_items_per_role)
+            if (role.items.len > max_items_per_role) {
                 try issue(storage, &count, "program.role.items_exceeded", "/definition/blocks/roles/items", "A session role exceeds the item limit.");
+                return storage[0..count];
+            }
             for (block.roles[0..role_index]) |prior| if (std.mem.eql(u8, prior.id, role.id))
                 try issue(storage, &count, "program.role.id_duplicate", "/definition/blocks/roles/id", "Session-role IDs must be unique within a block.");
             for (role.items, 0..) |item, item_index| {
@@ -259,6 +265,7 @@ pub fn resolvePlannedSession(
     var validation: [64]Issue = undefined;
     const issues = validateDefinition(definition, &validation) catch return error.OutputTooSmall;
     if (issues.len != 0) return error.InvalidDefinition;
+    if (instance.schema_version != schema_version or state.schema_version != schema_version) return error.InvalidCursor;
     if (!referenceEqual(instance.definition, definitionRef(definition)) or
         !referenceEqual(state.definition, instance.definition) or
         !std.mem.eql(u8, state.instance_id, instance.id)) return error.StateMismatch;
@@ -313,9 +320,15 @@ pub fn proposeAdvancement(
     planned: PlannedSessionIntent,
     completion: Completion,
 ) ResolveError!ProgramStateProposal {
-    if (!referenceEqual(state.definition, planned.definition) or !std.mem.eql(u8, state.instance_id, planned.instance_id))
+    var validation: [64]Issue = undefined;
+    if ((try validateDefinition(definition, &validation)).len != 0) return error.InvalidDefinition;
+    if (!referenceEqual(state.definition, definitionRef(definition)) or
+        !referenceEqual(state.definition, planned.definition) or
+        !std.mem.eql(u8, state.instance_id, planned.instance_id) or
+        !std.mem.eql(u8, state.instance_id, planned.occurrence.instance_id))
         return error.StateMismatch;
     if (state.block_index >= definition.blocks.len) return error.InvalidCursor;
+    if (state.complete or state.schema_version != schema_version) return error.InvalidCursor;
     const active_block = definition.blocks[state.block_index];
     const expected_role_id = roleAtCursor(active_block.schedule, state.session_cursor) orelse
         return error.InvalidCursor;
@@ -345,7 +358,7 @@ pub fn proposeAdvancement(
     next.block_completed_occurrences = std.math.add(u32, next.block_completed_occurrences, 1) catch return error.InvalidCursor;
     const block = active_block;
     const sequence_len = scheduleLength(block.schedule);
-    if (sequence_len == 0) return error.InvalidDefinition;
+    if (sequence_len == 0 or sequence_len > max_schedule_entries) return error.InvalidDefinition;
     next.session_cursor += 1;
     if (next.session_cursor >= sequence_len) {
         next.session_cursor = 0;
@@ -381,7 +394,11 @@ pub fn resolveSlotBasic(slot: SessionItem, catalog: training.ExerciseCatalog) ?[
     for (value.pool.exercise_ids) |allowed| for (catalog.exercises) |exercise| {
         if (std.mem.eql(u8, allowed, exercise.id.bytes) and matchesRequirements(exercise, value.requirements)) return exercise.id.bytes;
     };
-    for (catalog.exercises) |exercise| if (matchesRequirements(exercise, value.requirements)) return exercise.id.bytes;
+    if (value.pool.exercise_ids.len != 0 and value.pool.exercise_family_ids.len == 0) return null;
+    for (catalog.exercises) |exercise| {
+        if (value.pool.exercise_family_ids.len != 0 and !matchesFamily(exercise, value.pool.exercise_family_ids)) continue;
+        if (matchesRequirements(exercise, value.requirements)) return exercise.id.bytes;
+    }
     return null;
 }
 
@@ -418,13 +435,36 @@ fn matchesRequirements(exercise: training.Exercise, requirements: SlotRequiremen
     if (requirements.required_exercise_ids.len != 0) {
         for (requirements.required_exercise_ids) |id| if (std.mem.eql(u8, id, exercise.id.bytes)) break else {} else return false;
     }
-    var mismatch: [8]exercise_knowledge.Mismatch = undefined;
-    const query: exercise_knowledge.Query = .{
-        .muscle_id = if (requirements.target_muscle_ids.len != 0) primitives.Id.parse(requirements.target_muscle_ids[0]) catch return false else null,
-        .movement_pattern_id = if (requirements.movement_pattern_ids.len != 0) primitives.Id.parse(requirements.movement_pattern_ids[0]) catch return false else null,
-        .progression_requirement = requirements.progression_requirement,
-    };
-    return (exercise_knowledge.match(exercise, query, &mismatch) catch return false).matches;
+    if (requirements.exercise_family_ids.len != 0 and !matchesFamily(exercise, requirements.exercise_family_ids)) return false;
+    if (requirements.target_muscle_ids.len != 0) {
+        for (exercise.muscle_contributions) |muscle| {
+            if (containsId(requirements.target_muscle_ids, muscle.muscle_id.bytes)) break;
+        } else return false;
+    }
+    if (requirements.movement_pattern_ids.len != 0) {
+        for (requirements.movement_pattern_ids) |pattern| {
+            if (exercise_knowledge.hasMovementPattern(exercise, pattern)) break;
+        } else return false;
+    }
+    for (requirements.required_equipment_ids) |id| {
+        for (exercise.equipment_ids) |equipment| {
+            if (std.mem.eql(u8, equipment.bytes, id)) break;
+        } else {
+            const knowledge = exercise.knowledge orelse return false;
+            for (knowledge.equipmentRequirements) |entry| {
+                if (entry.requirement == .required and std.mem.eql(u8, entry.equipmentId, id)) break;
+            } else return false;
+        }
+    }
+    if (requirements.progression_requirement) |requirement|
+        return exercise_knowledge.progressionCompatibility(exercise, requirement) != .incompatible;
+    return true;
+}
+
+fn matchesFamily(exercise: training.Exercise, ids: []const []const u8) bool {
+    for (exercise.family_ids) |family| if (containsId(ids, family.bytes)) return true;
+    if (exercise.knowledge) |knowledge| if (knowledge.familyId) |id| return containsId(ids, id);
+    return false;
 }
 
 const Choice = struct { role_id: []const u8, scheduled_date: ?[]const u8, status: OccurrenceStatus, provenance: SchedulingProvenance };
@@ -465,6 +505,15 @@ fn sequenceChoice(ids: []const []const u8, state: ProgramState, date: ?[]const u
 }
 
 fn validateSchedule(block: Block, storage: []Issue, count: *usize) error{OutputTooSmall}!void {
+    const length = scheduleLength(block.schedule);
+    if (length == 0 and (block.schedule == .fixed_weekdays or block.schedule == .explicit_dates)) {
+        try issue(storage, count, "program.schedule.entries_invalid", "/definition/blocks/schedule", "A calendar schedule requires at least one entry.");
+        return;
+    }
+    if (length > max_schedule_entries or (block.schedule == .fixed_weekdays and length > 7)) {
+        try issue(storage, count, "program.schedule.entries_exceeded", "/definition/blocks/schedule", "The schedule exceeds the entry limit.");
+        return;
+    }
     const refs: []const []const u8 = switch (block.schedule) {
         .rotation => |v| v.role_ids,
         .frequency_targeted => |v| v.role_ids,
@@ -511,7 +560,7 @@ fn validateOrdering(role: SessionRole, item: SessionItem, storage: []Issue, coun
         try issue(storage, count, "program.ordering.reference_invalid", "/definition/blocks/roles/items/ordering/after", "Ordering references must identify a different item in the same role.");
 }
 
-fn scheduleLength(schedule: Schedule) u16 {
+fn scheduleLength(schedule: Schedule) usize {
     const len = switch (schedule) {
         .rotation => |v| v.role_ids.len,
         .frequency_targeted => |v| v.role_ids.len,
@@ -519,7 +568,7 @@ fn scheduleLength(schedule: Schedule) u16 {
         .fixed_weekdays => |v| v.entries.len,
         .explicit_dates => |v| v.entries.len,
     };
-    return @intCast(len);
+    return len;
 }
 fn roleAtCursor(schedule: Schedule, cursor: u16) ?[]const u8 {
     const index: usize = cursor;
@@ -597,6 +646,7 @@ pub fn proposeLifecycle(instance: ProgramInstance, requested: Lifecycle) ?Lifecy
 
 pub fn acceptLifecycle(instance: ProgramInstance, proposal: LifecycleProposal) ?ProgramInstance {
     if (instance.lifecycle != proposal.expected_lifecycle) return null;
+    _ = proposeLifecycle(instance, proposal.proposed_lifecycle) orelse return null;
     var accepted = instance;
     accepted.lifecycle = proposal.proposed_lifecycle;
     return accepted;
@@ -803,4 +853,59 @@ test "planned intent materializes mixed fixed and dynamic slots upstream of comp
     try std.testing.expectEqualStrings("bench-press", slots[0].exercise_id.bytes);
     try std.testing.expectEqualStrings("cable-row", slots[1].exercise_id.bytes);
     try std.testing.expectEqualStrings("pull-lane", slots[1].state_id.bytes);
+}
+
+test "advancement binds definition and occurrence to a live instance" {
+    const definition = presets.asynchronousUpperLower("original");
+    const instance: ProgramInstance = .{ .id = "run", .athlete_id = "athlete", .definition = definitionRef(definition), .lifecycle = .active };
+    var state = initialState(instance);
+    var buf: [256]u8 = undefined;
+    var plan = try resolvePlannedSession(&buf, definition, instance, state, null);
+    try std.testing.expectError(error.StateMismatch, proposeAdvancement(presets.asynchronousUpperLower("replacement"), state, plan, .completed));
+    plan.occurrence.instance_id = "other";
+    try std.testing.expectError(error.StateMismatch, proposeAdvancement(definition, state, plan, .completed));
+    plan.occurrence.instance_id = instance.id;
+    state.complete = true;
+    try std.testing.expectError(error.InvalidCursor, proposeAdvancement(definition, state, plan, .skipped));
+}
+
+test "lifecycle acceptance cannot resurrect terminal instances" {
+    var instance: ProgramInstance = .{ .id = "run", .athlete_id = "athlete", .definition = definitionRef(presets.asynchronousUpperLower("original")) };
+    for (std.enums.values(Lifecycle)) |from| {
+        instance.lifecycle = from;
+        for (std.enums.values(Lifecycle)) |to| {
+            const accepted = acceptLifecycle(instance, .{ .expected_lifecycle = from, .proposed_lifecycle = to, .explanation_code = "" });
+            try std.testing.expectEqual(proposeLifecycle(instance, to) != null, accepted != null);
+        }
+    }
+}
+
+test "basic selection cannot escape an explicit pool or ignore family and equipment requirements" {
+    const exercise = training.Exercise{ .id = try .parse("row"), .family_ids = &.{try .parse("pull")}, .equipment_ids = &.{try .parse("cable")} };
+    const catalog = training.ExerciseCatalog{ .exercises = &.{exercise} };
+    var item = SessionItem{ .slot = .{ .id = "slot", .pool = .{ .exercise_ids = &.{"missing"} } } };
+    try std.testing.expect(resolveSlotBasic(item, catalog) == null);
+    item.slot.pool = .{ .exercise_family_ids = &.{"pull"} };
+    item.slot.requirements.exercise_family_ids = &.{"push"};
+    try std.testing.expect(resolveSlotBasic(item, catalog) == null);
+    item.slot.requirements.exercise_family_ids = &.{"pull"};
+    item.slot.requirements.required_equipment_ids = &.{"rack"};
+    try std.testing.expect(resolveSlotBasic(item, catalog) == null);
+    item.slot.requirements.required_equipment_ids = &.{"cable"};
+    try std.testing.expectEqualStrings("row", resolveSlotBasic(item, catalog).?);
+}
+
+test "schedule length is bounded before entry traversal or cursor narrowing" {
+    var definition = presets.asynchronousUpperLower("bounded");
+    var block = definition.blocks[0];
+    definition.blocks = (&block)[0..1];
+    const ids = [_][]const u8{"upper-a"} ** (max_schedule_entries + 1);
+    var issues: [2]Issue = undefined;
+    for (max_schedule_entries - 1..max_schedule_entries + 2) |count| {
+        block.schedule = .{ .rotation = .{ .role_ids = ids[0..count] } };
+        const result = try validateDefinition(definition, &issues);
+        try std.testing.expectEqual(@as(usize, @intFromBool(count > max_schedule_entries)), result.len);
+    }
+    block.schedule = .{ .explicit_dates = .{ .entries = &.{} } };
+    try std.testing.expectEqual(1, (try validateDefinition(definition, &issues)).len);
 }

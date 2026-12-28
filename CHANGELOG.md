@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Reject inconsistent tracking receipts, invalid program transitions,
+  future workout evidence and incompatible exercise selections. Preserve
+  held loads and repetition targets and handle full-precision RPE and RIR.
+  Correct volume interval comparisons, duplicate workout handling and
+  recovery attribution for anonymous sets. Adaptive volume contributions
+  gain an optional `anonymous_set_index`. See the
+  [correctness ledger](docs/development/engine-correctness.md) for replay
+  and compatibility details.
+
 - Expose the existing Zig plateau policy through npm `reviewPlateaus` and
   the additive adaptive v1 operations `plateau_rows` and `plateau_review`.
   Progress shows comparable sessions and advisory options. The developer

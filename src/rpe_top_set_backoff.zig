@@ -360,7 +360,7 @@ pub fn evaluatePerformance(
             },
         } else try applyExertionPolicy(
             evidence.estimate,
-            if (evidence.effort.unit == .rir) try rpeFromRir(evidence.effort) else evidence.effort.value,
+            evidence.effort,
             config,
         );
         const formatted = adjustment.estimate.value.format(
@@ -438,12 +438,13 @@ fn analyzeCompletedTopSet(
         if (!std.mem.eql(u8, set.kind.bytes, "top") or set.status != .completed) {
             continue;
         }
-        const rpe_metric = optionalMetric(set.actual_metrics, "rpe");
-        const rir_metric = optionalMetric(set.actual_metrics, "rir");
+        const rpe_metric = try optionalMetric(set.actual_metrics, "rpe");
+        const rir_metric = try optionalMetric(set.actual_metrics, "rir");
         if (rpe_metric != null and rir_metric != null) return error.InvalidHistory;
         const effort = rpe_metric orelse rir_metric orelse return null;
         const load = try requiredMetric(set.actual_metrics, "load");
         if (load.unit != expected_unit) return error.IncompatibleUnit;
+        if (load.value.scale > primitives.Decimal.max_scale or load.value.mantissa < 0) return error.InvalidHistory;
         const repetitions = try integerRepetitions(set.actual_metrics);
         const effective_repetitions = if (rpe_metric) |measurement|
             try effectiveRepetitionsFromRpe(repetitions, measurement)
@@ -466,20 +467,27 @@ const PolicyAdjustment = struct {
 
 fn applyExertionPolicy(
     observed_estimate: primitives.Measurement,
-    actual_rpe: primitives.Decimal,
+    effort: primitives.Measurement,
     config: Config,
 ) RecommendationError!PolicyAdjustment {
+    // At full decimal precision even RPE 10 exceeds an i64 mantissa.
+    // Keep validated comparisons and derived values wide until output.
+    const scale = primitives.Decimal.max_scale;
+    const observed = scaledMantissa(effort.value, scale);
+    const actual_rpe = if (effort.unit == .rir) 10 * powerOfTen(scale) - observed else observed;
     const target = primitives.Decimal.parse(config.targetRpe) catch
         return error.InvalidConfig;
     const tolerance = primitives.Decimal.parse(config.exertionPolicy.tolerance) catch
         return error.InvalidConfig;
-    const upper = try decimalAdd(target, tolerance);
-    const lower = try decimalSubtract(target, tolerance);
+    const center = scaledMantissa(target, scale);
+    const margin = scaledMantissa(tolerance, scale);
+    const upper = center + margin;
+    const lower = center - margin;
     const adjustment = primitives.Decimal.parse(
         config.exertionPolicy.estimateAdjustmentPercentage,
     ) catch return error.InvalidConfig;
 
-    if (compareDecimal(actual_rpe, upper) == .gt) {
+    if (actual_rpe > upper) {
         return switch (config.exertionPolicy.onOvershoot) {
             .hold => heldAdjustment(observed_estimate, "overshoot"),
             .decrease_estimate => .{
@@ -493,7 +501,7 @@ fn applyExertionPolicy(
             },
         };
     }
-    if (compareDecimal(actual_rpe, lower) == .lt) {
+    if (actual_rpe < lower) {
         return switch (config.exertionPolicy.onUndershoot) {
             .hold => heldAdjustment(observed_estimate, "undershoot"),
             .increase_estimate => .{
@@ -543,10 +551,14 @@ fn heldAdjustment(
     };
 }
 
+// The sum of a u16 repetition count and up to nine reserve reps
+// at scale 18 fits i128, but can exceed Decimal's wire mantissa.
+const EffectiveRepetitions = struct { mantissa: i128, scale: u8 };
+
 fn effectiveRepetitionsFromRpe(
     repetitions: u16,
     measurement: primitives.Measurement,
-) RecommendationError!primitives.Decimal {
+) RecommendationError!EffectiveRepetitions {
     if (measurement.value.scale > primitives.Decimal.max_scale or measurement.unit != .rpe or
         !decimalBetween(measurement.value, 1, 10))
     {
@@ -555,28 +567,13 @@ fn effectiveRepetitionsFromRpe(
     const scale_factor = powerOfTen(measurement.value.scale);
     const value = (@as(i128, repetitions) + 10) * scale_factor -
         measurement.value.mantissa;
-    if (value < 0 or value > std.math.maxInt(i64)) return error.InvalidHistory;
-    return .{ .mantissa = @intCast(value), .scale = measurement.value.scale };
-}
-
-fn rpeFromRir(
-    measurement: primitives.Measurement,
-) RecommendationError!primitives.Decimal {
-    if (measurement.value.scale > primitives.Decimal.max_scale or measurement.unit != .rir or
-        !decimalBetween(measurement.value, 0, 9))
-    {
-        return error.InvalidHistory;
-    }
-    const factor = powerOfTen(measurement.value.scale);
-    const result = 10 * factor - measurement.value.mantissa;
-    if (result < 0 or result > std.math.maxInt(i64)) return error.InvalidHistory;
-    return .{ .mantissa = @intCast(result), .scale = measurement.value.scale };
+    return .{ .mantissa = value, .scale = measurement.value.scale };
 }
 
 fn effectiveRepetitionsFromRir(
     repetitions: u16,
     measurement: primitives.Measurement,
-) RecommendationError!primitives.Decimal {
+) RecommendationError!EffectiveRepetitions {
     if (measurement.value.scale > primitives.Decimal.max_scale or measurement.unit != .rir or
         !decimalBetween(measurement.value, 0, 9))
     {
@@ -585,13 +582,12 @@ fn effectiveRepetitionsFromRir(
     const scale_factor = powerOfTen(measurement.value.scale);
     const value = @as(i128, repetitions) * scale_factor +
         measurement.value.mantissa;
-    if (value < 0 or value > std.math.maxInt(i64)) return error.InvalidHistory;
-    return .{ .mantissa = @intCast(value), .scale = measurement.value.scale };
+    return .{ .mantissa = value, .scale = measurement.value.scale };
 }
 
 fn estimateOneRepMax(
     load: primitives.Measurement,
-    effective_repetitions: primitives.Decimal,
+    effective_repetitions: EffectiveRepetitions,
 ) RecommendationError!primitives.Measurement {
     const load_scaled = try rescaleToThree(load.value);
     const scale_factor = powerOfTen(effective_repetitions.scale);
@@ -739,17 +735,20 @@ fn requiredMetric(
     metrics: []const training.Metric,
     code: []const u8,
 ) RecommendationError!primitives.Measurement {
-    return optionalMetric(metrics, code) orelse error.InvalidHistory;
+    return (try optionalMetric(metrics, code)) orelse error.InvalidHistory;
 }
 
 fn optionalMetric(
     metrics: []const training.Metric,
     code: []const u8,
-) ?primitives.Measurement {
+) RecommendationError!?primitives.Measurement {
+    var result: ?primitives.Measurement = null;
     for (metrics) |metric| {
-        if (std.mem.eql(u8, metric.code.bytes, code)) return metric.value;
+        if (!std.mem.eql(u8, metric.code.bytes, code)) continue;
+        if (result != null) return error.InvalidHistory;
+        result = metric.value;
     }
-    return null;
+    return result;
 }
 
 fn integerRepetitions(metrics: []const training.Metric) RecommendationError!u16 {
@@ -774,39 +773,8 @@ fn decimalBetween(value: primitives.Decimal, min: i64, max: i64) bool {
         value.mantissa <= @as(i128, max) * factor;
 }
 
-fn decimalAdd(
-    left: primitives.Decimal,
-    right: primitives.Decimal,
-) RecommendationError!primitives.Decimal {
-    const scale = @max(left.scale, right.scale);
-    const left_value = try checkedScaledMantissa(left, scale);
-    const right_value = try checkedScaledMantissa(right, scale);
-    const result, const overflow = @addWithOverflow(left_value, right_value);
-    if (overflow != 0 or
-        result < std.math.minInt(i64) or result > std.math.maxInt(i64))
-    {
-        return error.Overflow;
-    }
-    return .{ .mantissa = @intCast(result), .scale = scale };
-}
-
-fn decimalSubtract(
-    left: primitives.Decimal,
-    right: primitives.Decimal,
-) RecommendationError!primitives.Decimal {
-    const scale = @max(left.scale, right.scale);
-    const left_value = try checkedScaledMantissa(left, scale);
-    const right_value = try checkedScaledMantissa(right, scale);
-    const result, const overflow = @subWithOverflow(left_value, right_value);
-    if (overflow != 0 or
-        result < std.math.minInt(i64) or result > std.math.maxInt(i64))
-    {
-        return error.Overflow;
-    }
-    return .{ .mantissa = @intCast(result), .scale = scale };
-}
-
 fn rescaleToThree(value: primitives.Decimal) RecommendationError!i128 {
+    if (value.scale > primitives.Decimal.max_scale) return error.InvalidConfig;
     if (value.scale == 3) return value.mantissa;
     if (value.scale < 3) return try checkedScaledMantissa(value, 3);
     const divisor = powerOfTen(value.scale - 3);
@@ -1563,4 +1531,42 @@ test "a suspect estimated maximum stays observable without replacing the accepte
     try std.testing.expectEqualStrings(guard.code, result.exercises[0].policy_explanation.code);
     try expectDecimal("1233.333", result.exercises[0].observed_estimated_one_rep_max.value);
     try std.testing.expectEqualStrings("250", result.next_state.data.exercises[0].estimatedOneRepMax.amount);
+}
+
+test "a second RIR value is contradictory even when no RPE is present" {
+    var history: TestTopSetHistory = undefined;
+    try history.init("rir", try .parse("2"), .lb, true);
+    try std.testing.expectError(error.InvalidHistory, recommendTopSet(validConfig(), null, history.history(), history.exercise[0].exercise_id));
+}
+
+test "a completed top set requires a valid non-negative decimal load" {
+    var history: TestTopSetHistory = undefined;
+    try history.init("rpe", try .parse("8"), .lb, false);
+    for ([_]primitives.Decimal{ .{ .mantissa = -1, .scale = 5 }, .{ .mantissa = 1, .scale = 19 }, .{ .mantissa = 1, .scale = 255 } }) |bad| {
+        history.metrics[0].value.value = bad;
+        try std.testing.expectError(error.InvalidHistory, recommendTopSet(validConfig(), null, history.history(), history.exercise[0].exercise_id));
+    }
+}
+
+test "decimal padding does not change Epley evidence, RIR conversion or tolerance" {
+    var config = validConfig();
+    config.targetRpe = "9.000000000000000000";
+    config.exertionPolicy.tolerance = "1";
+    for ([_][]const u8{ "rpe", "rir" }, [_][]const u8{ "10", "0.000000000000000000" }) |code, effort| {
+        var history: TestTopSetHistory = undefined;
+        try history.init(code, try .parse(effort), .lb, false);
+        history.metrics[0].value.value = try .parse("150");
+        history.metrics[1].value.value = try .parse("10");
+        var states: [1]ExerciseState = undefined;
+        var evaluations: [1]ExerciseEvaluation = undefined;
+        var amounts: [32]u8 = undefined;
+        const result = try evaluatePerformance(config, null, &history.workout[0], .{
+            .state_exercises = &states,
+            .exercise_evaluations = &evaluations,
+            .estimate_amounts = &amounts,
+        });
+        try std.testing.expectEqualStrings("held", result.outcome);
+        // Ten reps at zero reserve add one third of 150.
+        try expectDecimal("200.000", result.exercises[0].proposed_estimated_one_rep_max.value);
+    }
 }

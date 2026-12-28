@@ -21,6 +21,11 @@ Schema version 1 rejects unknown versions. The JSON schemas are under
 
 ## Determinism and ownership
 
+A start replay must agree with its receipt on command ID, workout ID, scope
+and start timestamp. An inconsistent receipt produces a conflict. End and
+session-edit ordering compares the full UTC instant, including fractional
+seconds. A correction with an empty supplied athlete ID is invalid.
+
 Snapshots contain workouts, start-command replay receipts, and the explicit
 active/archived exercise-catalog projection needed to validate membership
 changes. IDs, timestamps,

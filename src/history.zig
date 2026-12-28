@@ -105,9 +105,10 @@ fn performanceComesBefore(
     left: ExercisePerformance,
     right: ExercisePerformance,
 ) bool {
-    const left_seconds = left.workout.completed_at.unixSeconds();
-    const right_seconds = right.workout.completed_at.unixSeconds();
-    if (left_seconds != right_seconds) return left_seconds > right_seconds;
+    const a = left.workout.completed_at;
+    const b = right.workout.completed_at;
+    if (b.before(a)) return true;
+    if (a.before(b)) return false;
     return std.mem.order(u8, left.workout.id.bytes, right.workout.id.bytes) == .lt;
 }
 
@@ -118,7 +119,7 @@ pub fn recency(
 ) SummaryError!Recency {
     const completed_seconds = completed_at.unixSeconds();
     const as_of_seconds = as_of.unixSeconds();
-    if (completed_seconds > as_of_seconds) return error.FuturePerformance;
+    if (as_of.before(completed_at)) return error.FuturePerformance;
     return .{ .elapsed_seconds = @intCast(as_of_seconds - completed_seconds) };
 }
 
@@ -460,4 +461,17 @@ test "Epley estimate identifies formula and rounds deterministically" {
 
 test {
     _ = analytics;
+}
+
+test "fractional ordering precedes the workout ID tie-break across offsets" {
+    var history: TestHistory = undefined;
+    try history.init();
+    history.workouts[0].id = try .parse("z");
+    history.workouts[0].completed_at = try .parse("2026-07-24T07:00:00.11-04:00");
+    history.workouts[1].completed_at = try .parse("2026-07-24T11:00:00.1Z");
+    try std.testing.expectError(error.FuturePerformance, recency(history.workouts[0].completed_at, history.workouts[1].completed_at));
+    for (0..2) |_| {
+        try std.testing.expectEqualStrings("z", lastCompletedExercise(history.snapshot(), history.exercise_id).?.workout.id.bytes);
+        std.mem.swap(training.CompletedWorkout, &history.workouts[0], &history.workouts[1]);
+    }
 }

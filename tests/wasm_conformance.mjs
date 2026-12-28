@@ -105,7 +105,7 @@ function execute() {
   return fingerprint;
 }
 
-function executeDocument(document) {
+function executeDocument(document, expectedStatus = 7) {
   const bytes = new TextEncoder().encode(JSON.stringify(document));
   const inputPointer = exports.caudex_wasm_alloc(bytes.length);
   if (!inputPointer) throw new Error("WASM planning-request allocation failed");
@@ -120,7 +120,15 @@ function executeDocument(document) {
       0,
       requiredPointer,
     );
-    if (sizingStatus !== 7) throw new Error(`WASM planning sizing failed with status ${sizingStatus}`);
+    if (sizingStatus !== expectedStatus) {
+      throw new Error(`WASM ${document.operation} expected ${expectedStatus}, got ${sizingStatus}`);
+    }
+    if (expectedStatus !== 7) {
+      if (new DataView(exports.memory.buffer).getUint32(requiredPointer, true) !== 0) {
+        throw new Error("rejected request advertised a result");
+      }
+      return;
+    }
     const resultLength = new DataView(exports.memory.buffer).getUint32(requiredPointer, true);
     const resultPointer = exports.caudex_wasm_alloc(resultLength);
     if (!resultPointer) throw new Error("WASM planning-result allocation failed");
@@ -151,7 +159,52 @@ try {
   if (first !== second || first !== expectedFingerprint) {
     throw new Error(`fingerprint mismatch: ${first} / ${second}`);
   }
-  const planning = executeDocument({
+  const baseline = JSON.parse(new TextDecoder().decode(request));
+  const rpe = JSON.parse(await readFile(new URL("../fixtures/requests/evaluation.json", import.meta.url)));
+  for (const methodology of [rpe.methodology, baseline.payload.methodology]) {
+    for (const withProfile of [false, true]) {
+      const current = structuredClone(baseline);
+      const payload = current.payload;
+      payload.methodology = methodology;
+      delete payload.methodologyState;
+      if (!withProfile) delete payload.athleteProfile;
+      const context = payload.trainingContext;
+      const exercise = payload.catalog[0].id;
+      payload.asOf = payload.history.workouts[0].completedAt;
+      const accepted = executeDocument(current);
+      if (Boolean(accepted.recommendation.resolvedTrainingContext) !== withProfile) {
+        throw new Error("resolution invented or dropped athlete identity");
+      }
+      payload.asOf = "2026-07-22T09:40:00-04:00";
+      executeDocument(current);
+      payload.history.workouts[0].completedAt = "2026-07-22T13:40:00.001Z";
+      executeDocument(current, 3);
+      payload.asOf = "2026-07-22T13:39:59Z";
+      executeDocument(current, 3);
+      payload.asOf = "invalid";
+      executeDocument(current, 3);
+      payload.asOf = baseline.payload.asOf;
+      context.requiredExerciseIds = ["absent-exercise"];
+      executeDocument(current, 3);
+      delete context.requiredExerciseIds;
+      context.excludedExerciseIds = [exercise];
+      executeDocument(current, 3);
+      delete context.excludedExerciseIds;
+      context.restrictions = [{ id: "blocked", targetKind: "exercise", targetId: exercise }];
+      executeDocument(current, 3);
+      delete context.restrictions;
+      context.equipment.removals = ["dumbbell"];
+      executeDocument(current, 3);
+      delete context.equipment.removals;
+      executeDocument(current);
+      payload.catalog[0].knowledge = {
+        schemaVersion: 1, loadingMode: "duration",
+        progressionCapabilities: { externalLoad: false, repetitions: false, duration: true },
+      };
+      executeDocument(current, 3);
+    }
+  }
+  const validation = {
     schemaVersion: 1,
     operation: "validateProgramDefinition",
     payload: {
@@ -171,7 +224,21 @@ try {
         }],
       },
     },
+  };
+  const planning = executeDocument(validation);
+  const { definition } = validation.payload;
+  const saved = executeDocument({
+    schemaVersion: 1, operation: "instantiateProgram",
+    payload: { schemaVersion: 1, definition, instanceId: "instance", athleteId: "athlete", lifecycle: "active", configuration: {} },
   });
+  const payload = { schemaVersion: 1, definition, instance: saved.instance, state: saved.state };
+  const intent = executeDocument({ schemaVersion: 1, operation: "resolvePlannedSession", payload });
+  const advance = { schemaVersion: 1, operation: "proposeProgramAdvancement", payload: { ...payload, intent, status: "completed" } };
+  if (!executeDocument(advance).nextState.completed) throw new Error("one-session program did not finish");
+  for (const lifecycle of ["paused", "abandoned", "completed"]) {
+    saved.instance.lifecycle = lifecycle;
+    executeDocument(advance, 3);
+  }
   if (!planning.valid || planning.issues.length !== 0) {
     throw new Error("WASM program-definition validation was not deterministic");
   }

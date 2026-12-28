@@ -160,14 +160,14 @@ fn score(e: *Evidence, set: training.CompletedSet, request: Request) Reason {
 }
 
 fn project(result: *Projection, set: training.CompletedSet) Reason {
+    const kind = set.kind.bytes;
+    if (!eq(u8, kind, "working") and !eq(u8, kind, "top") and !eq(u8, kind, "backoff") and
+        !eq(u8, kind, "amrap") and !eq(u8, kind, "test")) return .unsupported_kind;
     switch (set.status) {
         .failed => return .failed,
         .skipped => return .skipped,
         else => {},
     }
-    const kind = set.kind.bytes;
-    if (!eq(u8, kind, "working") and !eq(u8, kind, "top") and !eq(u8, kind, "backoff") and
-        !eq(u8, kind, "amrap") and !eq(u8, kind, "test")) return .unsupported_kind;
     var load: ?u32 = null;
     var reps: ?u32 = null;
     var rir: ?u32 = null;
@@ -208,7 +208,7 @@ fn base(request: Request, source: []const u8, exercise: ?[]const u8, time: train
         .exercise_id = exercise,
         .age_days = days,
         .transferred = transfer,
-        .reason = if (!transfer and !eq(u8, id, request.exercise_id.bytes)) .unrelated else if (!allowed) .incompatible_load else if (age < 0) .future else if (days > 180) .expired else .included,
+        .reason = if (!transfer and !eq(u8, id, request.exercise_id.bytes)) .unrelated else if (!allowed) .incompatible_load else if (request.as_of.before(time)) .future else if (days > 180) .expired else .included,
     };
 }
 
@@ -221,7 +221,7 @@ fn collect(arena: std.mem.Allocator, r: Request, allowed: bool) ![]Evidence {
         if ((try seen.getOrPut(arena, w.id.bytes)).found_existing) return error.DuplicateWorkout;
         const time = try training.Timestamp.parse(w.completed_at.bytes);
         const start = try training.Timestamp.parse(w.started_at.bytes);
-        if (start.unixSeconds() > time.unixSeconds()) return error.InvalidWorkoutTime;
+        if (time.before(start)) return error.InvalidWorkoutTime;
         if (w.exercises.len > max_evidence - entries) return error.TooManyEntries;
         entries += w.exercises.len;
         var best: ?usize = null;

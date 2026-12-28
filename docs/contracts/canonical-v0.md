@@ -21,7 +21,10 @@ The authoritative representations are:
   use JSON decimal strings. JSON numbers are reserved for inherently integral
   counts, indexes, limits, and schema versions.
 - Timestamps are explicit RFC 3339 strings. The engine never supplies an
-  implicit current time.
+  implicit current time. The Zig `Timestamp.before` comparison uses UTC instants
+  including fractional seconds. Recommendation and evaluation reject a
+  workout completed before its start or after the request cutoff. Policies
+  that explicitly define whole-second observation windows retain that unit.
 - Methodology configuration and state data are versioned, methodology-owned
   JSON objects. Shared code treats their contents as opaque.
 - Unknown fields are rejected by the v0 schemas. Version negotiation is based

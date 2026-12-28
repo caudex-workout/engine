@@ -277,3 +277,42 @@ test "capability refuses percentage-incompatible targets even with conventional 
     try expect(result.e1rm_grams == null and result.reference_load == null and result.calibration == null);
     for (result.evidence) |e| try equal(.incompatible_load, e.reason);
 }
+
+test "unsupported failed warmups do not revoke a reference from eligible work" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const warmup = workout("10", &.{.{ .kind = .{ .bytes = "warmup" }, .status = .failed, .actual_metrics = &.{} }});
+    var r = request(&.{ sessions[2], warmup, sessions[0], sessions[1] });
+    r.accept_reference = true;
+    const result = try c.estimate(arena.allocator(), r);
+    try equal(.high, result.confidence);
+    try equal(.unsupported_kind, result.evidence[1].reason);
+    try std.testing.expectEqualStrings("120", result.reference_load.?.amount);
+}
+
+test "capability agrees with rational Epley across effort encodings and mass units" {
+    for (1..13) |n| {
+        for (0..@min(5, 13 - n)) |reserve| {
+            const effective = n + reserve;
+            // A 30 kg load adds exactly 1 kg per effective rep except for a single.
+            const expected: u32 = @intCast(if (effective == 1) 30000 else 30000 + effective * 1000);
+            const count = metric("repetitions", @intCast(n), .count);
+            const direct = working(&.{ metric("load", 30, .kg), count, metric("rir", @intCast(reserve), .rir) });
+            const alternate = working(&.{ metric("rpe", @intCast(10 - reserve), .rpe), count, metric("load", 30000, .g) });
+            try equal(expected, c.setEstimate(catalog.exercises[0], direct).?);
+            try equal(expected, c.setEstimate(catalog.exercises[0], alternate).?);
+        }
+    }
+}
+
+test "capability checks fractional ordering before computing whole-day age" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var session = sessions[0];
+    session.completed_at = try .parse("2026-03-11T10:00:00.001+01:00");
+    const result = try c.estimate(arena.allocator(), request(&.{session}));
+    try equal(.future, result.evidence[0].reason);
+    try expect(result.e1rm_grams == null);
+    session.started_at = try .parse("2026-03-11T09:00:00.002Z");
+    try std.testing.expectError(error.InvalidWorkoutTime, c.estimate(arena.allocator(), request(&.{session})));
+}

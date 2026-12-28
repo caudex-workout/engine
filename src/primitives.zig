@@ -321,6 +321,21 @@ pub const Timestamp = struct {
         return parseSeconds(self.bytes) orelse @panic("invalidated Timestamp");
     }
 
+    /// Compare UTC instants without truncating fractional seconds.
+    pub fn before(self: Timestamp, other: Timestamp) bool {
+        const a = self.unixSeconds();
+        const b = other.unixSeconds();
+        if (a != b) return a < b;
+        return std.mem.lessThan(u8, self.fraction(), other.fraction());
+    }
+
+    fn fraction(self: Timestamp) []const u8 {
+        if (self.bytes[19] != '.') return "";
+        var end: usize = 20;
+        while (std.ascii.isDigit(self.bytes[end])) end += 1;
+        return std.mem.trimEnd(u8, self.bytes[20..end], "0");
+    }
+
     fn parseSeconds(bytes: []const u8) ?i64 {
         if (bytes.len < 20 or bytes.len > 64) return null;
         if (bytes[4] != '-' or bytes[7] != '-' or bytes[10] != 'T' or

@@ -81,7 +81,10 @@ The authoritative schema is
   action. Regression subtracts `regressionAmount`, never below zero, resets
   repetitions to the range minimum, and applies configured rounding.
 - Rounding is applied to initial, advanced, and regressed loads. Held loads are
-  preserved exactly.
+  preserved exactly. If the quantum prevents a change in the intended
+  direction, hold the previous load and repetition target with `equipment_held`.
+- When history supplies the repetition target because state is absent, a
+  target outside the resolved rep range returns `InvalidHistory`.
 - An explicit positive session working-set cap may reduce `workingSets`. The
   recommendation returns `sets.reduced.available_time`; the methodology never
   silently applies a cap.
@@ -116,7 +119,7 @@ rounding rules as recommendation to a host-supplied completed workout.
 | `load.regressed.partial_completion` | Partial completion followed a configured regression policy. |
 | `load.held.failed_completion` | Failed completion followed a configured hold policy. |
 | `load.regressed.failed_completion` | Failed completion followed a configured regression policy. |
-| `load.held.equipment_limit` | A finite inventory prevented a change in the intended direction. Keep the repetition target. |
+| `load.held.equipment_limit` | A rounding quantum or finite inventory prevented a change in the intended direction. Keep the repetition target. |
 | `load.held.insufficient_successful_sets` | Completed evidence did not meet the configured successful-set threshold. |
 | `sets.reduced.available_time` | An explicit session set cap reduced the working-set prescription. |
 | `history.insufficient_evidence` | No compatible completed performance was available for progression. |

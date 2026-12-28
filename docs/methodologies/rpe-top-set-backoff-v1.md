@@ -60,7 +60,8 @@ The recommendation selects an estimated 1RM in this order:
 2. The matching exercise's estimated 1RM from methodology state.
 3. `initialEstimatedOneRepMax` from configuration.
 
-History evidence must contain a positive integer `repetitions` metric and
+History evidence must contain a single non-negative decimal `load`, a
+single positive integer `repetitions` metric and
 exactly one `rpe` or `rir` metric. RPE is valid from 1 through 10; RIR is valid
 from 0 through 9. The two scales are equivalent under `RPE = 10 - RIR`.
 Conflicting or out-of-range evidence is rejected. A history load using a

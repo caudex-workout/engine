@@ -460,6 +460,12 @@ export function proposeProgramAdvancement(input: {
   nextStrategyState?: ProgramStrategyState;
 }): ProgramStateProposal {
   assertSnapshots(input.definition, input.instance, input.state);
+  if (input.state.completed || input.instance.lifecycle !== "active") {
+    throw new TypeError("Advancement requires an active, unfinished program.");
+  }
+  if (!input.intent.occurrenceId || (input.status !== "completed" && input.status !== "skipped")) {
+    throw new TypeError("Advancement requires an occurrence and a completion or skip.");
+  }
   if (input.intent.instanceId !== input.instance.id || input.intent.planningStateRevision !== input.state.revision) {
     throw new TypeError("Planned session intent does not match the supplied program state revision.");
   }
@@ -527,6 +533,17 @@ export function acceptProgramAdvancement(
   current: ProgramState,
   proposal: ProgramStateProposal,
 ): ProgramState {
+  if (current.completed || !Number.isSafeInteger(current.revision) || current.revision < 0 ||
+      !Number.isSafeInteger(proposal.nextState.revision)) {
+    throw new TypeError("Advancement requires an unfinished program and safe revisions.");
+  }
+  const { status } = proposal.occurrence;
+  if ((status !== "completed" && status !== "skipped") || !proposal.occurrence.occurrenceId ||
+      !Number.isSafeInteger(current.completedOccurrenceCount) || current.completedOccurrenceCount < 0 ||
+      !Number.isSafeInteger(proposal.nextState.completedOccurrenceCount) ||
+      proposal.nextState.completedOccurrenceCount !== current.completedOccurrenceCount + (status === "completed" ? 1 : 0)) {
+    throw new TypeError("Program completion count does not match the occurrence.");
+  }
   if (proposal.instanceId !== current.instanceId || proposal.expectedRevision !== current.revision) {
     throw new TypeError("Program state proposal does not match the current instance revision.");
   }

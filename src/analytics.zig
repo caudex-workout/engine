@@ -172,8 +172,9 @@ fn collect(arena: std.mem.Allocator, r: Request) ![]Row {
     for (r.history.workouts) |w| {
         _ = try t.Id.parse(w.id.bytes);
         if ((try seen.getOrPut(arena, w.id.bytes)).found_existing) return error.DuplicateWorkout;
-        const seconds = (try t.Timestamp.parse(w.completed_at.bytes)).unixSeconds();
-        if ((try t.Timestamp.parse(w.started_at.bytes)).unixSeconds() > seconds)
+        const end = try t.Timestamp.parse(w.completed_at.bytes);
+        const seconds = end.unixSeconds();
+        if (end.before(try t.Timestamp.parse(w.started_at.bytes)))
             return error.InvalidWorkoutTime;
         if (w.exercises.len > max_entries - exercises) return error.TooManyEntries;
         exercises += w.exercises.len;

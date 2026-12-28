@@ -61,7 +61,8 @@ with no claim of physiological accuracy or statistical coverage.
   exercise/set indices, or its observation ID with null indices.
 - Multiply direct weights by four. Multiply by four through age 14 days, two
   through 42, one through 180. Use whole elapsed days from workout completion
-  or observation time at second precision. Future and expired rows have zero
+  or observation time at second precision. Compare full timestamps, including
+  fractions, for workout ordering and future evidence. Future and expired rows have zero
   weight. Keep the highest weight per workout, breaking ties by input order.
   Hosts should omit profile estimates derived from the same workouts.
 - With at least three candidates, reject values outside 80–120% of the median
@@ -71,7 +72,8 @@ with no claim of physiological accuracy or statistical coverage.
   age yields unknown trend. The newest contributor older than 42 days is stale.
 - Moderate confidence requires two direct completed workouts with effort
   within 42 days, spread at most 10% of the mean and no eligible failure or
-  outlier. High requires three, one within 14 days, and spread at most 5%.
+  outlier. Failed sets of unsupported kinds, such as warmups, do not count
+  as eligible failures. High requires three, one within 14 days, and spread at most 5%.
   Otherwise confidence is low. Expand the mean by 5%, 10% or 20% respectively
   for high, moderate or low, encompass retained extremes, invert the same
   rep formula and round the target endpoints outward.

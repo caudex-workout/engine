@@ -491,10 +491,27 @@ pub fn recommendExerciseWithConstraints(
     constraints: RecommendationConstraints,
 ) RecommendationError!Recommendation {
     const input = try prepare(config, state, history, exercise_id);
-    var recommendation = try requested(input, try input.evidence(input.state_load));
+    const prior = try input.evidence(input.state_load);
+    var recommendation = try requested(input, prior);
     switch (recommendation.decision) {
-        .initial, .state_without_history, .suspect_actual_held, .load_advanced, .partial_regressed, .failure_regressed => {
+        .initial, .load_advanced, .partial_regressed, .failure_regressed => {
             recommendation.load = try roundLoad(recommendation.load, input.resolved.rounding);
+            if (prior) |evidence| {
+                if (holdBlockedChange(&recommendation, evidence)) {
+                    recommendation.load = evidence.load;
+                    recommendation.explanation.summary = "Rounding blocked the intended load change. The repetition target was retained.";
+                }
+            }
+        },
+        .state_without_history, .suspect_actual_held => {
+            // Keep the established quantum precision when it represents the
+            // exact state value. A hold must never move an accepted load.
+            const rounded = roundLoad(recommendation.load, input.resolved.rounding) catch |err| switch (err) {
+                error.Overflow => if (input.state_entry != null) recommendation.load else return err,
+                else => return err,
+            };
+            if (input.state_entry == null or decimalEqual(rounded.value, recommendation.load.value))
+                recommendation.load = rounded;
         },
         else => {},
     }
@@ -542,19 +559,24 @@ pub fn recommendExerciseWithEquipment(
     var decision = try constraint.resolve(prescription.load);
     prescription.load = decision.solution.effective;
     if (prior) |evidence| {
-        const blocked = switch (prescription.decision) {
-            .load_advanced => !decimalGreaterThan(prescription.load.value, evidence.load.value),
-            .partial_regressed, .failure_regressed => !decimalGreaterThan(evidence.load.value, prescription.load.value),
-            else => false,
-        };
-        if (blocked) {
-            if (decision.reason != .ceiling) decision.reason = .progress_blocked;
-            prescription.decision = .equipment_held;
-            prescription.explanation = explanationFor(.equipment_held);
-            prescription.repetitions = evidence.target_repetitions;
-        }
+        if (holdBlockedChange(&prescription, evidence) and decision.reason != .ceiling)
+            decision.reason = .progress_blocked;
     }
     return .{ .prescription = prescription, .decision = decision };
+}
+
+fn holdBlockedChange(prescription: *Recommendation, evidence: PriorPerformance) bool {
+    const blocked = switch (prescription.decision) {
+        .load_advanced => !decimalGreaterThan(prescription.load.value, evidence.load.value),
+        .partial_regressed, .failure_regressed => !decimalGreaterThan(evidence.load.value, prescription.load.value),
+        else => false,
+    };
+    if (blocked) {
+        prescription.decision = .equipment_held;
+        prescription.explanation = explanationFor(.equipment_held);
+        prescription.repetitions = evidence.target_repetitions;
+    }
+    return blocked;
 }
 
 const Prepared = struct {
@@ -766,6 +788,8 @@ fn analyzePerformance(
         resolved.repRange.min,
         resolved.advancementCriteria.minimumRepetitions,
     );
+
+    if (target < resolved.repRange.min or target > resolved.repRange.max) return error.InvalidHistory;
 
     for (completed_exercise.sets) |set| {
         if (!std.mem.eql(u8, set.kind.bytes, "working") or
@@ -1684,4 +1708,43 @@ test "configuration accepts inclusive set and advancement bounds but requires po
     var issues = diagnostics.IssueWriter.init(&storage);
     try validateConfig(config, &issues);
     try std.testing.expectEqual(1, issues.items().len);
+}
+
+test "history alone cannot put a target outside the resolved rep range into state" {
+    var performance: TestPerformance = undefined;
+    for ([_]u16{ 0, 1, 7, 13, 65535 }) |target| {
+        try performance.init(.completed, 45, 8, target, .lb);
+        try std.testing.expectError(error.InvalidHistory, recommendExercise(validConfig(&.{}), null, performance.history(), try .parse("squat")));
+    }
+}
+
+test "a quantum that blocks a load change preserves both load and repetitions" {
+    var config = validConfig(&.{});
+    config.loadIncrement.amount = "1";
+    config.failurePolicy.regressionAmount.amount = "1";
+    config.rounding.quantum.amount = "5";
+    var performance: TestPerformance = undefined;
+    for ([_]u16{ 11, 12 }) |reps| {
+        try performance.init(.completed, 45, reps, 12, .lb);
+        const result = try recommendExercise(config, null, performance.history(), try .parse("squat"));
+        try std.testing.expectEqual(.equipment_held, result.decision);
+        try std.testing.expect(std.mem.startsWith(u8, result.explanation.summary, "Rounding"));
+        try std.testing.expectEqual(12, result.repetitions);
+        try std.testing.expect(decimalEqual(result.load.value, try .parse("45")));
+    }
+}
+
+test "absent or suspect history cannot round off-grid accepted loads" {
+    const state = State{ .schemaVersion = 1, .data = .{ .exercises = &.{.{
+        .exerciseId = "squat",
+        .load = .{ .amount = "47", .unit = "lb" },
+        .targetRepetitions = 10,
+    }} } };
+    var performance: TestPerformance = undefined;
+    try performance.init(.completed, 47, 101, 10, .lb);
+    for ([_]training.HistorySnapshot{ .{}, performance.history() }) |snapshot| {
+        const result = try recommendExercise(validConfig(&.{}), state, snapshot, try .parse("squat"));
+        try std.testing.expect(decimalEqual(result.load.value, try .parse("47")));
+        try std.testing.expectEqual(10, result.repetitions);
+    }
 }

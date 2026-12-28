@@ -169,3 +169,50 @@ test "adaptive volume rejects malformed requests before producing caller output"
 test {
     _ = @import("trace_test.zig");
 }
+
+test "profile-free fixed sessions enforce program exclusions only on selected slots" {
+    var runtime: ?*c.Runtime = null;
+    try std.testing.expectEqual(c.Status.ok, c.caudex_runtime_create(&runtime));
+    defer c.caudex_runtime_destroy(runtime);
+    for ([_][]const u8{ "row", "press", "row" }) |excluded| {
+        const request = try std.json.Stringify.valueAlloc(std.testing.allocator, .{
+            .schemaVersion = 1,
+            .operation = "recommendProgram",
+            .payload = .{
+                .schemaVersion = 1,
+                .asOf = "2026-08-10T12:00:00Z",
+                .catalog = .{ .{ .id = "press" }, .{ .id = "row" } },
+                .program = .{
+                    .strategy = .{ .id = "caudex.fixed-session", .configVersion = 1, .config = struct {}{} },
+                    .trainingContext = .{ .excludedExerciseIds = .{excluded} },
+                    .exercises = .{.{
+                        .slotId = "primary",
+                        .exerciseId = "press",
+                        .progression = .{
+                            .stateId = "press-state",
+                            .methodology = .{
+                                .id = "caudex.rpe-top-set-backoff",
+                                .configVersion = 1,
+                                .config = .{
+                                    .initialEstimatedOneRepMax = .{ .amount = "100", .unit = "kg" },
+                                    .topSetRepetitions = 5,
+                                    .targetRpe = "8",
+                                    .backoff = .{ .calculation = "percentage_of_top_set", .percentage = "90", .repetitions = 8, .setCount = 1 },
+                                    .rounding = .{ .mode = "nearest", .quantum = .{ .amount = "1", .unit = "kg" } },
+                                    .exertionPolicy = .{ .tolerance = "0.5", .onOvershoot = "decrease_estimate", .onUndershoot = "increase_estimate", .estimateAdjustmentPercentage = "2.5" },
+                                    .estimationFormula = "epley",
+                                },
+                            },
+                        },
+                    }},
+                },
+            },
+        }, .{});
+        defer std.testing.allocator.free(request);
+        var required: usize = 1;
+        const status = c.caudex_runtime_execute(runtime, request.ptr, request.len, null, 0, &required);
+        const blocked = std.mem.eql(u8, excluded, "press");
+        try std.testing.expectEqual(if (blocked) c.Status.invalid_request else c.Status.insufficient_output, status);
+        try std.testing.expectEqual(blocked, required == 0);
+    }
+}

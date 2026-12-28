@@ -231,7 +231,7 @@ fn evaluateLocal(allocator: std.mem.Allocator, inputs: Inputs, muscle_id: primit
         const remaining = linearRemaining(initial, age, inputs.policy.local_recovery_seconds);
         deficit = @min(@as(u64, readiness_units), deficit + remaining);
         completed_count += 1;
-        if (last_exposure == null or source.at.unixSeconds() > last_exposure.?.unixSeconds())
+        if (last_exposure == null or last_exposure.?.before(source.at))
             last_exposure = source.at;
         try appendFactor(&factors, allocator, .{
             .code = .recent_completed_training,
@@ -444,6 +444,25 @@ fn evaluateSystemic(allocator: std.mem.Allocator, inputs: Inputs) EvaluateError!
 const Source = struct { at: primitives.Timestamp, set: *const training.CompletedSet };
 
 fn findContributionSource(history: training.HistorySnapshot, contribution: volume.Contribution) ?Source {
+    if (contribution.anonymous_set_index) |ordinal| {
+        if (contribution.set_id != null) return null;
+        for (history.workouts) |workout| {
+            if (!workout.id.eql(contribution.workout_id)) continue;
+            var remaining: usize = ordinal;
+            for (workout.exercises) |exercise| {
+                if (remaining >= exercise.sets.len) {
+                    remaining -= exercise.sets.len;
+                    continue;
+                }
+                const set = &exercise.sets[remaining];
+                if (set.id != null or !exercise.exercise_id.eql(contribution.exercise_id)) return null;
+                return .{ .at = set.completed_at orelse workout.completed_at, .set = set };
+            }
+            return null;
+        }
+        return null;
+    }
+    var found: ?Source = null;
     for (history.workouts) |workout| {
         if (!workout.id.eql(contribution.workout_id)) continue;
         for (workout.exercises) |exercise| {
@@ -452,11 +471,13 @@ fn findContributionSource(history: training.HistorySnapshot, contribution: volum
                 if (contribution.set_id) |id| {
                     if (set.id == null or !set.id.?.eql(id)) continue;
                 } else if (set.id != null) continue;
-                return .{ .at = set.completed_at orelse workout.completed_at, .set = set };
+                // Older snapshots without an ordinal are usable only when unambiguous.
+                if (found != null) return null;
+                found = .{ .at = set.completed_at orelse workout.completed_at, .set = set };
             }
         }
     }
-    return null;
+    return found;
 }
 
 const Multiplier = struct { multiplier: u64, known: bool };
@@ -579,7 +600,7 @@ fn status(score: ?u32) Status {
 fn evidenceAge(as_of: primitives.Timestamp, at: primitives.Timestamp) EvaluateError!u64 {
     const observed = primitives.Timestamp.parse(at.bytes) catch return error.InvalidObservation;
     const difference = as_of.unixSeconds() - observed.unixSeconds();
-    if (difference < 0) return error.FutureEvidence;
+    if (as_of.before(observed)) return error.FutureEvidence;
     return @intCast(difference);
 }
 
@@ -595,6 +616,11 @@ fn validate(inputs: Inputs) EvaluateError!void {
         inputs.policy.systemic_recovery_seconds == 0 or inputs.policy.local_capacity_credit == 0 or
         inputs.policy.systemic_set_cost == 0 or inputs.policy.systemic_set_cost > readiness_units)
         return error.InvalidPolicy;
+    if (inputs.volume_state.muscles.len > volume.max_muscles or
+        inputs.volume_state.contributions.len > volume.max_contributions) return error.TooMuchHistory;
+    for (inputs.volume_state.contributions) |entry| {
+        if (entry.credit > volume.max_credit_per_muscle_per_set) return error.InvalidObservation;
+    }
     if (inputs.observations.len > max_observations or inputs.conditioning.len > max_observations)
         return error.TooManyObservations;
     _ = primitives.Timestamp.parse(inputs.as_of.bytes) catch return error.InvalidObservation;
@@ -841,4 +867,45 @@ test "conditioning evidence is versioned, bounded, and unique per workout" {
 test "malformed borrowed evidence is rejected before age arithmetic" {
     const now = try primitives.Timestamp.parse("2026-08-23T12:00:00Z");
     try std.testing.expectError(error.InvalidObservation, evidenceAge(now, .{ .bytes = "" }));
+}
+
+test "anonymous working sets retain their own effort and time after an excluded warmup" {
+    const muscle = try primitives.Id.parse("chest");
+    const bench = training.Exercise{ .id = try .parse("bench"), .muscle_contributions = &.{.{ .muscle_id = muscle, .role = .primary }} };
+    const catalog = training.ExerciseCatalog{ .exercises = &.{bench} };
+    const now = try primitives.Timestamp.parse("2026-08-01T11:00:00Z");
+    const earlier = try primitives.Timestamp.parse("2026-08-01T10:00:00Z");
+    const effort = training.Metric{ .code = try .parse("rpe"), .value = .{ .unit = .rpe, .value = try .parse("10") } };
+    var sets = [_]training.CompletedSet{
+        .{ .kind = try .parse("warmup"), .actual_metrics = &.{}, .completed_at = earlier, .status = .completed },
+        .{ .kind = try .parse("working"), .actual_metrics = &.{}, .completed_at = earlier, .status = .completed },
+        .{ .kind = try .parse("working"), .actual_metrics = &.{effort}, .status = .completed },
+    };
+    const history = training.HistorySnapshot{ .workouts = &.{.{
+        .id = try .parse("w"),
+        .started_at = earlier,
+        .completed_at = now,
+        .exercises = &.{ .{ .exercise_id = bench.id, .sets = sets[0..2] }, .{ .exercise_id = bench.id, .sets = sets[2..] } },
+    }} };
+    for (0..2) |_| {
+        var credited = try volume.calculate(std.testing.allocator, .{ .catalog = catalog, .history = history });
+        defer credited.deinit();
+        var result = try evaluate(std.testing.allocator, .{ .as_of = now, .history = history, .catalog = catalog, .volume_state = credited.state });
+        defer result.deinit();
+        var invalid = credited.state;
+        var forged = invalid.contributions[0];
+        forged.credit = 20_000_000_000_000;
+        invalid.contributions = (&forged)[0..1];
+        try std.testing.expectError(error.InvalidObservation, evaluate(std.testing.allocator, .{
+            .as_of = now,
+            .history = history,
+            .catalog = catalog,
+            .volume_state = invalid,
+        }));
+        const local = result.state.find(muscle).?;
+        try std.testing.expectEqual(2_250_000, local.recent_training_stress);
+        try std.testing.expectEqualStrings(now.bytes, local.last_meaningful_exposure.?.bytes);
+        sets[1].id = try .parse("first");
+        sets[2].id = try .parse("second");
+    }
 }

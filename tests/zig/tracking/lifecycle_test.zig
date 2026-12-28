@@ -726,6 +726,10 @@ test "historical corrections require the exact completed workout revision" {
     const valid = try tracking.validateCorrection(history, correction, &issues);
     try std.testing.expect(valid == .accepted);
     try std.testing.expectEqual(@as(u64, 6), valid.accepted.workout.revision);
+    var invalid_scope = correction;
+    invalid_scope.scope.athlete_id = .{ .bytes = "" };
+    const invalid = try tracking.validateCorrection(history, invalid_scope, &issues);
+    try std.testing.expectEqualStrings(tracking.issue_codes.invalid_identifier, invalid.rejected.issues[0].code);
     for ([_]u64{ 4, 6 }) |mismatch| {
         correction.expected_revision = mismatch;
         const result = try tracking.validateCorrection(history, correction, &issues);
@@ -735,4 +739,45 @@ test "historical corrections require the exact completed workout revision" {
             result.rejected.issues[0].code,
         );
     }
+}
+
+test "start replay rejects a receipt pointing at another athlete or workout" {
+    var issues: [1]tracking.Issue = undefined;
+    const original = (try tracking.startWorkout(.{}, command, &issues)).accepted;
+    var receipt: tracking.StartReceipt = .{ .command = command, .accepted = original };
+    const snapshot: tracking.LifecycleSnapshot = .{ .start_receipts = (&receipt)[0..1] };
+    receipt.accepted.workout.scope.athlete_id = .{ .bytes = "another-athlete" };
+    try expectRejectedCode(try tracking.startWorkout(snapshot, command, &issues), tracking.issue_codes.command_payload_conflict);
+    receipt.accepted = original;
+    receipt.accepted.workout.id = .{ .bytes = "another-workout" };
+    try expectRejectedCode(try tracking.startWorkout(snapshot, command, &issues), tracking.issue_codes.command_payload_conflict);
+}
+
+test "fractional lifecycle ordering survives offset changes and rejected edits" {
+    var issues: [1]tracking.Issue = undefined;
+    var start = command;
+    start.started_at = .{ .bytes = "2026-07-26T12:00:00.10000000000000000001Z" };
+    const active = (try tracking.startWorkout(.{}, start, &issues)).accepted.workout;
+    const snapshot: tracking.LifecycleSnapshot = .{ .workouts = &.{active} };
+    var edit: tracking.SessionCommand = .{
+        .metadata = .{ .command_id = .{ .bytes = "pause" }, .occurred_at = .{ .bytes = "2026-07-26T13:00:00.1+01:00" } },
+        .scope = scope,
+        .workout_id = active.id,
+        .expected_revision = 1,
+    };
+    try expectRejectedCode(try tracking.applyCommand(snapshot, .{ .pause_workout = edit }, &.{}, &.{}, &issues), tracking.issue_codes.invalid_timestamp_order);
+    try expectRejectedCode(try tracking.endWorkout(snapshot, .{ .complete = .{
+        .metadata = edit.metadata,
+        .scope = scope,
+        .workout_id = active.id,
+        .expected_revision = 1,
+        .completed_at = edit.metadata.occurred_at,
+    } }, &issues), tracking.issue_codes.invalid_timestamp_order);
+    edit.metadata.occurred_at = .{ .bytes = "2026-07-26T13:00:00.100000000000000000010+01:00" };
+    const paused = (try tracking.applyCommand(snapshot, .{ .pause_workout = edit }, &.{}, &.{}, &issues)).accepted.workout;
+    try std.testing.expectEqual(tracking.WorkoutStatus.paused, paused.status);
+    try std.testing.expectEqual(2, paused.revision);
+    edit.expected_revision = 2;
+    edit.metadata.occurred_at = .{ .bytes = "2026-07-26T12:00:00Z" };
+    try expectRejectedCode(try tracking.applyCommand(.{ .workouts = &.{paused} }, .{ .abandon_workout = edit }, &.{}, &.{}, &issues), tracking.issue_codes.invalid_timestamp_order);
 }

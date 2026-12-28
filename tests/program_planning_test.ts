@@ -108,6 +108,16 @@ const firstProposal = proposeProgramAdvancement({
   status: "completed",
 });
 assert(instantiated.state.revision === 0, "proposing does not mutate accepted state");
+for (const lifecycle of ["paused", "completed", "abandoned"] as const) {
+  expectError(() => proposeProgramAdvancement({
+    definition, ...instantiated, instance: { ...instantiated.instance, lifecycle },
+    intent: firstIntent, status: "completed",
+  }), TypeError);
+}
+expectError(() => acceptProgramAdvancement({ ...instantiated.state, completed: true }, firstProposal), TypeError);
+expectError(() => acceptProgramAdvancement(instantiated.state, {
+  ...firstProposal, occurrence: { ...firstProposal.occurrence, status: "skipped" },
+}), TypeError);
 const afterFirst = acceptProgramAdvancement(instantiated.state, firstProposal);
 assert(afterFirst.revision === 1 && afterFirst.sessionCursor === 1 && afterFirst.completedOccurrenceCount === 1, "acceptance advances exactly one occurrence");
 expectError(() => acceptProgramAdvancement(afterFirst, firstProposal), TypeError);

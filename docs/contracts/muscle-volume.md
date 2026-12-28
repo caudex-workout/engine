@@ -29,6 +29,18 @@ events has explicitly recorded two events.
 
 ## Inputs and replay
 
+Window bounds compare RFC 3339 instants including offsets and fractional
+seconds. Each contributing workout ID may appear once per phase. A second
+contributing copy within a phase returns `InvalidContribution`. Supply the
+accepted correction in place of its predecessor.
+
+For completed sets without IDs, `anonymous_set_index` is the zero-based
+position among all sets in the workout, including skipped sets, warmups
+and repeated exercise entries. This optional field is part of the Zig and
+adaptive v1 contribution. Keep the same raw order for recovery replay.
+Older snapshots without the index can resolve only unique matches. Recompute
+ambiguous snapshots from accepted history before evaluating recovery.
+
 `volume.calculate` accepts an exercise catalog, canonical completed history,
 an explicit prescribed-workout snapshot, resolved targets, an explicit scope,
 and a credit policy. Prescription is a separate input because completed

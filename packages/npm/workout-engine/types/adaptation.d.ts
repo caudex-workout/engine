@@ -1532,6 +1532,7 @@ export interface AdaptiveVolumeContribution {
   workout_id: AdaptivePrimitivesId;
   exercise_id: AdaptivePrimitivesId;
   set_id: AdaptivePrimitivesId | null;
+  anonymous_set_index?: number | null;
   role: AdaptiveTrainingMuscleRole;
   credit: number;
 }

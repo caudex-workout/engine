@@ -485,11 +485,11 @@ pub fn acceptAdvancement(
     current: ProgramState,
     proposal: ProgramStateProposal,
 ) ?ProgramState {
-    if (current.revision != proposal.expected_revision) return null;
+    if (current.complete or current.schema_version != schema_version or current.revision != proposal.expected_revision) return null;
     const expected_next_revision = std.math.add(u64, current.revision, 1) catch
         return null;
     return switch (proposal.outcome) {
-        .advance => |next| if (next.revision == expected_next_revision and
+        .advance => |next| if (next.schema_version == schema_version and next.revision == expected_next_revision and
             next.instance_id.eql(current.instance_id) and
             definition.referencesEqual(next.definition, current.definition))
             next
@@ -535,6 +535,7 @@ pub fn acceptLifecycle(
     proposal: LifecycleProposal,
 ) ?ProgramInstance {
     if (instance.lifecycle != proposal.expected_lifecycle) return null;
+    _ = proposeLifecycle(instance, proposal.proposed_lifecycle) orelse return null;
     var accepted = instance;
     accepted.lifecycle = proposal.proposed_lifecycle;
     return accepted;
@@ -781,5 +782,9 @@ test "advancement and lifecycle changes remain explicit proposals" {
 
     try std.testing.expectEqual(@as(u64, 1), accepted.revision);
     try std.testing.expect(accepted.complete);
+    var terminal = state;
+    terminal.complete = true;
+    try std.testing.expect(acceptAdvancement(terminal, proposal) == null);
+    try std.testing.expect(acceptLifecycle(active, .{ .expected_lifecycle = .active, .proposed_lifecycle = .created, .explanation_code = "" }) == null);
     try std.testing.expect(acceptAdvancement(accepted, proposal) == null);
 }

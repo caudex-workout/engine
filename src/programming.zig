@@ -421,7 +421,8 @@ fn validateRequest(request: RecommendationRequest) Error!void {
     const as_of = primitives.Timestamp.parse(request.as_of.bytes) catch return error.InvalidProgressionConfig;
     for (request.history.workouts) |workout| {
         const completed = primitives.Timestamp.parse(workout.completed_at.bytes) catch return error.InvalidProgressionConfig;
-        if (completed.unixSeconds() > as_of.unixSeconds()) return error.InvalidProgressionConfig;
+        const started = primitives.Timestamp.parse(workout.started_at.bytes) catch return error.InvalidProgressionConfig;
+        if (completed.before(started) or as_of.before(completed)) return error.InvalidProgressionConfig;
     }
     for (request.slots, 0..) |slot, index| {
         for (request.slots[0..index]) |prior| {

@@ -52,7 +52,7 @@ pub fn observe(arena: std.mem.Allocator, input: ObservationRequest) !Observed {
     for (input.history.workouts, 0..) |workout, index| {
         const start = training.Timestamp.parse(workout.started_at.bytes) catch return error.InvalidSnapshot;
         const end = training.Timestamp.parse(workout.completed_at.bytes) catch return error.InvalidSnapshot;
-        if (start.unixSeconds() > end.unixSeconds() or end.unixSeconds() > as_of.unixSeconds()) return error.InvalidSnapshot;
+        if (end.before(start) or as_of.before(end)) return error.InvalidSnapshot;
         for (input.history.workouts[0..index]) |prior| if (prior.id.eql(workout.id)) return error.DuplicateWorkout;
     }
     for (input.prescribed, 0..) |workout, index| {

@@ -233,9 +233,8 @@ fn validId(id: Id) bool {
     return true;
 }
 
-fn instant(at: Timestamp) Error!i64 {
-    _ = Timestamp.parse(at.bytes) catch return error.InvalidEvidence;
-    return at.unixSeconds();
+fn instant(at: Timestamp) Error!Timestamp {
+    return Timestamp.parse(at.bytes) catch error.InvalidEvidence;
 }
 
 fn checkTarget(t: volume.Target) Error!void {
@@ -364,7 +363,7 @@ fn reports(input: Inputs, index: usize, mask: *u16) Error!Signals {
             (f.recovery_timing == .still_sore and f.timing != .before_next))
             return error.InvalidEvidence;
         const collected = try instant(f.observed_at);
-        if (collected < try instant(e.completed_at) or collected > try instant(input.as_of))
+        if (collected.before(e.completed_at) or input.as_of.before(collected))
             return error.InvalidEvidence;
         for (input.exposures[0..index]) |prior|
             for (prior.feedback) |old| if (old.id.eql(f.id)) return error.InvalidEvidence;
@@ -440,7 +439,7 @@ pub fn project(input: Inputs) Error!Evidence {
     var target = input.target;
     const consumed = if (input.state) |s| blk: {
         target = try effectiveTarget(input.instance_id, input.target, s, input.window);
-        if (try instant(s.evaluated_at) > now) return error.InvalidState;
+        if (now.before(try instant(s.evaluated_at))) return error.InvalidState;
         if (!equal(s.config, input.config) or !equal(s.source, input.source)) return error.InvalidState;
         break :blk s.consumed_through;
     } else 0;
@@ -448,7 +447,7 @@ pub fn project(input: Inputs) Error!Evidence {
     for (input.exposures, 0..) |e, i| {
         if (e.feedback.len > max_feedback_per_exposure) return error.TooMuchEvidence;
         if (!validId(e.workout_id) or (e.occurrence_id != null and !validId(e.occurrence_id.?)) or
-            e.sequence == 0 or e.window > input.window or try instant(e.completed_at) > now or
+            e.sequence == 0 or e.window > input.window or now.before(try instant(e.completed_at)) or
             !e.volume.muscle_id.eql(input.target.muscle_id) or
             e.volume.prescribed_credit > volume.max_state_credit or
             e.volume.completed_credit > volume.max_state_credit or
@@ -465,7 +464,7 @@ pub fn project(input: Inputs) Error!Evidence {
         if (e.volume.last_exposure) |at| _ = try instant(at);
         for (input.exposures[0..i]) |prev| {
             if (prev.workout_id.eql(e.workout_id) or prev.sequence >= e.sequence or
-                prev.window > e.window or try instant(prev.completed_at) > try instant(e.completed_at))
+                prev.window > e.window or e.completed_at.before(prev.completed_at))
                 return error.InvalidEvidence;
         }
         var mask: u16 = 0;
@@ -1002,4 +1001,15 @@ test "plateau volume review accepts only a fresh decrease" {
     input.state = try report.acceptVolume(input, proposal);
     try std.testing.expectEqual(2 * unit, input.state.?.target.preferred_minimum.?);
     try std.testing.expectError(error.StaleProposal, report.acceptVolume(input, proposal));
+}
+
+test "feedback cannot cross either bound within the same second" {
+    var fixture: Fixture = .{};
+    var input = fixture.inputs();
+    fixture.feedback[0].observed_at = try .parse("2026-10-25T12:00:00.0001Z");
+    try std.testing.expectError(error.InvalidEvidence, evaluate(input));
+    input.as_of = fixture.feedback[0].observed_at;
+    _ = try evaluate(input);
+    fixture.exposures[1].completed_at = input.as_of;
+    try std.testing.expectError(error.InvalidEvidence, evaluate(input));
 }

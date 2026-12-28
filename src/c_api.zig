@@ -914,6 +914,8 @@ fn executeProgramAdvancement(
         request.value.instance,
         request.value.state,
     );
+    if ((try translateProgramInstance(request.value.instance)).lifecycle != .active or
+        request.value.intent.schemaVersion != program_planning.schema_version) return error.InvalidRequest;
     if (request.value.intent.planningStateRevision != request.value.state.revision or
         !std.mem.eql(u8, request.value.intent.instanceId, request.value.instance.id) or
         !canonicalDefinitionReferencesEqual(
@@ -1794,6 +1796,26 @@ fn validateLegacyGoals(
     }
 }
 
+fn resolveRecommendationContext(
+    allocator: std.mem.Allocator,
+    profile: ?canonical.AthleteProfile,
+    program: canonical.ProgramTrainingContext,
+    session: canonical.TrainingContext,
+) ExecuteError!athlete_profile.OwnedResolved {
+    // Session constraints apply even without a persistent profile. Keep the
+    // empty base internal so no synthetic identity enters the wire snapshot.
+    return athlete_profile.resolve(
+        allocator,
+        if (profile) |value| try translateAthleteProfile(allocator, value) else .{ .id = "anonymous" },
+        try translateProgramContext(allocator, program),
+        try translateTrainingContext(allocator, session),
+        .{},
+    ) catch |err| switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.InvalidRequest,
+    };
+}
+
 fn executeRecommendation(
     runtime: *Runtime,
     input: []const u8,
@@ -1821,24 +1843,15 @@ fn executeRecommendation(
             out,
         );
     }
-    var resolved_context: ?athlete_profile.OwnedResolved = null;
-    defer if (resolved_context) |*owned| owned.deinit();
-    if (document.value.athleteProfile) |profile| {
-        resolved_context = athlete_profile.resolve(
-            runtime.allocator(),
-            try translateAthleteProfile(arena.allocator(), profile),
-            .{},
-            try translateTrainingContext(arena.allocator(), document.value.trainingContext),
-            .{},
-        ) catch return error.InvalidRequest;
-    }
-    const effective_equipment = if (resolved_context) |owned| owned.value.available_equipment_ids else document.value.trainingContext.equipment.override orelse document.value.trainingContext.equipment.additions;
-    const request = try translateRequest(arena.allocator(), document.value, effective_equipment, if (resolved_context) |owned| owned.value else null);
+    var resolved = try resolveRecommendationContext(arena.allocator(), document.value.athleteProfile, .{}, document.value.trainingContext);
+    defer resolved.deinit();
+    const request = try translateRequest(arena.allocator(), document.value, resolved.value);
+    try validateSelectedCatalog(request.catalog, resolved.value);
     var engine_output: engine.Output = .{};
     var result = try engine.recommendSession(request, &engine_output);
-    if (resolved_context) |owned| {
+    if (document.value.athleteProfile != null) {
         if (result.recommendation) |*recommendation| {
-            recommendation.resolvedTrainingContext = try resolvedToCanonical(arena.allocator(), owned.value);
+            recommendation.resolvedTrainingContext = try resolvedToCanonical(arena.allocator(), resolved.value);
         }
     }
     var input_fingerprint: [64]u8 = undefined;
@@ -1876,17 +1889,8 @@ fn executeRpeRecommendation(
     source: canonical.RecommendationRequest,
     out: *OwnedBuffer,
 ) ExecuteError!void {
-    var resolved_context: ?athlete_profile.OwnedResolved = null;
-    defer if (resolved_context) |*owned| owned.deinit();
-    if (source.athleteProfile) |profile| {
-        resolved_context = athlete_profile.resolve(
-            runtime.allocator(),
-            try translateAthleteProfile(allocator, profile),
-            .{},
-            try translateTrainingContext(allocator, source.trainingContext),
-            .{},
-        ) catch return error.InvalidRequest;
-    }
+    var resolved = try resolveRecommendationContext(allocator, source.athleteProfile, .{}, source.trainingContext);
+    defer resolved.deinit();
     if (source.methodology.configVersion != rpe_top_set_backoff.config_version) {
         return error.UnsupportedVersion;
     }
@@ -1902,11 +1906,18 @@ fn executeRpeRecommendation(
     const catalog = try translateCatalog(allocator, source.catalog);
     const history = try translateHistory(allocator, source.history);
     const exercise = catalog.exercises[0];
-    const available = try translateIds(
-        allocator,
-        if (resolved_context) |owned| owned.value.available_equipment_ids else source.trainingContext.equipment.override orelse source.trainingContext.equipment.additions,
-    );
+    var issues: [64]training.ValidationIssue = undefined;
+    const validation = training.validate(catalog, history, &issues) catch return error.OutputLimitReached;
+    if (validation.len != 0) return error.InvalidRequest;
+    const as_of = primitives.Timestamp.parse(source.asOf) catch return error.InvalidRequest;
+    for (history.workouts) |workout| {
+        if (workout.completed_at.before(workout.started_at) or as_of.before(workout.completed_at)) return error.InvalidRequest;
+    }
+    try validateSelectedCatalog(catalog, resolved.value);
+    const available = try translateIds(allocator, resolved.value.available_equipment_ids);
     if (!caudex.exercise_knowledge.requiredEquipmentSatisfied(exercise, available)) return error.InvalidRequest;
+    const method = programming.Method{ .rpe_top_set_backoff = .{ .config = config, .state = state } };
+    if (method.compatibility(exercise) == .incompatible) return error.InvalidRequest;
     const top = rpe_top_set_backoff.recommendTopSet(
         config,
         state,
@@ -2014,7 +2025,7 @@ fn executeRpeRecommendation(
     result_hash.update(backoff.explanation.code);
     finishHex(&result_hash, &result_fingerprint);
     const wire = RpeWireResult{
-        .recommendation = .{ .exercises = &exercises, .resolvedTrainingContext = if (resolved_context) |owned| try resolvedToCanonical(allocator, owned.value) else null },
+        .recommendation = .{ .exercises = &exercises, .resolvedTrainingContext = if (source.athleteProfile != null) try resolvedToCanonical(allocator, resolved.value) else null },
         .explanations = &explanations,
         .warnings = warnings,
         .metadata = .{
@@ -2051,17 +2062,8 @@ fn executeProgramRecommendation(runtime: *Runtime, input: []const u8, out: *Owne
     var arena = std.heap.ArenaAllocator.init(runtime.allocator());
     defer arena.deinit();
     const allocator = arena.allocator();
-    var resolved_context: ?athlete_profile.OwnedResolved = null;
-    defer if (resolved_context) |*owned| owned.deinit();
-    if (source.athleteProfile) |profile| {
-        resolved_context = athlete_profile.resolve(
-            runtime.allocator(),
-            try translateAthleteProfile(allocator, profile),
-            try translateProgramContext(allocator, source.program.trainingContext),
-            try translateTrainingContext(allocator, source.trainingContext),
-            .{},
-        ) catch return error.InvalidRequest;
-    }
+    var resolved = try resolveRecommendationContext(allocator, source.athleteProfile, source.program.trainingContext, source.trainingContext);
+    defer resolved.deinit();
     const slots = allocator.alloc(programming.ExerciseSlot, source.program.exercises.len) catch return error.OutOfMemory;
     for (source.program.exercises, slots) |slot, *translated| {
         translated.* = .{
@@ -2072,21 +2074,18 @@ fn executeProgramRecommendation(runtime: *Runtime, input: []const u8, out: *Owne
         };
     }
     const translated_catalog = try translateCatalog(allocator, source.catalog);
-    if (resolved_context) |owned| try validateResolvedProgramContext(translated_catalog, slots, owned.value);
+    try validateResolvedProgramContext(translated_catalog, slots, resolved.value);
     var recommendation = programming.recommendFixedSession(runtime.allocator(), .{
         .as_of = primitives.Timestamp.parse(source.asOf) catch return error.InvalidRequest,
         .catalog = translated_catalog,
         .history = try translateHistory(allocator, source.history),
-        .available_equipment_ids = if (resolved_context) |owned|
-            try translateIds(allocator, owned.value.available_equipment_ids)
-        else
-            try translateIds(allocator, source.trainingContext.equipment.override orelse source.trainingContext.equipment.additions),
+        .available_equipment_ids = try translateIds(allocator, resolved.value.available_equipment_ids),
         .slots = slots,
         .program_state = if (source.program.state) |state| .{ .schema_version = state.schemaVersion, .data = state.data } else null,
     }) catch |err| return mapProgrammingError(err);
     defer recommendation.deinit();
-    if (resolved_context) |owned| {
-        const resolved_wire = try resolvedToCanonical(allocator, owned.value);
+    if (source.athleteProfile != null) {
+        const resolved_wire = try resolvedToCanonical(allocator, resolved.value);
         if (recommendation.recommendation.programming) |*programming_metadata| {
             programming_metadata.resolvedTrainingContext = resolved_wire;
         }
@@ -2119,15 +2118,28 @@ fn validateResolvedProgramContext(catalog: training.ExerciseCatalog, slots: []co
     }
     for (slots) |slot| {
         const exercise = catalog.find(slot.exercise_id) orelse return error.InvalidRequest;
-        for (context.excluded_exercises) |excluded| if (std.mem.eql(u8, excluded.exercise_id, slot.exercise_id.bytes)) return error.InvalidRequest;
-        for (context.restrictions) |restriction| switch (restriction.value.target_kind) {
-            .exercise => if (std.mem.eql(u8, restriction.value.target_id, slot.exercise_id.bytes)) return error.InvalidRequest,
-            .movement_pattern => if (caudex.exercise_knowledge.hasMovementPattern(exercise.*, restriction.value.target_id)) return error.InvalidRequest,
-            .restriction_tag => if (caudex.exercise_knowledge.hasRestriction(exercise.*, restriction.value.target_id)) return error.InvalidRequest,
-            .equipment => if (exerciseUsesEquipment(exercise.*, restriction.value.target_id)) return error.InvalidRequest,
-            .exercise_family => if (exercise.knowledge) |knowledge| if (knowledge.familyId) |family| if (std.mem.eql(u8, family, restriction.value.target_id)) return error.InvalidRequest,
-        };
+        try validateSelectedExercise(exercise, context);
     }
+}
+
+// Both single-methodology operations prescribe every catalog exercise.
+fn validateSelectedCatalog(catalog: training.ExerciseCatalog, context: athlete_profile.Resolved) ExecuteError!void {
+    for (context.required_exercises) |required| {
+        const id = primitives.Id.parse(required.exercise_id) catch return error.InvalidRequest;
+        if (catalog.find(id) == null) return error.InvalidRequest;
+    }
+    for (catalog.exercises) |*exercise| try validateSelectedExercise(exercise, context);
+}
+
+fn validateSelectedExercise(exercise: *const training.Exercise, context: athlete_profile.Resolved) ExecuteError!void {
+    for (context.excluded_exercises) |excluded| if (std.mem.eql(u8, excluded.exercise_id, exercise.id.bytes)) return error.InvalidRequest;
+    for (context.restrictions) |restriction| switch (restriction.value.target_kind) {
+        .exercise => if (std.mem.eql(u8, restriction.value.target_id, exercise.id.bytes)) return error.InvalidRequest,
+        .movement_pattern => if (caudex.exercise_knowledge.hasMovementPattern(exercise.*, restriction.value.target_id)) return error.InvalidRequest,
+        .restriction_tag => if (caudex.exercise_knowledge.hasRestriction(exercise.*, restriction.value.target_id)) return error.InvalidRequest,
+        .equipment => if (exerciseUsesEquipment(exercise.*, restriction.value.target_id)) return error.InvalidRequest,
+        .exercise_family => if (exercise.knowledge) |knowledge| if (knowledge.familyId) |family| if (std.mem.eql(u8, family, restriction.value.target_id)) return error.InvalidRequest,
+    };
 }
 
 fn exerciseUsesEquipment(exercise: training.Exercise, equipment_id: []const u8) bool {
@@ -2149,7 +2161,7 @@ fn executeProgramEvaluation(runtime: *Runtime, input: []const u8, out: *OwnedBuf
         .exercises = try translateCompletedExercises(allocator, document.value.completedWorkout.exercises),
     };
     const as_of = primitives.Timestamp.parse(document.value.asOf) catch return error.InvalidRequest;
-    if (completed.completed_at.unixSeconds() > as_of.unixSeconds()) return error.InvalidRequest;
+    if (completed.completed_at.before(completed.started_at) or as_of.before(completed.completed_at)) return error.InvalidRequest;
     const catalog = try translateCatalog(allocator, document.value.catalog);
     const completed_snapshot = [_]training.CompletedWorkout{completed};
     var validation_storage: [64]training.ValidationIssue = undefined;
@@ -2478,8 +2490,7 @@ fn finishHex(hash: *std.crypto.hash.sha2.Sha256, out: *[64]u8) void {
 fn translateRequest(
     allocator: std.mem.Allocator,
     request: canonical.RecommendationRequest,
-    effective_equipment: []const []const u8,
-    resolved_context: ?athlete_profile.Resolved,
+    context: athlete_profile.Resolved,
 ) ExecuteError!engine.RecommendationRequest {
     if (!std.mem.eql(
         u8,
@@ -2499,14 +2510,11 @@ fn translateRequest(
     ) catch return error.InvalidRequest;
     const catalog = try translateCatalog(allocator, request.catalog);
     const history = try translateHistory(allocator, request.history);
-    const equipment = try translateIds(
-        allocator,
-        effective_equipment,
-    );
-    const excluded_exercises = if (resolved_context) |context| try translateResolvedExercises(allocator, context.excluded_exercises) else &.{};
-    const excluded_movements = if (resolved_context) |context| try translateResolvedRestrictions(allocator, context.restrictions, .movement_pattern) else &.{};
-    const excluded_restriction_tags = if (resolved_context) |context| try translateResolvedRestrictions(allocator, context.restrictions, .restriction_tag) else &.{};
-    const required_exercises = if (resolved_context) |context| try translateResolvedExercises(allocator, context.required_exercises) else &.{};
+    const equipment = try translateIds(allocator, context.available_equipment_ids);
+    const excluded_exercises = try translateResolvedExercises(allocator, context.excluded_exercises);
+    const excluded_movements = try translateResolvedRestrictions(allocator, context.restrictions, .movement_pattern);
+    const excluded_restriction_tags = try translateResolvedRestrictions(allocator, context.restrictions, .restriction_tag);
+    const required_exercises = try translateResolvedExercises(allocator, context.required_exercises);
     return .{
         .as_of = primitives.Timestamp.parse(request.asOf) catch
             return error.InvalidRequest,
