@@ -653,14 +653,28 @@ function currentExercise(parent, ui, exercise) {
     line.title = isOpen(item) ? "Select set" : "Correct set";
   }
   exerciseControls(parent, ui, exercise, set);
+  if (set) {
+    const help = ui.details(parent, "How to log a set");
+    add(help, "p", "Check the numbers before recording. Enter reps, duration or distance. Leave unused fields blank.");
+    add(help, "p", "RPE is how hard the set felt out of 10. RIR is how many more reps you could have done. For example, use RPE 8 or RIR 2 if you had two reps left.");
+    add(help, "p", "Record set saves your result. Use as target changes the plan only. Pause saves unfinished input without counting the set.");
+  }
 }
 
 // Program methods compare loads in the configured unit. Convert only the
 // evaluation copy so the history keeps exactly what the athlete entered.
-export function forEvaluation(completion) {
+export function forEvaluation(completion, tracked) {
+  // Double progression can infer its baseline from the first working set.
+  // Keep tracking edits in History, but compare actuals to the original plan.
   const copy = structuredClone(completion);
-  for (const exercise of copy.exercises) {
+  for (const [index, exercise] of copy.exercises.entries()) {
+    const member = tracked?.exercises[index];
+    const plan = tracked?.prescription?.find(p =>
+      p.membershipId === member?.id && p.exerciseId === exercise.exerciseId);
+    const targets = new Map(plan?.sets.map(set => [set.setId, set.targetMetrics]));
     for (const set of exercise.sets) {
+      const original = targets.get(set.id);
+      if (original) set.targetMetrics = structuredClone(original);
       for (const metric of [...(set.actualMetrics ?? []), ...(set.targetMetrics ?? [])]) {
         if (metric.code === "load" && metric.value.unit === "kg") {
           metric.value = lb(Number((Number(metric.value.amount) / 0.45359237).toFixed(4)));
@@ -711,10 +725,10 @@ function finish(parent, ui) {
       const { context: { intent }, result } = preview;
       let evaluation, evaluationError;
       try {
-        const matching = prescribedCompletion(completion, active.workout);
+        const matching = prescribedCompletion(forEvaluation(completion, active.workout), active.workout);
         if (matching.exercises.length) evaluation = call("evaluateProgram", {
           schemaVersion: 1, asOf: completion.completedAt, catalog: workoutCatalog(athlete, catalog),
-          recommendation: result.recommendation, completedWorkout: forEvaluation(matching),
+          recommendation: result.recommendation, completedWorkout: matching,
         });
       } catch (error) {
         // An evaluation failure must not invalidate a successfully tracked workout.

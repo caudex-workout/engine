@@ -56,8 +56,16 @@ export async function correctSet({ athlete, engine, catalog, save, metrics }, en
   const name = definitions.find(item => item.id === exercise.exerciseId)?.name ?? exercise.exerciseId;
   const text = name + " · set " + (setIndex + 1) + " · " + before + " → " + describe(change);
   const impacts = ["Progress and future suggestions will use the corrected history."];
-  if (lanes.size) impacts.push("Roll back accepted loads for " + [...lanes.keys()].join(", ") +
-    " to their values before this workout or starting loads.");
+  if (lanes.size) {
+    const lifts = new Set();
+    for (const state of lanes.values()) {
+      for (const { exerciseId } of state.data?.exercises ?? []) {
+        lifts.add(definitions.find(item => item.id === exerciseId)?.name ?? exerciseId);
+      }
+    }
+    impacts.push("Restore the rep and weight targets you had before this workout for " +
+      ([...lifts].join(", ") || "affected exercises") + ".");
+  }
   if (affected.some(e => e.rotation?.accepted)) impacts.push("Roll back rotation targets from this workout onward.");
   if (resetVolume) impacts.push("Roll back adaptive volume and review corrected evidence on Today.");
   if (athlete.preview) impacts.push("Discard the current preview and generate it again on Today.");

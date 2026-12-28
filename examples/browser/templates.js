@@ -187,8 +187,12 @@ function editExercise(panel, ui, athlete, template, exercise, index) {
   const first = exercise.sets[0];
   const pattern = JSON.stringify(first);
   const varied = exercise.sets.some(set => JSON.stringify(set) !== pattern);
-  const description = varied ? "Varied sets" : display(first.targetMetrics);
-  const summary = [names[id] ?? id, exercise.sets.length + " sets", description, unavailable].filter(Boolean);
+  const countLabel = exercise.sets.length === 1 ? "1 set" : exercise.sets.length + " sets";
+  const description = varied
+    ? exercise.sets.slice(0, 2).map(set => [set.kind, display(set.targetMetrics)].filter(Boolean).join(" ")).join(" → ") +
+      (exercise.sets.length > 2 ? " → …" : "")
+    : display(first.targetMetrics);
+  const summary = [names[id] ?? id, countLabel, description, unavailable].filter(Boolean);
   const editor = details(panel, summary.join(" · "));
   if (unavailable) add(editor, "p", "Remove this exercise or restore its availability in Exercises before starting.");
   const count = countField(editor, ui, exercise.sets.length);

@@ -30,12 +30,13 @@ choose **No program** to stop. Stopping retains history and accepted loads.
   sets with fresh IDs. Previous actuals become editable targets. Skipped sets
   retain their targets. No previous result counts as newly performed work.
 - Enter reps, duration in seconds or distance in meters. Add load, RPE or
-  RIR as appropriate. **Use as target** saves the plan without recording a
+  RIR as appropriate. Open **How to log a set** for effort examples. **Use as target** saves the plan without recording a
   result. **Record set** saves the actual effort. Select a logged set to
   correct it. **Edit exercise & sets** includes set type, duplication, removal,
   reordering and substitution. Swapping remaining sets leaves logged work
   on the original exercise.
-- Pause and resume from Today. Recorded edits survive an offline reload.
+- Pause and resume from Today. Pause saves the current draft. Typing alone
+  does not guarantee recovery after a closure. Recorded edits survive an offline reload.
   **Skip all remaining sets** closes outstanding sets before review.
   **Abandon workout** requires confirmation and discards the active workout.
   **Finish workout** saves a manual session to History.

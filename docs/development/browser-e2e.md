@@ -42,6 +42,31 @@ Project names are `chromium`, `mobile-chromium`, `webkit` and `mobile-webkit`.
 Mobile projects emulate devices. Only the local profile accepts filters and
 reuse so qualification cannot silently select a subset.
 
+## Athlete acceptance
+
+Run the three journeys on the packaged app before training with a new build.
+
+```sh
+node tests/e2e/run.mjs local journey --project=chromium --project=mobile-chromium --project=webkit --project=mobile-webkit
+```
+
+Each scenario starts without an athlete. The tests use the training screens
+for changes and read IndexedDB independently to verify what survived.
+
+| Journey | What must hold |
+| --- | --- |
+| Manual | The gym increment changes the next load. A paused draft, exercise order and logged sets survive an offline restart. History becomes a template. Extra sets, an extra lift and changed loads belong only to the new workout. |
+| Adaptive | Lowering a displayed target leaves the original prescription intact. Meeting the original goal increases the next bench targets. Correcting a miss invalidates the stale preview and reverses the increase without moving the schedule back. |
+| Portable | The downloaded athlete backup restores into an empty offline profile. The athlete finishes the same paused workout, accepts progression once and records a set in a new workout. |
+
+For personal trials, wait for **Offline ready** before leaving connectivity.
+Record a finished set or pause to keep a draft before closing the app. Keep
+private backups outside browser storage. Restoring replaces a journal for
+the same athlete and cannot merge sessions recorded on two devices. The
+temporary test server changes origin between runs, so use a stable origin
+for daily training. Follow the physical-device checks below before relying
+on a phone as the only training log.
+
 ## Artifact identity
 
 The runner builds the working tree with `zig build package-npm`, then packs

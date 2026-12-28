@@ -705,7 +705,7 @@ export async function mountAthlete(root, inspect, methods) {
     const resolved = new Set();
     const workouts = [];
     for (const entry of entries) {
-      const workout = forEvaluation(entry.completion);
+      const workout = forEvaluation(entry.completion, forProgression ? entry.tracked : undefined);
       if (forProgression) {
         // The athlete already accepted or declined progression for these lifts.
         // Replaying them over the accepted lane could apply the decision twice.
