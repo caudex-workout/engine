@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Expose the existing Zig plateau policy through npm `reviewPlateaus` and
+  the additive adaptive v1 operations `plateau_rows` and `plateau_review`.
+  Progress shows comparable sessions and advisory options. The developer
+  laboratory supports replaying the underlying evidence.
+
+- Browse first-party rotations in the PWA, preview workouts with local
+  equipment and history, and review progression separately from advancement.
+  Guided plans explain changes and let athletes edit targets before starting.
+  Mixed loads or added exercises no longer discard unrelated progression.
+
 - Upgrade the personal browser journal to schema 3 with atomic integrity
   checks, visible save failures, isolation of damaged records and undo for
   backup replacement. Existing version 1 training backups remain supported.

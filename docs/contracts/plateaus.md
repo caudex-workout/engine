@@ -18,6 +18,29 @@ for (review.ranked()) |action| {
 }
 ```
 
+## Browser, Node and portable callers
+
+Call `caudex.reviewPlateaus(input)` or `caudex.runtime.reviewPlateaus(input)`
+with an `AdaptiveProgramsPlateausRequest`. Both return the same synchronous
+`AdaptivePlateauReview`. Its `options` array contains exactly the ranked
+alternatives. An empty array means the policy offers no action. The method
+throws `CaudexRuntimeError` for rejected evidence. The underlying adaptive
+v1 operation `plateau_review` preserves the `result.invalid` discriminator
+for domain errors. Neither path records an acceptance.
+
+Use `plateau_rows` to project selected sets with the same analytics code
+used in Zig. Pass an exercise, history and half-open Unix-second window.
+The operation accepts at most 32 workouts and 32 total sets, and rejects
+larger requests without truncation. It returns eligible rows in analytics
+order. Source workout and set IDs are plain strings. Indices refer to the
+submitted projection. Match by ID and restore accepted revision order before
+reviewing. The host supplies the original prescription and selects one set
+per workout. A completed workout by itself does not establish advancement.
+
+Both operations use the existing [adaptive envelope](adaptive-volume.md).
+The browser exposes evaluation only. The acceptance helpers below remain
+Zig APIs.
+
 ## Building the review
 
 Supply one current block or comparable training window for a single instance.

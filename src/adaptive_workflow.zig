@@ -2,6 +2,8 @@
 //! A request owns no history cursor. The host supplies the window membership.
 const trace_volume = @import("trace_volume.zig");
 const goals_policy = @import("programs/goals.zig");
+const analytics = @import("analytics.zig");
+const plateaus = @import("programs/plateaus.zig");
 const library = @import("programs/library.zig");
 const std = @import("std");
 const limits = @import("bounds.zig");
@@ -56,6 +58,8 @@ pub const Request = struct {
         estimate: capability.Request,
         program_library: library.Request,
         check_bounds: limits.Request,
+        plateau_rows: analytics.Request,
+        plateau_review: plateaus.Request,
         compare: scenarios.Request,
     },
 };
@@ -70,7 +74,51 @@ pub const Session = struct {
     volume: volume.State,
     recovery: recovery.State,
 };
+// Only the ranked prefix of the policy's fixed option buffer is initialized.
+pub const PlateauReview = struct {
+    version: u32,
+    instance_id: training.Id,
+    revision: u64,
+    findings: []const plateaus.Finding,
+    systemic: bool,
+    exercise_id: ?training.Id,
+    volume_muscle_id: ?training.Id,
+    persistence: u8,
+    options: []const plateaus.Action,
+};
+
+fn reviewPlateaus(arena: std.mem.Allocator, input: plateaus.Request) !PlateauReview {
+    if (input.lifts.len > plateaus.max_lifts) return error.TooMuchEvidence;
+    const report = try plateaus.evaluate(input, try arena.alloc(plateaus.Finding, input.lifts.len));
+    return .{
+        .version = report.version,
+        .instance_id = report.instance_id,
+        .revision = report.revision,
+        .findings = report.findings,
+        .systemic = report.systemic,
+        .exercise_id = report.exercise_id,
+        .volume_muscle_id = report.volume_muscle_id,
+        .persistence = report.persistence,
+        .options = try arena.dupe(plateaus.Action, report.ranked()),
+    };
+}
+
+fn plateauRows(arena: std.mem.Allocator, input: analytics.Request) ![]const analytics.Row {
+    var remaining: usize = plateaus.max_observations;
+    if (input.history.workouts.len > remaining) return error.TooMuchEvidence;
+    for (input.history.workouts) |workout| {
+        for (workout.exercises) |exercise| {
+            if (exercise.sets.len > remaining) return error.TooMuchEvidence;
+            remaining -= exercise.sets.len;
+        }
+    }
+    const rows = try arena.alloc(analytics.Row, plateaus.max_observations - remaining);
+    return (try analytics.query(arena, input, .{ .limit = plateaus.max_observations }, rows)).rows;
+}
+
 pub const Result = union(enum) {
+    plateau_rows: []const analytics.Row,
+    plateau_review: PlateauReview,
     bounds: limits.Report,
     observed: Observed,
     prepared: adaptation.Inputs,
@@ -344,6 +392,8 @@ fn executeInner(arena: *std.heap.ArenaAllocator, request: Request, builder: ?*tr
     if (request.operation == .compare) return scenarios.compare(arena.allocator(), request.operation.compare, builder, composeTraced);
     if (request.operation != .program_library) try session_inputs.validate(request.operation);
     return switch (request.operation) {
+        .plateau_rows => |input| .{ .plateau_rows = try plateauRows(arena.allocator(), input) },
+        .plateau_review => |input| .{ .plateau_review = try reviewPlateaus(arena.allocator(), input) },
         .check_bounds => |input| .{ .bounds = try limits.check(arena.allocator(), input) },
         .evaluate => |input| .{ .proposal = try adaptation.evaluate(input) },
         .resolve => |input| .{ .accepted = try adaptation.resolve(input.inputs, input.proposal, input.choice) },
@@ -514,4 +564,41 @@ test "same athlete receives different goal prescriptions and retains practice an
 
 test {
     _ = trace_volume;
+}
+
+test "portable plateau review returns only ranked alternatives and preserves native findings" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const bench = try training.Id.parse("bench");
+    var samples: [plateaus.max_observations + 1]plateaus.Observation = undefined;
+    for (&samples, 0..) |*sample, i| {
+        sample.* = .{
+            .revision = i + 1,
+            .technique = try training.Id.parse("top"),
+            .equipment = try training.Id.parse("barbell"),
+            .row = .{
+                .source = .{ .workout_id = try std.fmt.allocPrint(arena.allocator(), "w-{d}", .{i}), .seconds = @intCast(i), .set_id = null, .exercise_index = 0, .set_index = 0 },
+                .reps = 5,
+                .load_grams = 100000,
+                .volume_gram_reps = 500000,
+                .e1rm_grams = 120000,
+                .rpe_tenths = 90,
+                .rir_tenths = null,
+                .target_met = i == 0,
+            },
+        };
+    }
+    var lifts = [_]plateaus.Lift{.{ .exercise_id = bench, .adherence = .{ .numerator = 1, .denominator = 1 }, .observations = &.{} }};
+    const input = plateaus.Request{ .instance_id = try training.Id.parse("run"), .revision = samples.len, .lifts = &lifts };
+    const request = Request{ .version = 1, .operation = .{ .plateau_review = input } };
+    for ([_]usize{ 0, 2, 3, 31, 32 }) |count| {
+        lifts[0].observations = samples[0..count];
+        var findings: [1]plateaus.Finding = undefined;
+        const expected = try plateaus.evaluate(input, &findings);
+        const actual = (try execute(&arena, request)).plateau_review;
+        try std.testing.expectEqualDeep(expected.findings, actual.findings);
+        try std.testing.expectEqualSlices(plateaus.Action, expected.ranked(), actual.options);
+    }
+    lifts[0].observations = &samples;
+    try std.testing.expectError(error.TooMuchEvidence, execute(&arena, request));
 }

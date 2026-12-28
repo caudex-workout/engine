@@ -62,6 +62,8 @@ one property, with an empty object for a tag without a payload.
 | `prepare` | `prepared` | Join exposure references with workouts and prescriptions. Compute each exposure's volume and the current readiness pair. |
 | `evaluate` | `proposal` | Evaluate prepared inputs or equivalent host-supplied summaries without applying a decision. |
 | `resolve` | `accepted` | Supply current inputs, the exact proposal and a choice. Save the returned state, including a rejection watermark. |
+| `plateau_rows` | `plateau_rows` | Project up to 32 selected sets into eligible [analytics rows](plateaus.md). |
+| `plateau_review` | `plateau_review` | Review comparable accepted occurrences and return [ranked alternatives](plateaus.md). |
 | `program_library` | `program_library` | [Discover, instantiate and prepare first-party programs](program-library.md). |
 | `compose` | `session` | Apply accepted overlays to the original targets and prescribe against the new window's accounting and today's readiness. |
 

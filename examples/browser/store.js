@@ -282,6 +282,26 @@ export async function decodeBackup(file) {
   return validateAthlete(athlete);
 }
 
+function checkRotation(rotation, customIds) {
+  const { before, next, selection, accepted, decision, evaluation, prescription, members } = rotation;
+  check(selection.version === 1 && typeof selection.equipment === "string" &&
+    typeof selection.id === "string" && selection.id === before.definition.id.bytes &&
+    before.instance_id.bytes && before.instance_id.bytes === next.instance_id.bytes &&
+    before.definition.fingerprint === next.definition.fingerprint &&
+    Number.isSafeInteger(before.revision) && before.revision >= 0 && next.revision === before.revision + 1 &&
+    Number.isInteger(rotation.minutes) && rotation.minutes >= 1 && rotation.minutes <= 240 &&
+    [undefined, "hold", "advance"].includes(decision));
+  checkPrescription(prescription);
+  checkCatalog(rotation.catalog, prescription.exercises, customIds);
+  check(members.length === prescription.exercises.length && members.every((m, i) =>
+    m.membershipId && m.exerciseId === prescription.exercises[i].exerciseId));
+  if (accepted) check(decision === "advance" && evaluation?.ok && evaluation.progressionStateProposals.length);
+  for (const { stateId, state } of evaluation?.progressionStateProposals ?? []) {
+    check(prescription.exercises.some(e => e.programming.stateId === stateId &&
+      e.exerciseId === state.data.exerciseId && e.programming.config.family === state.data.family));
+  }
+}
+
 function checkPrescription(prescription) {
   check(Array.isArray(prescription.exercises));
   for (const exercise of prescription.exercises) {
@@ -327,6 +347,10 @@ function validateAthlete(athlete) {
     check(Array.isArray(entry.corrections ?? []) && (entry.corrections ?? []).every(note =>
       Number.isFinite(Date.parse(note.date)) && typeof note.text === "string" && note.text.length <= 500));
     if (entry.prescription) checkPrescription(entry.prescription);
+    if (entry.rotation) {
+      checkRotation(entry.rotation, customIds);
+      check(entry.manual && entry.completion && JSON.stringify(entry.prescription) === JSON.stringify(entry.rotation.prescription));
+    }
     const workout = entry.completion;
     if (!workout) {
       check(!entry.tracked && !entry.manual && !entry.acceptedProgression && entry.intent);
@@ -391,6 +415,10 @@ function validateAthlete(athlete) {
     check(Array.isArray(athlete.training?.extras ?? []) && Number.isFinite(athlete.training?.restUntil ?? 0));
     checkExercises(workout.exercises, true);
     checkCatalog(athlete.training?.extras, workout.exercises, customIds);
+    if (athlete.training?.rotation) {
+      checkRotation(athlete.training.rotation, customIds);
+      check(!preview && !athlete.training.rotation.decision);
+    }
   } else check(!tracking);
   return athlete;
 }

@@ -147,7 +147,64 @@ if (volumeImpact.muscles.find((muscle) => muscle.muscleId === "chest")?.credit !
     volumeImpact.muscles.find((muscle) => muscle.muscleId === "triceps")?.credit !== 1_500_000) {
   throw new Error("typed prospective volume did not use retrospective policy semantics");
 }
+const plateauInput = {
+  instance_id: { bytes: "run" }, revision: 3,
+  lifts: [{
+    exercise_id: { bytes: "bench" }, adherence: { numerator: 3, denominator: 3 },
+    observations: [1, 2, 3].map(revision => ({
+      revision, technique: { bytes: "paused" }, equipment: { bytes: "barbell" },
+      row: {
+        source: { workout_id: "workout-" + revision, seconds: revision * 86400,
+          exercise_index: 0, set_index: 0, set_id: null },
+        reps: 5, load_grams: 100000, volume_gram_reps: 500000, e1rm_grams: 120000,
+        rpe_tenths: 90, rir_tenths: null, target_met: revision === 1,
+      },
+    })),
+  }],
+};
+const plateauReport = caudex.reviewPlateaus(plateauInput);
+deepStrictEqual(plateauReport, caudex.runtime.reviewPlateaus(plateauInput));
+deepStrictEqual(plateauReport.options, ["hold", "change_rep_range", "switch_progression"]);
+deepStrictEqual(plateauReport.findings[0].reason, "persistent");
+deepStrictEqual(plateauReport.findings[0].misses, 2);
+deepStrictEqual(plateauReport.findings[0].latest?.workout_id, "workout-3");
+const systemicReview = caudex.reviewPlateaus({
+  ...plateauInput, systemic: { readiness: 400000, confidence: "high" },
+  lifts: [...plateauInput.lifts, { ...plateauInput.lifts[0], exercise_id: { bytes: "row" } }],
+});
+deepStrictEqual(systemicReview.options, ["consider_deload", "reduce_volume", "hold"]);
+const staleReview = { ...plateauInput, revision: 2 };
+deepStrictEqual(caudex.adaptVolume({ version: 1, operation: { plateau_review: staleReview } }).result,
+  { invalid: "InvalidEvidence" });
+try {
+  caudex.reviewPlateaus(staleReview);
+  throw new Error("Accepted future evidence");
+} catch (error) {
+  if (!(error instanceof CaudexRuntimeError) || !error.message.includes("InvalidEvidence")) throw error;
+}
 const adaptive = JSON.parse(await readFile(new URL("../examples/browser/adaptive.json", import.meta.url), "utf8"));
+for (const count of [15, 16, 17]) {
+  const lifts = Array.from({ length: count }, (_, i) => ({
+    ...plateauInput.lifts[0], exercise_id: { bytes: "lift-" + i },
+  }));
+  const { result } = caudex.adaptVolume({ version: 1, operation: { plateau_review: { ...plateauInput, lifts } } });
+  if (count > 16) deepStrictEqual(result, { invalid: "TooMuchEvidence" });
+  else if (!("plateau_review" in result) || result.plateau_review.findings.length !== count) {
+    throw new Error("Plateau review dropped an eligible lift");
+  }
+}
+for (const count of [31, 32, 33]) {
+  const sample = adaptive.workouts[0];
+  const first = sample.exercises[0];
+  const { result } = caudex.adaptVolume({ version: 1, operation: { plateau_rows: {
+    exercise: { id: first.exercise_id }, window: { start: 0, end: 2000000000 },
+    history: { workouts: [{ ...sample, exercises: [{ ...first, sets: Array(count).fill(first.sets[0]) }] }] },
+  } } });
+  if (count > 32) deepStrictEqual(result, { invalid: "TooMuchEvidence" });
+  else if (!("plateau_rows" in result) || result.plateau_rows.length !== count) {
+    throw new Error("Plateau projection truncated evidence");
+  }
+}
 for (const count of [99, 100, 101]) {
   const request = { version: 1, operation: { check_bounds: {
     policy: { warn_repetitions: 99, max_repetitions: 100 },
@@ -1414,6 +1471,7 @@ try {
 
 const dataUrl = `data:application/wasm;base64,${wasm.toString("base64")}`;
 const browserStyle = await createCaudex({ wasmUrl: dataUrl });
+deepStrictEqual(browserStyle.reviewPlateaus(plateauInput), plateauReport);
 const browserResult = browserStyle.recommendSession(request);
 browserStyle.dispose();
 if (

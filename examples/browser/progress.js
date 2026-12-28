@@ -1,3 +1,4 @@
+import { plateauReview } from "./plateaus.js";
 import { exerciseById } from "./library.js";
 import { workout as adaptiveWorkout } from "./volume-coach.js";
 
@@ -141,6 +142,7 @@ export function progress(parent, athlete, ui, catalog) {
   add(parent, "h2", `${week.length} workouts in the last 7 days` +
     (athlete.planning ? " · goal " + (athlete.config.frequency ?? 3) : ""));
   if (planned.length) add(parent, "p", `${planned.filter(e => e.completion).length} of ${planned.length} resolved program sessions completed`);
+  plateauReview(parent, athlete, ui);
   const lifts = new Map();
   const recent = [];
   for (const entry of completed) {

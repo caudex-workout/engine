@@ -4,6 +4,7 @@ import {
 import { records } from "@caudex-workout/exercise-catalog";
 import { exerciseById, searchExercises } from "./library.js";
 import { availableEquipment, equipmentId, requirements } from "./equipment.js";
+import { prescribedCompletion } from "./history-input.js";
 import { chestCatalog } from "./volume-coach.js";
 
 const catalogRecords = new Map(records.map(item => [item.id, item]));
@@ -27,7 +28,9 @@ export function includeExercise(athlete, catalog, exerciseId) {
   }
   const extras = athlete.training.extras ??= [];
   if (extras.some(item => item.id === exerciseId)) return;
-  const item = exerciseById(athlete, catalog, exerciseId);
+  const item = exerciseById(athlete, catalog, exerciseId) ??
+    athlete.entries.findLast(e => e.rotation?.catalog.some(item => item.id === exerciseId))
+      ?.rotation.catalog.find(item => item.id === exerciseId);
   if (!item) throw new Error("This exercise is archived or unavailable. Restore it in Exercises before starting.");
   // Capture the effective definition once. Later edits must not change a
   // running workout or historical muscle credit.
@@ -44,11 +47,20 @@ function newExercise(exerciseId, membershipId, sets, anchor = atEnd) {
   ];
 }
 
-export async function startManual({ athlete, catalog, engine, persistence, save, previous, exerciseId }) {
+export async function startManual({ athlete, catalog, engine, persistence, save, previous, exerciseId, rotation }) {
   if (athlete.workoutId) throw new Error("Resume or discard the current workout first.");
-  athlete.training = {};
+  athlete.training = rotation ? { rotation, extras: structuredClone(rotation.catalog) } : {};
   const changes = [];
-  if (previous) {
+  if (rotation) {
+    rotation.members = [];
+    for (const exercise of rotation.prescription.exercises) {
+      const membershipId = id();
+      const commands = newExercise(exercise.exerciseId, membershipId, exercise.sets);
+      rotation.members.push({ exerciseId: exercise.exerciseId, membershipId,
+        sets: commands.slice(1).map(([, input]) => ({ setId: input.setId })) });
+      changes.push(...commands);
+    }
+  } else if (previous) {
     athlete.training.repeatedFrom = previous.completion.id;
     for (const exercise of previous.completion.exercises) {
       includeExercise(athlete, catalog, exercise.exerciseId);
@@ -95,6 +107,23 @@ function applyChanges(engine, athlete, snapshot, workoutId, changes) {
     snapshot = result.snapshot;
   }
   return snapshot;
+}
+
+// Apply athlete edits to the staged tracking snapshot. The accepted
+// recommendation and its provenance remain unchanged for evaluation.
+export async function reviseTargets(engine, athlete, persistence, workoutId, edits) {
+  if (!edits?.length) return;
+  const record = await persistence.loadActiveWorkout(athlete.id, workoutId);
+  const workout = record?.snapshot.workouts.find(item => item.id === workoutId);
+  if (!workout) throw new Error("Could not find the workout to update.");
+  const changes = edits.map(({ exerciseIndex, setIndex, targetMetrics }) => {
+    const exercise = workout.exercises[exerciseIndex];
+    const set = exercise?.sets[setIndex];
+    if (!set || !isOpen(set)) throw new Error("This set is no longer available. Review your targets again.");
+    return ["reviseSet", { membershipId: exercise.id, setId: set.id, kind: set.kind, group: set.group, targetMetrics }];
+  });
+  const snapshot = applyChanges(engine, athlete, record.snapshot, workoutId, changes);
+  await persistence.saveActiveWorkout({ ...record, snapshot }, workout.revision);
 }
 
 async function edit({ athlete, active, engine, persistence, save }, changes) {
@@ -479,6 +508,11 @@ function setEditor(parent, ui, exercise, set, previous, seconds) {
   const defaults = set.actualMetrics?.length ? set.actualMetrics : target.length ? target : previous ?? [];
   const index = exercise.sets.indexOf(set);
   add(parent, "strong", "Set " + (index + 1) + " · " + set.kind + (target.length ? " · Target " + metrics(target) : " · Unplanned"));
+  if (!editing && !athlete.preview && !athlete.training.rotation && exercise.exerciseId === "bench" && athlete.config.method !== "double") {
+    add(parent, "small", set.kind === "top"
+      ? "Record load, reps and either RPE or reps in reserve (RIR) to inform your next bench target."
+      : "Logging your heaviest bench set? Choose Top set under Edit exercise & sets and record your effort.");
+  }
   const { fields, read, timed, timeUnit } = measurementFields(parent, ui, defaults, exercise.exerciseId);
   const [load, reps, , , time, distance] = fields;
   if (timed) {
@@ -659,12 +693,17 @@ function finish(parent, ui) {
   const swapped = active.workout.exercises.some(e => e.substitutedFrom) || preview?.context.excludedIds;
   const attribution = (preview || chest) && field(fields, "Conditions", swapped ? "substituted" : preview ? "comparable" : "unknown",
     { comparable: "Comparable", interrupted: "Interrupted", substituted: "Substituted", unknown: "Unknown" });
-  if (!preview && athlete.planning) add(panel, "p", "This workout goes into history without advancing your program.");
+  if (athlete.training.rotation) add(panel, "p", "Save your actual sets, then review progression and advancement on Program.");
+  else if (!preview && athlete.planning) add(panel, "p", "Compatible sets can inform future targets. This workout goes into history without advancing your program.");
+  if (preview && active.workout.exercises.some(e => !active.workout.prescription.some(p =>
+    p.membershipId === e.id && p.exerciseId === e.exerciseId))) {
+    add(panel, "p", "Added and swapped exercises count toward your history. Only the original lifts can update their program targets.");
+  }
   button(panel, preview ? "Finish & review" : "Finish workout", async () => {
     const completion = await active.complete();
     const recorded = {
       completion, tracked: active.workout, extras: athlete.training.extras,
-      templateName: athlete.training.templateName,
+      templateName: athlete.training.templateName, rotation: athlete.training.rotation,
       stimulus: stimulus?.value, performance: performance?.value ?? "unknown",
       attribution: attribution?.value ?? "unknown",
     };
@@ -672,9 +711,10 @@ function finish(parent, ui) {
       const { context: { intent }, result } = preview;
       let evaluation, evaluationError;
       try {
-        evaluation = call("evaluateProgram", {
+        const matching = prescribedCompletion(completion, active.workout);
+        if (matching.exercises.length) evaluation = call("evaluateProgram", {
           schemaVersion: 1, asOf: completion.completedAt, catalog: workoutCatalog(athlete, catalog),
-          recommendation: result.recommendation, completedWorkout: forEvaluation(completion),
+          recommendation: result.recommendation, completedWorkout: forEvaluation(matching),
         });
       } catch (error) {
         // An evaluation failure must not invalidate a successfully tracked workout.
@@ -683,9 +723,29 @@ function finish(parent, ui) {
       const proposal = proposeProgramAdvancement({ ...athlete.planning, intent, status: "completed" });
       athlete.pending = { ...recorded, intent, proposal, evaluation, evaluationError };
     } else {
+      const rotation = recorded.rotation;
+      if (rotation) {
+        try {
+          const matching = prescribedCompletion(completion, { ...active.workout, prescription: rotation.members });
+          const actual = structuredClone(matching);
+          for (const exercise of actual.exercises) for (const set of exercise.sets) {
+            for (const metric of set.actualMetrics) {
+              if (metric.code === "load" && metric.value.unit === "lb") {
+                metric.value = kg(Number((Number(metric.value.amount) * 0.45359237).toFixed(3)));
+              }
+            }
+          }
+          if (actual.exercises.length) rotation.evaluation = call("evaluateProgram", {
+            schemaVersion: 1, asOf: completion.completedAt, catalog: rotation.catalog,
+            recommendation: rotation.prescription, completedWorkout: actual,
+          });
+        } catch (error) {
+          rotation.evaluationError = error.message;
+        }
+      }
       athlete.entries.push({
         ...recorded, repeatedFrom: athlete.training.repeatedFrom,
-        prescription: athlete.training.suggestion?.recommendation,
+        prescription: athlete.training.suggestion?.recommendation ?? recorded.rotation?.prescription,
         metadata: athlete.training.suggestion?.metadata,
         explanations: athlete.training.suggestion?.explanations,
         cycle: athlete.cycle, date: completion.completedAt, phase: "unplanned", manual: true,

@@ -1315,6 +1315,122 @@ export interface AdaptiveBoundsRequest {
   exercises: Array<AdaptiveBoundsExercise>;
 }
 
+export interface AdaptiveAnalyticsWindowWindow {
+  start: number;
+  end: number;
+}
+
+export interface AdaptiveAnalyticsRequest {
+  history: AdaptiveTrainingHistorySnapshot;
+  exercise: AdaptiveTrainingExercise;
+  window: AdaptiveAnalyticsWindowWindow;
+  benchmark_reps?: number;
+  assistance_grams?: number | null;
+}
+
+export interface AdaptiveAnalyticsSource {
+  workout_id: string;
+  exercise_index: number;
+  set_index: number;
+  set_id: string | null;
+  seconds: number;
+}
+
+export interface AdaptiveAnalyticsRow {
+  source: AdaptiveAnalyticsSource;
+  reps: number;
+  load_grams: number | null;
+  volume_gram_reps: number | null;
+  e1rm_grams: number | null;
+  rpe_tenths: number | null;
+  rir_tenths: number | null;
+  target_met: boolean | null;
+}
+
+export interface AdaptiveProgramsPlateausObservationWorkload {
+  completed: number;
+  ceiling: number;
+}
+
+export interface AdaptiveProgramsPlateausObservationStep {
+  increment_grams: number;
+  load_grams: number;
+}
+
+export interface AdaptiveProgramsPlateausObservation {
+  revision: number;
+  row: AdaptiveAnalyticsRow;
+  technique: AdaptivePrimitivesId;
+  equipment: AdaptivePrimitivesId;
+  assistance_grams?: number | null;
+  phase?: AdaptiveProgramsMesocyclePhase;
+  workload?: AdaptiveProgramsPlateausObservationWorkload | null;
+  step?: AdaptiveProgramsPlateausObservationStep | null;
+}
+
+export interface AdaptiveAnalyticsOccurrencesRatio {
+  numerator: number;
+  denominator: number;
+}
+
+export type AdaptiveExerciseSelectionContinuity = "dynamic" | "sticky" | "fixed" | "novelty_biased";
+
+export interface AdaptiveProgramsPlateausLift {
+  exercise_id: AdaptivePrimitivesId;
+  observations: Array<AdaptiveProgramsPlateausObservation>;
+  adherence: AdaptiveAnalyticsOccurrencesRatio | null;
+  volume_muscle_id?: AdaptivePrimitivesId | null;
+  continuity?: AdaptiveExerciseSelectionContinuity;
+  local?: AdaptiveReadiness;
+}
+
+export interface AdaptiveProgramsPlateausPolicy {
+  version?: number;
+  minimum?: number;
+  persistence?: number;
+  effort_tolerance?: number;
+  decline_percent?: number;
+  maximum_step_percent?: number;
+  minimum_adherence_percent?: number;
+  fatigue_threshold?: number;
+  cooldown?: number;
+}
+
+export type AdaptiveProgramsPlateausAction = "hold" | "reduce_load" | "reduce_volume" | "change_rep_range" | "swap_or_rotate" | "switch_progression" | "request_benchmark" | "consider_deload";
+
+export interface AdaptiveProgramsPlateausContext {
+  technique: AdaptivePrimitivesId;
+  equipment: AdaptivePrimitivesId;
+  assistance_grams: number | null;
+  low_effort: number;
+  high_effort: number;
+}
+
+export interface AdaptiveProgramsPlateausFollowUp {
+  context: AdaptiveProgramsPlateausContext;
+  exercise_id: AdaptivePrimitivesId;
+  require_hits: boolean;
+  decline_cutoff_grams: number | null;
+}
+
+export interface AdaptiveProgramsPlateausAccepted {
+  instance_id: AdaptivePrimitivesId;
+  through_revision: number;
+  exercise_id: AdaptivePrimitivesId | null;
+  action: AdaptiveProgramsPlateausAction;
+  follow_up?: Array<AdaptiveProgramsPlateausFollowUp | null>;
+  version?: number;
+}
+
+export interface AdaptiveProgramsPlateausRequest {
+  instance_id: AdaptivePrimitivesId;
+  revision: number;
+  lifts: Array<AdaptiveProgramsPlateausLift>;
+  policy?: AdaptiveProgramsPlateausPolicy;
+  systemic?: AdaptiveReadiness;
+  accepted?: AdaptiveProgramsPlateausAccepted | null;
+}
+
 export type AdaptiveScenariosDelta =
   | { budget_minutes: number }
   | { extra_minutes: number }
@@ -1350,12 +1466,43 @@ export type AdaptiveRequestOperation =
   | { estimate: AdaptiveCapabilityRequest }
   | { program_library: AdaptiveProgramsLibraryRequest }
   | { check_bounds: AdaptiveBoundsRequest }
+  | { plateau_rows: AdaptiveAnalyticsRequest }
+  | { plateau_review: AdaptiveProgramsPlateausRequest }
   | { compare: AdaptiveScenariosRequest };
 
 export interface AdaptiveRequest {
   detail?: AdaptiveTraceDetail | null;
   version: 1;
   operation: AdaptiveRequestOperation;
+}
+
+export type AdaptiveProgramsPlateausReason = "insufficient_observations" | "maintenance" | "deload" | "low_adherence" | "unknown_adherence" | "changed_technique" | "changed_equipment" | "changed_assistance" | "incomparable_effort" | "insufficient_capability" | "cooldown" | "improving" | "stable" | "resolved" | "persistent";
+
+export interface AdaptiveProgramsPlateausFinding {
+  exercise_id: AdaptivePrimitivesId;
+  reason: AdaptiveProgramsPlateausReason;
+  comparable: number;
+  context: AdaptiveProgramsPlateausContext | null;
+  baseline: AdaptiveAnalyticsSource | null;
+  latest: AdaptiveAnalyticsSource | null;
+  misses: number;
+  declines: number;
+  decline_cutoff_grams: number | null;
+  excessive_workload: boolean;
+  excessive_step: boolean;
+  local_fatigue: boolean;
+}
+
+export interface AdaptivePlateauReview {
+  version: number;
+  instance_id: AdaptivePrimitivesId;
+  revision: number;
+  findings: Array<AdaptiveProgramsPlateausFinding>;
+  systemic: boolean;
+  exercise_id: AdaptivePrimitivesId | null;
+  volume_muscle_id: AdaptivePrimitivesId | null;
+  persistence: number;
+  options: Array<AdaptiveProgramsPlateausAction>;
 }
 
 export type AdaptiveBoundsCode = "invalid_policy" | "invalid_exercise" | "invalid_metric" | "incompatible_technique" | "repetitions_limit" | "sets_limit" | "session_limit" | "effort_scale" | "load_jump" | "missing_load";
@@ -2134,6 +2281,8 @@ export interface AdaptiveScenariosComparison {
 }
 
 export type AdaptiveResult =
+  | { plateau_rows: Array<AdaptiveAnalyticsRow> }
+  | { plateau_review: AdaptivePlateauReview }
   | { bounds: AdaptiveBoundsReport }
   | { observed: AdaptiveObserved }
   | { prepared: AdaptiveInputs }

@@ -93,7 +93,10 @@ converts a copy of your results. Recorded measurements retain their units.
   keeps its accepted state. **Start empty workout** records extra work
   without consuming an occurrence or updating program loads.
 
-Generate a plan, review its targets and choose **Accept & start**. You can
+Generate a plan and review the reasons and any changes since the last
+prescription. Use **Edit targets** to change individual sets before
+**Accept & start**. Changes are tracking revisions, so evaluation still
+uses the original recommendation. You can
 change every exercise and set. History keeps the original prescription,
 the finished tracking record and the engine's completed-workout projection.
 Starting independently while previewing replaces the unaccepted preview.
@@ -104,12 +107,51 @@ The app supplies the most recent 32 completed sessions to fixed composition.
 For load progression it excludes lifts already resolved by a program review
 and their earlier results, so an accepted or declined decision is not applied
 twice. It converts a copy of loads to pounds and keeps the original units in
-History. If a method rejects the history, the preview explains when it used
-accepted or starting loads instead. Manual work does not consume a program
+History. If a method rejects mixed loads, the preview identifies affected
+lifts and retains usable history for the others. Evaluation credits only
+matching prescribed memberships. Added and swapped lifts stay in actual
+history and can inform later recommendations. Manual work does not consume a program
 occurrence. The adaptive chest program considers the most recent 32 eligible
 exposures in the current cycle, including manual work credited by the engine.
 Manual work has no prescribed volume. Programmed work retains its original
 prescribed volume even when the athlete changes the workout.
+
+### First-party rotations
+
+Open **Program → First-party programs** with any local athlete. Compare
+the installed programs, frequency, equipment, trade-offs and prerequisites.
+Choose a kit and time limit, check the starting loads and increment in kg,
+then **Preview rotation**. Bodyweight work needs no weights. For rolling
+recovery, optionally identify a region that feels ready. The engine uses
+up to 32 recent matching workouts and that observation to choose a role.
+The intermediate plan requires actual training in the selected catalog.
+
+**Start rotation workout** opens the usual set editor. After finishing,
+follow **Review rotation advancement** on Today. Accept proposed targets
+and advance, advance with previous targets, or keep the position. Each
+exercise policy retains accepted targets by role and slot. Switching
+rotations, kits or time limits starts a fresh rotation. The guided plan
+and its accepted loads remain separate. History records actuals, the
+original prescription and the decision. Correcting work rolls back
+affected targets while retaining the accepted schedule position.
+
+The adaptive hypertrophy rotation uses its authored set budget. The guided
+chest plans provide the feedback and volume acceptance workflow.
+
+Open **Progress → Plateau review** to check the current guided plan and
+most recently advanced rotation. The engine compares the first prescribed
+top or working set across up to 32 advanced occurrences. Keep recording
+RPE or reps in reserve. Skips count against adherence. Manual work and
+sessions saved without advancing remain in History outside this comparison.
+The review uses set kind and recorded equipment as context and cannot
+detect unrecorded technique changes. Ranked options are advisory.
+
+In the developer laboratory, run **reviewPlateaus** or choose **adaptVolume
+→ plateau_rows** to inspect qualifying sets. Import a personal backup to
+load a derived review from the recorded-call picker without changing the
+journal.
+
+### Rest and timers
 
 Use **Settings → Rest seconds** to set a default from 1 to 1,800 seconds.
 During a workout, **Auto rest** overrides the default and any prescribed

@@ -78,7 +78,8 @@ configuration, catalog, accepted state and evaluation time, for replay.
 | `resolve` | Athlete, Demo, Lab | Accept or reject the same proposal. Inspect the resulting state before sending it to planning. |
 | `compose` | Athlete, Demo, Lab | Exclude an exercise and recompose for a substitution. Vary accepted overlays, goals, priorities, progression lanes, equipment and time limits. Compare requested and realized work. |
 | `estimate` | Athlete, Lab | Inspect [exercise capability](../../docs/contracts/capability.md) using a target effort, evidence and optional transfer. |
-| `program_library` | Lab | Run [list, select, example, instantiate and prepare](../../docs/contracts/program-library.md) against pinned preset versions. |
+| `plateau_rows`, `plateau_review` | Athlete, Lab | Inspect [plateau findings](../../docs/contracts/plateaus.md) on Progress or replay `reviewPlateaus` in the lab. |
+| `program_library` | Athlete, Lab | Preview a kit on Program, log actual work and review advancement and exercise targets. Run [list, select, example, instantiate and prepare](../../docs/contracts/program-library.md) against pinned preset versions. |
 | `check_bounds` | Lab | Test [programming bounds](../../docs/contracts/programming-bounds.md) and distinguish warnings from hard diagnostics. |
 | `compare` | Lab | Compare time budgets, extra time, station loss, priority or exclusion against one baseline. Inspect conflicts and optional replacement lanes. |
 
@@ -94,8 +95,7 @@ repository checks.
 
 - The lab accepts data, never executable policies. Native registration of
   compiled ranking or progression extensions is [Zig-only](../../docs/contracts/programming-extensions.md).
-- The npm facade has no direct equivalents for Zig's [plateau review](../../docs/contracts/plateaus.md),
-  [analytics queries](../../docs/contracts/analytics.md), [adherence reports](../../docs/contracts/analytics-occurrences.md),
+- The npm facade has no direct equivalents for Zig's full [analytics queries](../../docs/contracts/analytics.md), [adherence reports](../../docs/contracts/analytics-occurrences.md),
   [snapshot recomputation](../../docs/contracts/analytics-snapshots.md),
   [body observation projection](../../docs/contracts/observations.md),
   [external activity projection](../../docs/contracts/external-activity.md)

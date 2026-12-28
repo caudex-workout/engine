@@ -1,3 +1,4 @@
+import { progressionChanges } from "./decisions.js";
 import { templateFromWorkout } from "./templates.js";
 import { measurementFields } from "./training.js";
 import { explanations, label, recordedNames, summary } from "./views.js";
@@ -69,12 +70,27 @@ function decisions(panel, entry, ui, names) {
   }
   const original = entry.superseded
     ? details(panel, "Original decisions · superseded after a correction") : panel;
+  if (entry.rotation) {
+    const rotation = entry.rotation;
+    add(original, "p", rotation.name + " · " + rotation.role + " · " +
+      (!rotation.decision ? "Awaiting review" : rotation.decision === "hold" ? "Position kept" : "Rotation advanced"));
+    add(original, "p", rotation.superseded ? "Targets superseded after a correction" :
+      rotation.accepted ? "Targets accepted" : "Previous targets kept");
+    explanations(original, rotation.evaluation, { ...ui, names });
+  }
   if (!entry.manual) {
     add(original, "p", entry.seeded ? "Sample history" : entry.advanced === false ? "Program position kept"
       : !entry.completion ? "Missed session" : entry.acceptedProgression ? "Progression accepted" : "Loads held");
+    if (entry.evaluation?.progressionStateProposals?.length) {
+      const targets = details(original, entry.acceptedProgression ? "Accepted targets" : "Declined targets");
+      progressionChanges(targets, entry.evaluation.progressionStateProposals, null, { ...ui, names });
+    }
     explanations(original, entry.evaluation, { ...ui, names });
   }
   function volume(parent, { action, proposal }) {
+    const sets = range => [range.preferred_minimum, range.preferred_maximum]
+      .map(n => n == null ? "unset" : n / 1e6).join("–");
+    add(parent, "p", "Proposed chest sets · " + sets(proposal.current) + " → " + sets(proposal.proposed));
     add(parent, "p", "Volume · " + action + " · " + proposal.reason.replaceAll("_", " "));
   }
   if (entry.originalVolumeDecision) volume(original, entry.originalVolumeDecision);
@@ -87,11 +103,11 @@ function session(entry, currentNames) {
   const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()]
     .map(n => String(n).padStart(2, "0")).join("-");
   const type = !entry.completion ? "missed" : entry.templateName ? "template"
-    : entry.manual ? "manual" : "program";
+    : entry.manual && !entry.rotation ? "manual" : "program";
   const exercises = entry.completion?.exercises ?? [];
   const saved = new Map((entry.extras ?? []).map(item => [item.id, item.name]));
   const lifts = exercises.map(({ exerciseId }) => saved.get(exerciseId) ?? label(exerciseId, currentNames));
-  const title = entry.templateName ?? (entry.manual ? "Manual workout" : entry.intent?.roleId ?? entry.phase);
+  const title = entry.rotation?.name ?? entry.templateName ?? (entry.manual ? "Manual workout" : entry.intent?.roleId ?? entry.phase);
   const search = [title, ...lifts, ...exercises.map(e => currentNames[e.exerciseId])].join(" ").toLowerCase();
   const count = exercises.reduce((n, e) => n + e.sets.filter(s => s.status !== "skipped").length, 0);
   const heading = [date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }), title,

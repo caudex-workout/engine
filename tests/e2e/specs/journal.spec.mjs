@@ -154,3 +154,19 @@ test("recorded requests replay without advancing the athlete and history is opt-
   await expect(page.locator("#lab-history")).not.toBeChecked();
   await expect(page.locator("#athlete").getByLabel("Local athlete")).not.toHaveValue(complete.athlete.id);
 });
+
+test("lab projects set evidence and exposes ranked plateau options", async ({ page }) => {
+  await openPlayground(page);
+  const operation = page.locator("#lab-operation");
+  const output = page.locator("#lab-output");
+  await operation.selectOption("reviewPlateaus");
+  await expect(output).toContainText('"persistent"');
+  const review = JSON.parse(await output.textContent());
+  expect(review.options).toEqual(["hold", "change_rep_range", "switch_progression"]);
+  await operation.selectOption("adaptVolume");
+  await page.locator("#lab-adaptive").selectOption("plateau_rows");
+  await expect(output).toContainText('"plateau_rows"');
+  const rows = JSON.parse(await output.textContent()).result.plateau_rows;
+  expect(rows.length).toBeGreaterThan(0);
+  expect(rows[0]).toMatchObject({ reps: 5, rpe_tenths: 80 });
+});

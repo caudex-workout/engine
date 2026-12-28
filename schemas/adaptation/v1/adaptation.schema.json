@@ -6173,6 +6173,609 @@
       ],
       "additionalProperties": false
     },
+    "AdaptiveAnalyticsWindowWindow": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "end": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveAnalyticsRequest": {
+      "type": "object",
+      "properties": {
+        "history": {
+          "$ref": "#/$defs/AdaptiveTrainingHistorySnapshot"
+        },
+        "exercise": {
+          "$ref": "#/$defs/AdaptiveTrainingExercise"
+        },
+        "window": {
+          "$ref": "#/$defs/AdaptiveAnalyticsWindowWindow"
+        },
+        "benchmark_reps": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "assistance_grams": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "history",
+        "exercise",
+        "window"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveAnalyticsSource": {
+      "type": "object",
+      "properties": {
+        "workout_id": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "exercise_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "set_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "set_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seconds": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "workout_id",
+        "exercise_index",
+        "set_index",
+        "set_id",
+        "seconds"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveAnalyticsRow": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/AdaptiveAnalyticsSource"
+        },
+        "reps": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "load_grams": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "volume_gram_reps": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "e1rm_grams": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rpe_tenths": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rir_tenths": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_met": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "source",
+        "reps",
+        "load_grams",
+        "volume_gram_reps",
+        "e1rm_grams",
+        "rpe_tenths",
+        "rir_tenths",
+        "target_met"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgramsPlateausObservationWorkload": {
+      "type": "object",
+      "properties": {
+        "completed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "ceiling": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "completed",
+        "ceiling"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgramsPlateausObservationStep": {
+      "type": "object",
+      "properties": {
+        "increment_grams": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "load_grams": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "increment_grams",
+        "load_grams"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgramsPlateausObservation": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "row": {
+          "$ref": "#/$defs/AdaptiveAnalyticsRow"
+        },
+        "technique": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "equipment": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "assistance_grams": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phase": {
+          "$ref": "#/$defs/AdaptiveProgramsMesocyclePhase"
+        },
+        "workload": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveProgramsPlateausObservationWorkload"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveProgramsPlateausObservationStep"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "revision",
+        "row",
+        "technique",
+        "equipment"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveAnalyticsOccurrencesRatio": {
+      "type": "object",
+      "properties": {
+        "numerator": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "denominator": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "numerator",
+        "denominator"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveExerciseSelectionContinuity": {
+      "enum": [
+        "dynamic",
+        "sticky",
+        "fixed",
+        "novelty_biased"
+      ]
+    },
+    "AdaptiveProgramsPlateausLift": {
+      "type": "object",
+      "properties": {
+        "exercise_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "observations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveProgramsPlateausObservation"
+          },
+          "maxItems": 32
+        },
+        "adherence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveAnalyticsOccurrencesRatio"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "volume_muscle_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptivePrimitivesId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "continuity": {
+          "$ref": "#/$defs/AdaptiveExerciseSelectionContinuity"
+        },
+        "local": {
+          "$ref": "#/$defs/AdaptiveReadiness"
+        }
+      },
+      "required": [
+        "exercise_id",
+        "observations",
+        "adherence"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgramsPlateausPolicy": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "minimum": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "persistence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "effort_tolerance": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "decline_percent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "maximum_step_percent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "minimum_adherence_percent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "fatigue_threshold": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "cooldown": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "AdaptiveProgramsPlateausAction": {
+      "enum": [
+        "hold",
+        "reduce_load",
+        "reduce_volume",
+        "change_rep_range",
+        "swap_or_rotate",
+        "switch_progression",
+        "request_benchmark",
+        "consider_deload"
+      ]
+    },
+    "AdaptiveProgramsPlateausContext": {
+      "type": "object",
+      "properties": {
+        "technique": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "equipment": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "assistance_grams": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "low_effort": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "high_effort": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "technique",
+        "equipment",
+        "assistance_grams",
+        "low_effort",
+        "high_effort"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgramsPlateausFollowUp": {
+      "type": "object",
+      "properties": {
+        "context": {
+          "$ref": "#/$defs/AdaptiveProgramsPlateausContext"
+        },
+        "exercise_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "require_hits": {
+          "type": "boolean"
+        },
+        "decline_cutoff_grams": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "context",
+        "exercise_id",
+        "require_hits",
+        "decline_cutoff_grams"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgramsPlateausAccepted": {
+      "type": "object",
+      "properties": {
+        "instance_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "through_revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "exercise_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptivePrimitivesId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "action": {
+          "$ref": "#/$defs/AdaptiveProgramsPlateausAction"
+        },
+        "follow_up": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AdaptiveProgramsPlateausFollowUp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minItems": 16,
+          "maxItems": 16
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "instance_id",
+        "through_revision",
+        "exercise_id",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgramsPlateausRequest": {
+      "type": "object",
+      "properties": {
+        "instance_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "lifts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveProgramsPlateausLift"
+          },
+          "maxItems": 16
+        },
+        "policy": {
+          "$ref": "#/$defs/AdaptiveProgramsPlateausPolicy"
+        },
+        "systemic": {
+          "$ref": "#/$defs/AdaptiveReadiness"
+        },
+        "accepted": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveProgramsPlateausAccepted"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "instance_id",
+        "revision",
+        "lifts"
+      ],
+      "additionalProperties": false
+    },
     "AdaptiveScenariosDelta": {
       "type": "object",
       "properties": {
@@ -6308,6 +6911,12 @@
         "check_bounds": {
           "$ref": "#/$defs/AdaptiveBoundsRequest"
         },
+        "plateau_rows": {
+          "$ref": "#/$defs/AdaptiveAnalyticsRequest"
+        },
+        "plateau_review": {
+          "$ref": "#/$defs/AdaptiveProgramsPlateausRequest"
+        },
         "compare": {
           "$ref": "#/$defs/AdaptiveScenariosRequest"
         }
@@ -6339,6 +6948,189 @@
       "required": [
         "version",
         "operation"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgramsPlateausReason": {
+      "enum": [
+        "insufficient_observations",
+        "maintenance",
+        "deload",
+        "low_adherence",
+        "unknown_adherence",
+        "changed_technique",
+        "changed_equipment",
+        "changed_assistance",
+        "incomparable_effort",
+        "insufficient_capability",
+        "cooldown",
+        "improving",
+        "stable",
+        "resolved",
+        "persistent"
+      ]
+    },
+    "AdaptiveProgramsPlateausFinding": {
+      "type": "object",
+      "properties": {
+        "exercise_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "reason": {
+          "$ref": "#/$defs/AdaptiveProgramsPlateausReason"
+        },
+        "comparable": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "context": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveProgramsPlateausContext"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "baseline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveAnalyticsSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "latest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveAnalyticsSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "misses": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "declines": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "decline_cutoff_grams": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "excessive_workload": {
+          "type": "boolean"
+        },
+        "excessive_step": {
+          "type": "boolean"
+        },
+        "local_fatigue": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "exercise_id",
+        "reason",
+        "comparable",
+        "context",
+        "baseline",
+        "latest",
+        "misses",
+        "declines",
+        "decline_cutoff_grams",
+        "excessive_workload",
+        "excessive_step",
+        "local_fatigue"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptivePlateauReview": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "instance_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveProgramsPlateausFinding"
+          },
+          "maxItems": 16
+        },
+        "systemic": {
+          "type": "boolean"
+        },
+        "exercise_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptivePrimitivesId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "volume_muscle_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptivePrimitivesId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "persistence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveProgramsPlateausAction"
+          },
+          "maxItems": 8
+        }
+      },
+      "required": [
+        "version",
+        "instance_id",
+        "revision",
+        "findings",
+        "systemic",
+        "exercise_id",
+        "volume_muscle_id",
+        "persistence",
+        "options"
       ],
       "additionalProperties": false
     },
@@ -10210,6 +11002,16 @@
     "AdaptiveResult": {
       "type": "object",
       "properties": {
+        "plateau_rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveAnalyticsRow"
+          },
+          "maxItems": 32
+        },
+        "plateau_review": {
+          "$ref": "#/$defs/AdaptivePlateauReview"
+        },
         "bounds": {
           "$ref": "#/$defs/AdaptiveBoundsReport"
         },

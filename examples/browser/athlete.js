@@ -1,3 +1,6 @@
+import { progressionChanges, editTargets, explainPrescription } from "./decisions.js";
+import { recommendWithHistory } from "./history-input.js";
+import { rotations } from "./rotations.js";
 import { historyPage } from "./history.js";
 import { progress } from "./progress.js";
 import { correctSet } from "./corrections.js";
@@ -5,7 +8,7 @@ import { library } from "./library.js";
 import { templates, addToTemplate } from "./templates.js";
 import { availableEquipment, configureMethod, equipmentSettings, progression } from "./equipment.js";
 import { openStore, dataControls, decodeBackup } from "./store.js";
-import { track as train, startManual, addCatalogExercise, includeExercise, forEvaluation, workoutCatalog, exerciseNames } from "./training.js";
+import { track as train, reviseTargets, startManual, addCatalogExercise, includeExercise, forEvaluation, workoutCatalog, exerciseNames } from "./training.js";
 import { preferences, profile, excluded, displayMetrics, explanations, summary } from "./views.js";
 import {
   createCaudex, defineProgram, instantiateProgram, resolveNextSession,
@@ -262,8 +265,13 @@ export async function mountAthlete(root, inspect, methods) {
   }
   function programPage() {
     const { planning, config, cycle } = athlete;
+    rotations(root, athlete, ui, call, clock, rotation => manual({ rotation }));
+    if (Object.keys(athlete.lanes).length) {
+      add(root, "h3", "Accepted progression");
+      progressionChanges(root, Object.values(athlete.lanes).map(state => ({ state })), null, ui);
+    }
     if (!planning) {
-      add(root, "p", "You’re tracking independently. Your workouts are saved in History.");
+      if (!athlete.entries.some(e => e.rotation)) add(root, "p", "You’re tracking independently. Your workouts are saved in History.");
       add(root, "a", "Choose a program in Settings").href = "#settings";
       return;
     }
@@ -361,7 +369,11 @@ export async function mountAthlete(root, inspect, methods) {
     const list = await journal.list();
     athlete = list.find(a => a.id === selected) ?? list.at(-1);
     active = null;
-    ui.names = { ...names, ...Object.fromEntries((athlete?.customExercises ?? []).map(e => [e.id, e.name])) };
+    const rotationNames = {};
+    for (const entry of athlete?.entries ?? []) {
+      for (const item of entry.rotation?.catalog ?? []) rotationNames[item.id] = item.name;
+    }
+    ui.names = { ...names, ...rotationNames, ...Object.fromEntries((athlete?.customExercises ?? []).map(e => [e.id, e.name])) };
     root.replaceChildren();
     if (journal.damaged?.size) {
       const warning = add(root, "p", "Damaged or incompatible journal data was isolated. Restore a verified backup in Settings. Affected IDs: " +
@@ -498,6 +510,11 @@ export async function mountAthlete(root, inspect, methods) {
     const work = add(root, "div");
     if (sandbox) work.id = "today";
     else work.id = "session";
+    if (!sandbox && !workoutId && !pending && athlete.entries.some(e => e.rotation)) {
+      const recent = athlete.entries.findLast(e => e.rotation).rotation;
+      if (recent.decision) add(work, "a", "Continue " + recent.name).href = "#program";
+      else add(work, "a", "Review rotation advancement").href = "#program";
+    }
     if (pending) review(work);
     else if (workoutId) {
       active = await reloadWorkout();
@@ -692,8 +709,16 @@ export async function mountAthlete(root, inspect, methods) {
       if (forProgression) {
         // The athlete already accepted or declined progression for these lifts.
         // Replaying them over the accepted lane could apply the decision twice.
-        if (!entry.manual && !entry.superseded) for (const lift of entry.prescription?.exercises ?? []) resolved.add(lift.exerciseId);
-        workout.exercises = workout.exercises.filter(e => !resolved.has(e.exerciseId));
+        const reviewed = new Set(!entry.manual && !entry.superseded && entry.evaluation?.ok
+          ? entry.evaluation.evaluation.exercises.map(e => e.exerciseId) : []);
+        workout.exercises = workout.exercises.filter((lift, index) => {
+          if (resolved.has(lift.exerciseId)) return false;
+          if (!reviewed.has(lift.exerciseId)) return true;
+          const member = entry.tracked?.exercises[index];
+          return member && !entry.tracked.prescription.some(p =>
+            p.membershipId === member.id && p.exerciseId === lift.exerciseId);
+        });
+        for (const id of reviewed) resolved.add(id);
       }
       if (workout.exercises.length) workouts.push(workout);
     }
@@ -716,14 +741,20 @@ export async function mountAthlete(root, inspect, methods) {
         id: slotId, presence: "required", selection: { fixed: { exerciseId } },
         progression: { ...progression, methodology: configured(exerciseId, progression.methodology), state: athlete.lanes[progression.stateId] },
       }));
-      const composition = call("composeSession", {
+      const compositionRequest = {
         schemaVersion: 1, asOf, ...trainingHistory(),
         intent: { definitionId: definition.id, definitionVersion: Number(definition.version),
           definitionFingerprint: definition.configurationFingerprint, instanceId, occurrenceId,
           roleId, blockId, planningStateRevision, strategy: "fixed", slots },
         constraints: { availableEquipmentIds: equipmentIds, hardMaximumMinutes: minutes, excludedExerciseIds }, preferences,
         durationEstimates: slots.map(slot => ({ slotId: slot.id, exerciseId: slot.selection.fixed.exerciseId, minutes: 15 })),
-      });
+      };
+      let composition = call("composeSession", compositionRequest);
+      // Fixed slots have no ranking choices. Separate eligibility from a
+      // method rejecting mixed history, then isolate that lift in prescribe.
+      if (!composition.successful && !composition.constrained && compositionRequest.history?.workouts.length) {
+        composition = call("composeSession", { ...compositionRequest, history: { workouts: [] } });
+      }
       const outcome = composition.successful ?? composition.constrained;
       if (!outcome) throw new Error(sandbox ? "Check time and equipment · " + JSON.stringify(composition)
         : "The required lifts do not fit. Check today’s time and equipment, or start an empty workout.");
@@ -758,14 +789,7 @@ export async function mountAthlete(root, inspect, methods) {
       trainingContext: { locationId: "usual", availableMinutes: minutes,
         equipment: { removals: gear().filter(id => !equipmentIds.includes(id)) } },
     };
-    let result = call("recommendProgram", request);
-    // Valid tracking data (for example, several loads in one exercise) may
-    // not satisfy a particular progression method. Let the engine decide.
-    let historyWarning;
-    if (!result.ok && request.history?.workouts.length && result.issues.some(i => i.code === "protocol.invalid_request")) {
-      result = call("recommendProgram", { ...request, history: { workouts: [] } });
-      historyWarning = "The program could not use recent sets for load progression. Targets use accepted or starting loads. Your history is unchanged.";
-    }
+    const { result, historyWarning } = recommendWithHistory(call, request, names);
     if (!result.ok) throw new Error(JSON.stringify(result.issues));
     athlete.preview = { context, result, realization, historyWarning };
     await save();
@@ -775,12 +799,16 @@ export async function mountAthlete(root, inspect, methods) {
     if (athlete.preview.historyWarning) add(parent, "p", athlete.preview.historyWarning);
     const date = sandbox ? context.asOf.slice(0, 10) : new Date(context.asOf).toLocaleDateString();
     add(parent, "h3", `${context.intent.phase} · ${context.minutes} min · ${date}`);
-    for (const exercise of result.recommendation.exercises) {
+    const readers = [];
+    if (!sandbox) add(parent, "p", "Proposed workout · Your program stays here until you review the results.");
+    for (const [index, exercise] of result.recommendation.exercises.entries()) {
       add(parent, "h4", names[exercise.exerciseId]);
+      if (!sandbox) explainPrescription(parent, exercise, athlete, ui);
       for (const set of exercise.sets) {
         const rest = !sandbox && set.restDuration;
         add(parent, "p", metrics(set.targetMetrics) + (rest ? " · Rest " + rest.amount + " " + rest.unit : ""));
       }
+      if (!sandbox) readers.push(editTargets(parent, exercise, index, ui, athlete.config.unit));
       if (realization && exercise.exerciseId !== "bench" && !context.excludedIds && !excluded(athlete.config.fly).length) {
         button(parent, "Substitute fly", () => generate({ ...context, excludedIds: [exercise.exerciseId] }), "secondary");
       }
@@ -794,11 +822,13 @@ export async function mountAthlete(root, inspect, methods) {
     }
     const actions = row(parent);
     button(actions, "Accept & start", async () => {
+      const edits = readers.flatMap(read => read());
       const workout = await engine.startProgramWorkout(result, {
         catalog, scope: { hostScopeKey: athlete.id, athleteId: athlete.id },
       });
       athlete.workoutId = workout.workout.id;
       if (!sandbox) {
+        if (edits.length) await reviseTargets(engine, athlete, persistence, athlete.workoutId, edits);
         athlete.training = {};
         for (const exercise of result.recommendation.exercises) includeExercise(athlete, catalog, exercise.exerciseId);
         window.scrollTo(0, 0);
@@ -897,6 +927,11 @@ export async function mountAthlete(root, inspect, methods) {
     if (!sandbox && completion) {
       window.scrollTo(0, 0);
       summary(details(parent, "Workout summary"), completion, ui, pending);
+      if (evaluation?.progressionStateProposals?.length) {
+        add(parent, "h4", "Proposed progression");
+        progressionChanges(parent, evaluation.progressionStateProposals, athlete.lanes, ui);
+        add(parent, "small", "Only accepting changes your saved targets. Every save keeps your actual sets.");
+      }
       explanations(parent, evaluation, ui);
       if (!evaluation?.ok) {
         add(parent, "p", "Progression unavailable for these results. You can still save the workout.");

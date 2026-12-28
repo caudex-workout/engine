@@ -1,4 +1,5 @@
 import { kg, lb } from "@caudex-workout/engine";
+import { explanations } from "./views.js";
 
 // The example programs use short IDs. The catalog also distinguishes source
 // equipment from curated requirements, including benches and other supports.
@@ -156,9 +157,7 @@ export function progression(panel, item, ui, athlete, engine, methods) {
     const { sets } = result.recommendation.exercises[0];
     add(resultPanel, "strong", "Next target · " + sets.length + " sets · " + metrics(sets[0].targetMetrics));
     add(resultPanel, "p", "Double progression · based on the last workout. This does not change your scheduled program.");
-    for (const reason of result.explanations ?? []) {
-      if (reason.subject?.exerciseId === id && reason.summary) add(resultPanel, "p", reason.summary);
-    }
+    explanations(resultPanel, result, { ...ui, names: { [id]: name } });
     if (!athlete.workoutId && !athlete.pending && !athlete.preview) {
       button(resultPanel, "Start with suggested sets", () => startSuggested(item, result));
     }

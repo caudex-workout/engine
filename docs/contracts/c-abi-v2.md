@@ -65,6 +65,10 @@ accept host-approved records in `context.preferenceReview`.
 
 The [program library](program-library.md) uses the `program_library` operation inside `adaptVolume` v1.
 
+The same adaptive v1 envelope supports [plateau review](plateaus.md).
+Use `plateau_rows` for eligible set evidence and `plateau_review` for
+read-only findings and ranked options. No additional ABI symbol is required.
+
 Use [session scenarios](session-scenarios.md) through `adaptVolume` to compare up to eight independent changes.
 
 Request [decision traces](decision-traces.md) with optional `detail` in the `adaptVolume` payload.

@@ -20,6 +20,10 @@ Pass the returned `compose` request to `adaptVolume`.
 
 Use [program_library](program-library.md) through `adaptVolume` v1 for preset discovery and instantiation.
 
+The same adaptive v1 envelope supports [plateau review](plateaus.md).
+Use `plateau_rows` for eligible set evidence and `plateau_review` for
+read-only findings and ranked options. No additional ABI symbol is required.
+
 Use [session scenarios](session-scenarios.md) through `adaptVolume` to compare up to eight independent changes.
 
 Request [decision traces](decision-traces.md) with optional `detail` in the `adaptVolume` payload.

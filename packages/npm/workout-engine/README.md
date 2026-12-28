@@ -152,6 +152,28 @@ document fields. A missing piece of equipment can instead produce an
 completed occurrence and expected revision. These calls use safe integer
 numbers, and protocol or stale-snapshot failures throw `CaudexRuntimeError`.
 
+## Plateau review
+
+Use `caudex.reviewPlateaus` with one accepted program window. For example,
+a new lift without qualifying evidence returns no suggested intervention.
+
+```ts
+const report = caudex.reviewPlateaus({
+  instance_id: { bytes: "build" },
+  revision: 0,
+  lifts: [{ exercise_id: { bytes: "bench" }, observations: [], adherence: null }],
+});
+console.log(report.findings[0].reason, report.options);
+```
+
+For each lift, supply up to 32 representative sets ordered by accepted
+revision. Use `adaptVolume` with `operation.plateau_rows` to project history
+into analytics rows. Combine each row with its revision, technique and
+equipment. The review returns ranked options without changing stored
+targets. Invalid evidence throws `CaudexRuntimeError`. The lower-level
+`adaptVolume` operation `plateau_review` returns domain errors in
+`result.invalid`.
+
 ## First-party programs
 
 Use the `program_library` operation with the same adaptive runtime. The

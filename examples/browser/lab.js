@@ -1,3 +1,4 @@
+import { plateauRequests } from "./plateaus.js";
 import {
   acceptProgramAdvancement, defineAthleteProfile, defineProgram, diffAthleteProfiles,
   instantiateProgram, programs, proposeProgramAdvancement, resolveNextSession,
@@ -18,7 +19,7 @@ async function asset(name) {
 // invoke a workflow, write a store, or dispose of the shared runtime.
 const direct = [
   "recommendSession", "evaluatePerformance", "recommendProgram", "evaluateProgram",
-  "rankExercises", "findSubstitutes", "reviewPreferences", "composeSession",
+  "rankExercises", "findSubstitutes", "reviewPreferences", "reviewPlateaus", "composeSession",
   "calculateVolume", "estimateVolume", "adaptVolume", "validateProgramDefinition",
   "instantiateProgram", "prepareProgram", "instantiateRecommendation", "instantiateTemplate",
   "applyTrackingCommand", "applyTrackingBatch", "completeForEvaluation",
@@ -79,6 +80,16 @@ function samples(engine, request, { compositionRequest, volumeDemoRequest }) {
   });
   const library = (program_library) => engine.adaptVolume({ version: 1, operation: { program_library } }).result.program_library;
   return {
+    reviewPlateaus: {
+      instance_id: id("build"), revision: 3,
+      lifts: [{ exercise_id: id("bench"), adherence: { numerator: 3, denominator: 3 },
+        observations: [1, 2, 3].map(revision => ({
+          revision, technique: id("top"), equipment: id("barbell"),
+          row: { source: { workout_id: "workout-" + revision, exercise_index: 0, set_index: 0,
+            set_id: null, seconds: 86400 * revision }, reps: 5, load_grams: 100000,
+            volume_gram_reps: 500000, e1rm_grams: 120000, rpe_tenths: 90, rir_tenths: null, target_met: revision === 1 },
+        })) }],
+    },
     recommendSession: request,
     evaluatePerformance: { ...evaluation, methodology, methodologyState },
     recommendProgram: programInput,
@@ -155,6 +166,7 @@ async function adaptiveSample(engine, kind) {
       { id: id("emphasis"), delta: { priority: { muscle_id: id("chest"), weight: 5 } } },
     ] },
     estimate: { exercise_id: id("bench"), target_reps: 5, target_rir: 2, as_of: evaluate.as_of, catalog: snapshot.catalog, history },
+    plateau_rows: { exercise: { id: id("bench") }, history, window: { start: 0, end: 2000000000 } },
     program_library: { list: {} },
     check_bounds: { policy: { max_repetitions: 8 }, exercises: [{ exercise_id: "row", sets: [{
       kind: "working", targetMetrics: [{ code: "repetitions", value: { amount: "9", unit: "count" } }],
@@ -251,7 +263,7 @@ export function mountLab(root, engine, request, examples) {
   const calls = el("calls");
   const examplesByName = samples(engine, request, examples);
   for (const name of operations) select.add(new Option(name, name));
-  for (const name of ["compare", "compose", "observe", "estimate", "prepare", "evaluate", "resolve", "program_library", "check_bounds"]) {
+  for (const name of ["compare", "compose", "observe", "estimate", "prepare", "evaluate", "resolve", "program_library", "plateau_rows", "check_bounds"]) {
     adaptive.add(new Option(name, name));
   }
   let last, lastText, baseline, athlete, sampleText, generation = 0;
@@ -401,13 +413,22 @@ export function mountLab(root, engine, request, examples) {
   restore();
   return (snapshot) => {
     clearConsent();
+    // Derive advisory requests on the private inspector copy only.
     athlete = snapshot;
+    if (snapshot?.entries && snapshot.log) {
+      try {
+        const reviews = plateauRequests(snapshot, engine).map(input => ({ operation: "reviewPlateaus", input }));
+        athlete = { ...snapshot, log: [...snapshot.log, ...reviews] };
+      } catch {
+        el("notice").textContent = "Could not project this snapshot for plateau review.";
+      }
+    }
     el("athlete").textContent = json(snapshot ?? null);
     calls.replaceChildren();
-    (snapshot?.log ?? []).forEach(({ operation }, index) => {
+    (athlete?.log ?? []).forEach(({ operation }, index) => {
       if (operations.includes(operation)) calls.add(new Option(`${index + 1}. ${operation}`, String(index)));
     });
-    calls.selectedIndex = calls.length - 1;
+    calls.selectedIndex = (snapshot?.log?.length || calls.length) - 1;
     el("load").disabled = calls.length === 0;
   };
 }

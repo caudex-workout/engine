@@ -2,6 +2,8 @@ import type { PreferenceRanking, PreferenceReviewResult, PreferenceReviewRequest
 import type {
   AdaptiveRequest,
   AdaptiveResponse,
+  AdaptiveProgramsPlateausRequest,
+  AdaptivePlateauReview,
   AdaptiveAthleteProfileGoal,
   AdaptiveAthleteProfileGoalSet,
   AdaptiveAthleteProfileGoalSources,
@@ -1450,6 +1452,7 @@ export interface RuntimeFacade {
   instantiateProgram(request: AdaptiveCanonicalProgramInstantiationRequest): AdaptiveProgramsCompilerSaved;
   prepareProgram(request: AdaptiveProgramsCompilerPrepare): AdaptiveProgramsCompilerPrepared;
   adaptVolume(request: AdaptiveRequest): AdaptiveResponse;
+  reviewPlateaus(request: AdaptiveProgramsPlateausRequest): AdaptivePlateauReview;
   reviewPreferences(request: PreferenceReviewRequest): PreferenceReviewResult;
 }
 
@@ -1554,6 +1557,7 @@ export interface Caudex {
   instantiateProgram(request: AdaptiveCanonicalProgramInstantiationRequest): AdaptiveProgramsCompilerSaved;
   prepareProgram(request: AdaptiveProgramsCompilerPrepare): AdaptiveProgramsCompilerPrepared;
   adaptVolume(request: AdaptiveRequest): AdaptiveResponse;
+  reviewPlateaus(request: AdaptiveProgramsPlateausRequest): AdaptivePlateauReview;
   reviewPreferences(request: PreferenceReviewRequest): PreferenceReviewResult;
   listMethodologies(): DiscoveryRegistry;
   describeMethodology(id: string): MethodologyDescriptor;
@@ -1738,6 +1742,12 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
     },
     prepareProgram: (request) => execute(request, "prepareProgram", false),
     adaptVolume: (request) => execute<AdaptiveRequest, AdaptiveResponse>(request, "adaptVolume", false),
+    reviewPlateaus(request) {
+      const { result } = runtimeFacade.adaptVolume({ version: 1, operation: { plateau_review: request } });
+      if ("plateau_review" in result) return result.plateau_review;
+      if ("invalid" in result) throw new CaudexRuntimeError("Invalid plateau review: " + result.invalid, STATUS_INVALID_REQUEST);
+      throw new CaudexRuntimeError("Unexpected plateau review response.");
+    },
     estimateVolume: (request) => execute<VolumeEstimateRequest, VolumeEstimateImpact>(request, "estimateVolume", false),
   };
   const facade: Caudex = {
@@ -1853,6 +1863,7 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
     instantiateProgram: runtimeFacade.instantiateProgram,
     prepareProgram: runtimeFacade.prepareProgram,
     adaptVolume: runtimeFacade.adaptVolume,
+    reviewPlateaus: runtimeFacade.reviewPlateaus,
     reviewPreferences: runtimeFacade.reviewPreferences,
     estimateVolume(request) {
       return execute<VolumeEstimateRequest, VolumeEstimateImpact>(request, "estimateVolume", false);

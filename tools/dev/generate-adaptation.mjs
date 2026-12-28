@@ -52,7 +52,7 @@ function describe(key, path) {
       "AdaptiveTraceGraph", "AdaptiveTraceNode", "AdaptiveTracePolicy",
       "AdaptiveRequest", "AdaptiveResponse", "AdaptiveCapabilityEstimate",
       "AdaptiveCapabilityEvidence", "AdaptiveCapabilityCalibration",
-      "AdaptiveBoundsDiagnostic", "AdaptiveBoundsReport",
+      "AdaptiveBoundsDiagnostic", "AdaptiveBoundsReport", "AdaptiveProgramsPlateausFinding",
       "AdaptiveProgramsCatalogEntry", "AdaptiveProgramsLibraryMissing",
       "AdaptiveProgramsLifecycleProgramStateProposal",
     ].includes(name));
@@ -87,6 +87,10 @@ for (const root of [
 // Narrow structural bounds where the domain contract is stricter than the
 // general wire collection limit. Output-only contribution rows use their own limit.
 for (const [name, fields] of Object.entries({
+  AdaptiveProgramsPlateausRequest: { lifts: 16 },
+  AdaptiveProgramsPlateausLift: { observations: 32 },
+  AdaptivePlateauReview: { findings: 16, options: 8 },
+  AdaptiveResult: { plateau_rows: 32 },
   AdaptiveBoundsPolicy: { jumps: 16 },
   AdaptiveBoundsRequest: { exercises: 18 },
   AdaptiveBoundsExercise: { sets: 65 },

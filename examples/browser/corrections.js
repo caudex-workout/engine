@@ -58,6 +58,7 @@ export async function correctSet({ athlete, engine, catalog, save, metrics }, en
   const impacts = ["Progress and future suggestions will use the corrected history."];
   if (lanes.size) impacts.push("Roll back accepted loads for " + [...lanes.keys()].join(", ") +
     " to their values before this workout or starting loads.");
+  if (affected.some(e => e.rotation?.accepted)) impacts.push("Roll back rotation targets from this workout onward.");
   if (resetVolume) impacts.push("Roll back adaptive volume and review corrected evidence on Today.");
   if (athlete.preview) impacts.push("Discard the current preview and generate it again on Today.");
   if (athlete.planning) impacts.push("Your program position stays the same.");
@@ -76,6 +77,7 @@ export async function correctSet({ athlete, engine, catalog, save, metrics }, en
     else delete athlete.volume;
   }
   for (const item of affected) {
+    if (item.rotation) item.rotation.superseded = true;
     if (!item.manual || item.volumeDecision) item.superseded = true;
     if (item.volumeDecision) {
       item.originalVolumeDecision = item.volumeDecision;

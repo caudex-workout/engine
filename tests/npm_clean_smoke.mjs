@@ -142,6 +142,13 @@ const ergonomic = program.recommend({ asOf: request.asOf, trainingContext: reque
 const result = caudex.recommendSession(request);
 const invalid = caudex.recommendSession({ ...request, schemaVersion: 2 });
 const discovered = caudex.listMethodologies();
+const plateau = caudex.reviewPlateaus({ instance_id: { bytes: "training" }, revision: 0,
+  lifts: [{ exercise_id: { bytes: "bench" }, observations: [], adherence: null }] });
+if (!adaptiveSchema.$defs.AdaptiveRequestOperation.properties.plateau_review ||
+    !adaptiveSchema.$defs.AdaptiveResult.properties.plateau_rows ||
+    plateau.options.length || plateau.findings[0].reason !== "insufficient_observations") {
+  throw new Error("npm clean-consumer packaging: plateau review missing from schema or runtime");
+}
 const presets = caudex.adaptVolume({ version: 1, operation: { program_library: { list: {} } } });
 if (!adaptiveSchema.$defs.AdaptiveRequestOperation.properties.program_library ||
     !adaptiveSchema.$defs.AdaptiveResult.properties.program_library ||

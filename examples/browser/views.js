@@ -13,7 +13,7 @@ export function preferences(parent, { field, row, add, details, button }, curren
   const c = current ?? {};
   if (!current) {
     add(parent, "h2", "Set up your training");
-    add(parent, "p", "Track on your own or choose a program below. You can change this in Settings.");
+    add(parent, "p", "Choose a guided plan below or track independently. After setup, open Program for more first-party programs, including bodyweight and strength rotations.");
   }
   const basic = row(parent);
   const name = field(basic, "Name", c.name ?? "Athlete");
@@ -31,30 +31,23 @@ export function preferences(parent, { field, row, add, details, button }, curren
   const minutes = field(planRow, "Session minutes", c.minutes ?? 45);
   const frequency = field(planRow, "Sessions per week", c.frequency ?? 3);
   const guidance = add(parent, "p");
-  const describe = () => {
-    const manual = program.value === "manual";
-    for (const input of [goal, gear, estimate, minutes, frequency]) input.parentElement.hidden = manual;
-    more.hidden = manual;
-    if (manual) {
-      guidance.textContent = "Track independently. Choose a program here whenever you want recommendations.";
-      return;
-    }
-    const plan = {
-      upper: "Bench press and optional fly work.",
-      split: "Alternate chest work with squats and Romanian deadlifts.",
-      "full-body": "Alternate squat, bench and row with Romanian deadlift, shoulder press and row. Allow 45 minutes.",
-    };
-    guidance.textContent = plan[program.value] + " Customize equipment and increments in Settings. The bench estimate sets the starting RPE load. Double progression starts at 45 lb.";
-  };
-  program.onchange = describe;
+  guidance.role = "status";
+  const methodRow = row(parent);
+  const method = field(methodRow, "Bench progression", c.method ?? "rpe", {
+    rpe: "RPE top set & backoffs", double: "Double progression",
+  });
+  const experience = field(methodRow, "Experience", c.experience ?? "", {
+    "": "Unspecified", novice: "New", intermediate: "Intermediate", advanced: "Advanced",
+  });
+  const methodGuide = add(parent, "p");
+  methodGuide.role = "status";
   const more = details(parent, "Schedule, exercises & progression");
   const options = row(more);
-  const experience = field(options, "Experience", c.experience ?? "", { "": "Unspecified", novice: "New", intermediate: "Intermediate", advanced: "Advanced" });
   const fly = field(options, "Fly preference", c.fly ?? "either", flyOptions);
-  const method = field(options, "Bench progression", c.method ?? "rpe", { rpe: "RPE top set & backoffs", double: "Double progression" });
   const sessions = field(options, "Build sessions per role", c.sessions ?? 4);
   const duration = rest ?? field(options, "Rest seconds", 90);
-  add(more, "p", "Fly preferences apply to programming. Double progression starts at 45 lb. Each method keeps its own progress. Preferred days are reminders and never block training.");
+  add(more, "p", "Choose 1–12 rounds of the listed workouts before a two-set bench deload. Preferred days are reminders. You can train whenever you’re ready.");
+  add(more, "p", "Mark preferred or excluded lifts in Exercises. Fine-tune your equipment and weight increments in Settings.");
   const days = row(more);
   const boxes = weekdays.map(day => {
     const box = field(days, day, day);
@@ -62,6 +55,35 @@ export function preferences(parent, { field, row, add, details, button }, curren
     box.checked = c.days?.includes(day) ?? false;
     return box;
   });
+  function describe() {
+    const manual = program.value === "manual";
+    for (const input of [goal, gear, estimate, minutes, frequency]) input.parentElement.hidden = manual;
+    methodRow.hidden = methodGuide.hidden = more.hidden = manual;
+    if (manual) {
+      guidance.textContent = "Track independently. Choose a program here whenever you want recommendations.";
+      return;
+    }
+    const full = program.value === "full-body";
+    fly.parentElement.hidden = full;
+    const plan = {
+      upper: "Bench press with optional cable or dumbbell fly work. Report recovery to review changes in chest volume.",
+      split: "Alternate adaptive chest sessions with squats and dumbbell Romanian deadlifts. Allow 30 minutes for lower body.",
+      "full-body": "Alternate squat, bench and row with Romanian deadlift, shoulder press and row. Allow 45 minutes per workout.",
+    };
+    const count = +sessions.value * (program.value === "upper" ? 1 : 2);
+    const cycle = Number.isInteger(+sessions.value) && +sessions.value >= 1 && +sessions.value <= 12
+      ? ` ${count} build workout${count === 1 ? "" : "s"}, then one bench deload.` : "";
+    const required = full ? 45 : program.value === "split" ? 30 : 20;
+    const fit = +minutes.value > 0 && +minutes.value < required
+      ? " Some sessions exceed your time limit. You can change it on Today." : "";
+    guidance.textContent = plan[program.value] + cycle + fit;
+    methodGuide.textContent = (method.value === "rpe"
+      ? "Bench for 5 reps at effort 8 out of 10, then do lighter sets at 90% of that load. Your starting max sets the first target. Record effort to update it."
+      : "Build from 8 to 12 reps before adding weight and returning to 8. Bench starts at 45 lb. Each bench method keeps its own progress.")
+      + " Other lifts use double progression.";
+  }
+  program.onchange = method.onchange = describe;
+  minutes.oninput = sessions.oninput = describe;
   describe();
   if (current && c.program !== "manual") add(parent, "p", "Changing the split, build length, bench method or starting estimate starts a new cycle and volume window. History and accepted loads stay intact. Estimates apply before the first accepted progression.");
   button(parent, current ? "Save preferences" : "Create athlete", () => {
@@ -102,25 +124,44 @@ export function displayMetrics(list, unit) {
   }).join(" · ");
 }
 
-function convert({ amount, unit }, target) {
+export function convert({ amount, unit }, target) {
   if (unit === target || !["kg", "lb"].includes(unit)) return Number(amount);
   return +(+amount * (unit === "lb" ? 0.45359237 : 1 / 0.45359237)).toFixed(2);
 }
 
+const reasons = new Map([
+  ["double_progression.prescribed.initial", "Start at the low end of the rep range and build up."],
+  ["double_progression.prescribed.state_without_history", "Use your saved weight and rep target."],
+  ["repetitions.increased.completed_target", "Meeting the target supports more reps at the same weight."],
+  ["load.increased.rep_range_completed", "Reaching the top of the range supports more weight and fewer reps."],
+  ["load.held.partial_completion", "Partial completion keeps the weight and rep target steady."],
+  ["load.regressed.partial_completion", "A partial session prompted a lower target weight."],
+  ["load.held.failed_completion", "The missed target keeps weight and reps steady."],
+  ["load.regressed.failed_completion", "The missed target prompted a lower weight."],
+  ["load.held.insufficient_successful_sets", "Complete more sets at the target before moving up."],
+  ["load.held.equipment_limit", "Your equipment limits the weight change. Keep the same rep target."],
+  ["load.selected.history_estimated_one_rep_max", "Your logged top set determined this weight."],
+  ["load.selected.state_estimated_one_rep_max", "This weight uses your saved estimated max."],
+  ["load.selected.initial_estimated_one_rep_max", "This weight uses your starting estimated max."],
+  ["estimate.decreased.rpe_overshoot", "Higher effort than planned lowered the estimate from this set."],
+  ["estimate.increased.rpe_undershoot", "Lower effort than planned raised the estimate from this set."],
+  ["estimate.held.rpe_within_tolerance", "Effort was on target, so the estimate from this set stands."],
+]);
+
 export function explanations(parent, result, { add, details, names }) {
-  const decisions = result?.explanations ?? [];
-  const messages = [...new Set(decisions.map(e => {
-    const summary = e.summary || e.message;
-    const exercise = names[e.subject?.exerciseId];
-    return exercise && summary ? exercise + " · " + summary : summary;
-  }).filter(Boolean))];
-  // Structural ordering traces belong in the laboratory.
-  if (messages[0]?.includes("exercise-slot order")) messages.shift();
-  if (!messages.length) return;
-  add(parent, "p", messages.shift());
-  if (messages.length) {
+  const messages = new Set();
+  for (const decision of result?.explanations ?? []) {
+    if (decision.code === "program.strategy.fixed_session") continue;
+    const reason = reasons.get(decision.code) ?? (decision.summary || decision.message);
+    const exercise = names[decision.subject?.exerciseId];
+    if (reason) messages.add(exercise ? exercise + " · " + reason : reason);
+  }
+  const [first, ...others] = messages;
+  if (!first) return;
+  add(parent, "p", first);
+  if (others.length) {
     const panel = details(parent, "Why this decision?");
-    for (const message of messages) add(panel, "p", message);
+    for (const message of others) add(panel, "p", message);
   }
 }
 
