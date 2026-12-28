@@ -160,9 +160,14 @@ test("the original split-database journal migrates its active workout on upgrade
         { ...tracking, revision: tracking.snapshot.workouts[0].revision });
     }, athlete);
     await old.goto("./");
-    await expect.poll(async () => (await stored(old))[0].tracking).toEqual(athlete.tracking);
+    // Opening the v1 journal from stored() can block the app's version upgrade.
+    await expect(action(old, "Record set")).toBeVisible();
+    expect((await stored(old))[0].tracking).toEqual(athlete.tracking);
     await old.reload();
-    await expect.poll(async () => (await stored(old))[0].preview).toEqual(athlete.preview);
+    await expect(action(old, "Record set")).toBeVisible();
+    const [resumed] = await stored(old);
+    expect(resumed.tracking).toEqual(athlete.tracking);
+    expect(resumed.preview).toEqual(athlete.preview);
   } finally {
     await old.close();
   }
