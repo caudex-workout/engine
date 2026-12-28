@@ -159,11 +159,37 @@ function details(parent, label, value) {
 
 export async function mountAthlete(root, inspect, methods) {
   const sandbox = Boolean(inspect);
-  const journal = sandbox ? await openJournal() : await openStore();
+  const journal = sandbox ? await openJournal() : await openStore(checkRuntime);
   const persistence = journal.persistence ?? new IndexedDbPersistenceAdapter({ databaseName: "caudex-sandbox-tracking-v1" });
   let athlete, active, busy = false;
   const clock = { now: () => new Date(Date.now() + (athlete?.offset ?? 0)).toISOString() };
   const engine = await createCaudex({ persistence, clock, wasmUrl: `../wasm/caudex.wasm${new URL(import.meta.url).search}` });
+  function checkRuntime(data) {
+    // Probe the installed engine without committing any transition or regenerating the plan.
+    if (data.pending?.volume) {
+      decideVolume((operation, input) => engine[operation](input), data.pending.volume, "reject");
+    }
+    if (data.tracking) {
+      const { snapshot } = data.tracking;
+      const [workout] = snapshot.workouts;
+      if (["active", "paused"].includes(workout.status)) {
+        const operation = workout.status === "active" ? "pauseWorkout" : "resumeWorkout";
+        const result = engine.applyTrackingCommand({ schemaVersion: 1, snapshot, command: {
+          [operation]: { scope: workout.scope, workoutId: workout.id, expectedRevision: workout.revision,
+            metadata: { commandId: crypto.randomUUID(), occurredAt: workout.startedAt } },
+        } });
+        if (result.outcome.rejected) throw new Error("Incompatible tracking snapshot.");
+      }
+    }
+    for (const entry of [...data.entries, data.pending]) {
+      if (!entry?.tracked) continue;
+      const { outcome } = engine.completeForEvaluation({ schemaVersion: 1, workout: entry.tracked,
+        catalog: workoutCatalog({ training: entry }, catalog) });
+      if (!outcome.accepted || JSON.stringify(outcome.accepted) !== JSON.stringify(entry.completion)) {
+        throw new Error("Recorded sets disagree with workout history.");
+      }
+    }
+  }
   const selectedKey = sandbox ? "caudex-sandbox-selected" : "caudex-training-selected";
   const metrics = list => sandbox ? rawMetrics(list) : displayMetrics(list, athlete.config.unit ?? "lb");
   const ui = { root, add, row, field, details, button, metrics, names, save, run, engine, forEvaluation, startSuggested };
@@ -337,6 +363,11 @@ export async function mountAthlete(root, inspect, methods) {
     active = null;
     ui.names = { ...names, ...Object.fromEntries((athlete?.customExercises ?? []).map(e => [e.id, e.name])) };
     root.replaceChildren();
+    if (journal.damaged?.size) {
+      const warning = add(root, "p", "Damaged or incompatible journal data was isolated. Restore a verified backup in Settings. Affected IDs: " +
+        [...journal.damaged].join(", "), "action-status");
+      warning.role = "alert";
+    }
     if (athlete) {
       try { localStorage.setItem(selectedKey, athlete.id); } catch { /* IndexedDB remains authoritative. */ }
     }
@@ -557,7 +588,10 @@ export async function mountAthlete(root, inspect, methods) {
     } catch (error) {
       const snapshot = athlete && { ...athlete, active: active?.workout,
         error: { name: error.name, message: error.message, code: error.code, issues: error.issues } };
-      try { await render(); } catch { /* Keep the original failure visible. */ }
+      try { await render(); } catch {
+        root.replaceChildren();
+        button(root, "Reload journal", () => location.reload());
+      }
       if (sandbox && snapshot && snapshot.id === athlete?.id) inspect(snapshot);
       const message = !sandbox && /[{}]/.test(error.message)
         ? "Couldn’t prepare this session. Check time, equipment and exercise preferences. Your last saved state is unchanged."
@@ -929,4 +963,25 @@ export async function mountAthlete(root, inspect, methods) {
     });
   });
   await render();
+  if (!sandbox) {
+    // Preserve unsubmitted fields when returning from the lock screen.
+    async function checkFreshness() {
+      if (busy || document.hidden || !athlete) return;
+      const current = athlete;
+      let message;
+      try {
+        if (!await journal.stale(current.id)) return;
+        message = "This athlete changed in another tab. Reload before editing.";
+      } catch {
+        message = "Cannot verify local storage. Reload before editing.";
+      }
+      if (busy || athlete !== current || root.querySelector("[role=alert]")) return;
+      const warning = add(root, "p", message, "action-status");
+      warning.role = "alert";
+      button(warning, "Reload journal", () => location.reload());
+      root.prepend(warning);
+    }
+    document.addEventListener("visibilitychange", checkFreshness);
+    window.addEventListener("pageshow", checkFreshness);
+  }
 }

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Upgrade the personal browser journal to schema 3 with atomic integrity
+  checks, visible save failures, isolation of damaged records and undo for
+  backup replacement. Existing version 1 training backups remain supported.
+  Verify cached runtime assets on resume and repair them on reconnect.
+
 - Duplicate browser workout templates or create them from finished sessions.
   Filter history and correct recorded sets with an explicit rollback of
   affected programming decisions. Progress now shows exercise logs, engine

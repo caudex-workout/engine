@@ -1,4 +1,8 @@
-import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "@playwright/test";
 import { test, expect } from "../test.mjs";
 import { stored } from "./playground.mjs";
 
@@ -7,10 +11,77 @@ const action = (page, name) => coach(page).getByRole("button", { name, exact: tr
 
 async function createPlan(page) {
   await page.goto("./");
+  await expect(page.locator("#offline-status")).toContainText("Offline ready");
   await coach(page).getByLabel("Name", { exact: true }).fill("Ren");
   await action(page, "Create athlete").click();
   await action(page, "Generate workout").click();
   await expect(action(page, "Accept & start")).toBeVisible();
+}
+
+test("a fresh browser process resumes the committed workout offline", async ({ baseURL }, info) => {
+  test.skip(info.project.name !== "chromium", "Run once against a real desktop Chromium profile.");
+  const profile = await mkdtemp(join(tmpdir(), "caudex-restart-"));
+  let context;
+  try {
+    context = await chromium.launchPersistentContext(profile, { baseURL });
+    const first = context.pages()[0];
+    await createPlan(first);
+    await action(first, "Accept & start").click();
+    await coach(first).getByLabel("Reps", { exact: true }).fill("7");
+    await action(first, "Record set").click();
+    await expect(coach(first)).toContainText("1 logged");
+    const before = await stored(first);
+    await context.close();
+
+    context = await chromium.launchPersistentContext(profile, { baseURL, offline: true });
+    const reopened = context.pages()[0];
+    expect((await reopened.goto("./")).fromServiceWorker()).toBe(true);
+    await expect(coach(reopened)).toContainText("1 logged");
+    expect(await stored(reopened)).toEqual(before);
+    await action(reopened, "Record set").click();
+    await expect(coach(reopened)).toContainText("2 logged");
+    const [after] = await stored(reopened);
+    expect(after.workoutId).toBe(before[0].workoutId);
+    expect(after.preview).toEqual(before[0].preview);
+    expect(after.revision).toBe(before[0].revision + 1);
+  } finally {
+    await context?.close();
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
+for (const failure of ["quota exhausted", "transaction aborted after request success"]) {
+  test(`recording a set rolls back visibly when ${failure}`, async ({ page, context }) => {
+    await createPlan(page);
+    await action(page, "Accept & start").click();
+    await expect(action(page, "Record set")).toBeVisible();
+    await context.setOffline(true);
+    const before = await stored(page);
+    await page.evaluate(quota => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (this.name !== "athletes") return put.apply(this, args);
+        IDBObjectStore.prototype.put = put;
+        if (quota) throw new DOMException("Test storage limit", "QuotaExceededError");
+        const request = put.apply(this, args);
+        request.addEventListener("success", () => this.transaction.abort());
+        return request;
+      };
+    }, failure === "quota exhausted");
+    await action(page, "Record set").click();
+    const alert = coach(page).getByRole("alert");
+    await expect(alert).toContainText(/not saved|could not save|unsaved/i);
+    if (failure === "quota exhausted") await expect(alert).toContainText(/quota|space|full/i);
+    expect(await stored(page)).toEqual(before);
+    await page.reload();
+    await expect(action(page, "Record set")).toBeVisible();
+    expect(await stored(page)).toEqual(before);
+    await action(page, "Record set").click();
+    await expect(coach(page)).toContainText("1 logged");
+    const [after] = await stored(page);
+    expect(after.revision).toBe(before[0].revision + 1);
+    expect(after.preview).toEqual(before[0].preview);
+  });
 }
 
 test("two tabs cannot start competing workouts for one prescription", async ({ page, context }) => {
@@ -21,6 +92,8 @@ test("two tabs cannot start competing workouts for one prescription", async ({ p
   await action(page, "Accept & start").click();
   await expect.poll(async () => (await stored(page))[0].workoutId).toBeTruthy();
   const winner = await stored(page);
+  await second.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await expect(coach(second).getByRole("alert")).toContainText("another tab");
   await action(second, "Accept & start").click();
   await expect(coach(second).getByRole("alert")).toContainText("another tab");
   expect(await stored(second)).toEqual(winner);
@@ -41,6 +114,12 @@ test("a complete athlete backup restores active tracking and rejects damaged inp
   const restore = coach(page).getByLabel("Restore backup");
   copy.athlete.tracking.snapshot.workouts = [];
   await restore.setInputFiles({ name: "broken.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(copy)) });
+  await expect(coach(page).getByRole("alert")).toContainText("backup");
+  expect(await stored(page)).toEqual(before);
+  // A correct checksum cannot make an incomplete tracking snapshot safe.
+  copy.sha256 = createHash("sha256").update(JSON.stringify(copy.athlete)).digest("hex");
+  await restore.setInputFiles({ name: "incomplete.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(copy)) });
+  await expect(coach(page)).not.toHaveAttribute("inert", "");
   await expect(coach(page).getByRole("alert")).toContainText("backup");
   expect(await stored(page)).toEqual(before);
   page.once("dialog", dialog => dialog.dismiss());
@@ -107,6 +186,19 @@ test("concurrent finish and progression attempts apply one completion and one ad
   await expect(action(page, advance)).toBeVisible();
   const [review] = await stored(page);
   expect(review.pending.evaluation.ok).toBe(true);
+  await page.goto("./#settings");
+  const download = page.waitForEvent("download");
+  await action(page, "Export backup").click();
+  const file = JSON.parse(await readFile(await (await download).path(), "utf8"));
+  file.athlete.pending.completion.exercises[0].sets[0].actualMetrics[0].value.amount = "999";
+  file.sha256 = createHash("sha256").update(JSON.stringify(file.athlete)).digest("hex");
+  await coach(page).getByLabel("Restore backup").setInputFiles({
+    name: "mismatched-actuals.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await expect(coach(page).getByRole("alert")).toContainText("backup");
+  await page.goto("./#today");
+  await page.reload();
+  await expect(action(page, advance)).toBeVisible();
   await action(second, "Finish & review").click();
   await expect(coach(second).getByRole("alert")).toContainText("another tab");
   expect(await stored(page)).toEqual([review]);
@@ -116,6 +208,7 @@ test("concurrent finish and progression attempts apply one completion and one ad
   await expect(coach(second).getByRole("alert")).toContainText("another tab");
   const [saved] = await stored(second);
   expect(saved.entries.map(entry => entry.completion)).toEqual([review.pending.completion]);
+  expect(saved.entries[0].prescription).toEqual(preview.result.recommendation);
   expect(saved.planning.state).toEqual(review.pending.proposal.nextState);
   expect(saved.planning.state.revision).toBe(1);
   expect(saved.revision).toBe(review.revision + 1);
@@ -124,4 +217,71 @@ test("concurrent finish and progression attempts apply one completion and one ad
   for (const lane of review.pending.evaluation.progressionStateProposals) {
     expect(saved.lanes[lane.stateId]).toEqual(lane.state);
   }
+
+  await action(page, "Generate workout").click();
+  await expect(action(page, "Accept volume")).toBeVisible();
+  await second.reload();
+  await expect(action(second, "Accept volume")).toBeVisible();
+  await action(page, "Accept volume").click();
+  await expect(action(page, "Accept & start")).toBeVisible();
+  const [adapted] = await stored(page);
+  expect(adapted.entries[0].volumeDecision.action).toBe("accept");
+  expect(adapted.entries[0].completion).toEqual(saved.entries[0].completion);
+  expect(adapted.entries[0].prescription).toEqual(saved.entries[0].prescription);
+  await action(second, "Accept volume").click();
+  await expect(coach(second).getByRole("alert")).toContainText("another tab");
+  expect(await stored(second)).toEqual([adapted]);
+  await page.goto("./#settings");
+  file.athlete = structuredClone(adapted);
+  file.athlete.lanes.unaccepted = { schemaVersion: 1, data: {} };
+  file.sha256 = createHash("sha256").update(JSON.stringify(file.athlete)).digest("hex");
+  await coach(page).getByLabel("Restore backup").setInputFiles({
+    name: "unaccepted-state.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await expect(coach(page).getByRole("alert")).toContainText("backup");
+  expect(await stored(page)).toEqual([adapted]);
+});
+
+test("restore can be undone after restart and a corrupt record stays isolated", async ({ page }) => {
+  await createPlan(page);
+  await page.goto("./#settings");
+  const download = page.waitForEvent("download");
+  await action(page, "Export backup").click();
+  const path = await (await download).path();
+  await page.goto("./#today");
+  await action(page, "Accept & start").click();
+  await action(page, "Record set").click();
+  await expect(coach(page)).toContainText("1 logged");
+  const [active] = await stored(page);
+  await page.goto("./#settings");
+  const restore = coach(page).getByLabel("Restore backup");
+  page.once("dialog", dialog => dialog.accept());
+  await restore.setInputFiles(path);
+  await expect(action(page, "Undo last restore")).toBeVisible();
+  expect((await stored(page))[0].workoutId).toBeUndefined();
+  await page.reload();
+  page.once("dialog", dialog => dialog.accept());
+  await action(page, "Undo last restore").click();
+  await expect.poll(async () => (await stored(page))[0].tracking).toEqual(active.tracking);
+  await page.evaluate(async () => {
+    const request = indexedDB.open("caudex-journal-v1");
+    const db = await new Promise(resolve => { request.onsuccess = () => resolve(request.result); });
+    const tx = db.transaction("athletes", "readwrite");
+    const store = tx.objectStore("athletes");
+    const records = store.getAll();
+    records.onsuccess = () => {
+      const [row] = records.result;
+      delete row.tracking;
+      store.put(row);
+    };
+    await new Promise(resolve => { tx.oncomplete = resolve; });
+    db.close();
+  });
+  await page.reload();
+  await expect(coach(page).getByRole("alert")).toContainText("isolated");
+  expect((await stored(page))[0].tracking).toBeUndefined();
+  page.once("dialog", dialog => dialog.accept());
+  await restore.setInputFiles(path);
+  await expect(action(page, "Export backup")).toBeVisible();
+  expect((await stored(page))[0].preview).toEqual(active.preview);
 });

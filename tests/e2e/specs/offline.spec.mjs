@@ -190,3 +190,24 @@ test("train offline across restarts and use accepted performance in the next ses
     }
     expect(reps(next.preview.result.recommendation)).toBe(reps(first) + 1);
   });
+
+test("detect a damaged runtime offline and repair the pinned release on reconnect",
+  async ({ page, context }) => {
+    await page.goto("./");
+    const status = page.locator("#offline-status");
+    await expect(status).toContainText("Offline ready");
+    await context.setOffline(true);
+    await page.evaluate(async () => {
+      const name = (await caches.keys()).find(key => key.startsWith("caudex-shell:"));
+      const cache = await caches.open(name);
+      await cache.put("./wasm/caudex.wasm", new Response("damaged runtime"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(status).toContainText("Offline access unavailable");
+    await context.setOffline(false);
+    await expect(status).toContainText("Offline ready");
+    await context.setOffline(true);
+    const reopened = await context.newPage();
+    expect((await reopened.goto("./#developer")).fromServiceWorker()).toBe(true);
+    await expect(reopened.locator("#result-status")).toHaveText("Recommended");
+  });

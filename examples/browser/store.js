@@ -1,7 +1,8 @@
+import { acceptedLoads } from "./corrections.js";
 import { validateLibrary } from "./library.js";
 import { validateEquipment } from "./equipment.js";
 import { validateTemplates } from "./templates.js";
-import { resolveNextSession, validateProgram } from "@caudex-workout/engine";
+import { resolveNextSession, validateProgram, proposeProgramAdvancement } from "@caudex-workout/engine";
 import { IndexedDbPersistenceAdapter } from "@caudex-workout/persistence-indexeddb";
 
 const changed = "This athlete changed in another tab. Reload and check the latest workout before retrying.";
@@ -17,42 +18,106 @@ function workoutOf(record) {
   return record?.snapshot.workouts?.find(w => w.id === record.workoutId);
 }
 
-export async function openStore() {
-  const request = indexedDB.open("caudex-journal-v1", 2);
+export async function openStore(checkRuntime) {
+  const request = indexedDB.open("caudex-journal-v1", 3);
   request.onupgradeneeded = event => {
-    if (event.oldVersion === 0) request.result.createObjectStore("athletes", { keyPath: "id" });
+    const db = request.result;
+    const seals = db.createObjectStore("integrity");
+    db.createObjectStore("recovery");
+    if (!event.oldVersion) db.createObjectStore("athletes", { keyPath: "id" });
+    else {
+      const keys = request.transaction.objectStore("athletes").openKeyCursor();
+      keys.onsuccess = () => {
+        if (!keys.result) return;
+        seals.put("legacy", keys.result.key);
+        keys.result.continue();
+      };
+    }
   };
   const db = await new Promise((resolve, reject) => {
-    request.onblocked = () => reject(new Error("Close older Caudex tabs and reload to upgrade your journal."));
-    read(request).then(resolve, reject);
+    let blocked = false;
+    request.onblocked = () => {
+      blocked = true;
+      reject(new Error("Close older Caudex tabs and reload to upgrade your journal."));
+    };
+    read(request).then(connection => blocked ? connection.close() : resolve(connection), reject);
   });
   db.onversionchange = () => db.close();
   const legacy = new IndexedDbPersistenceAdapter({ databaseName: "caudex-journal-tracking-v1" });
 
   // A new stamp on every write also rejects stale tabs after deletion and
   // restoration of a backup containing the same numeric revision.
-  function commit(id, expected, next) {
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction("athletes", "readwrite");
-      const store = tx.objectStore("athletes");
-      const current = store.get(id);
-      current.onsuccess = () => {
-        if (current.result?.revision !== expected?.revision || current.result?.stamp !== expected?.stamp) {
-          tx.abort();
-          return;
-        }
-        if (next) store.put(next);
-        else store.delete(id);
-      };
-      tx.oncomplete = resolve;
-      tx.onabort = () => reject(tx.error ?? new Error(changed));
-    });
+  async function commit(id, expected, next, replacing = false) {
+    if (next && !Number.isSafeInteger(next.revision)) throw new Error("Revision limit reached. Changes not saved.");
+    let digest;
+    try {
+      digest = next && await checksum(next);
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(["athletes", "integrity", "recovery"], "readwrite", { durability: "strict" });
+        const store = tx.objectStore("athletes");
+        const seals = tx.objectStore("integrity");
+        const recovery = tx.objectStore("recovery");
+        const current = store.get(id);
+        const seal = seals.get(id);
+        let failure;
+        seal.onsuccess = () => {
+          try {
+            if (!!current.result !== !!expected || current.result?.revision !== expected?.revision ||
+                current.result?.stamp !== expected?.stamp || seal.result !== known.get(id)?.seal ||
+                (expected && JSON.stringify(current.result) !== known.get(id)?.serialized)) {
+              throw new Error(changed);
+            }
+            if (next) {
+              if (replacing && current.result && !damaged.has(id)) {
+                recovery.put({ athlete: current.result, digest: seal.result }, id);
+              }
+              store.put(next);
+              seals.put(digest, id);
+            } else {
+              store.delete(id);
+              seals.delete(id);
+              recovery.delete(id);
+            }
+          } catch (error) {
+            failure = error;
+            tx.abort();
+          }
+        };
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(failure ?? tx.error ?? new Error("Write interrupted."));
+      });
+    } catch (error) {
+      if (error.message === changed) throw error;
+      throw new Error(error.name === "QuotaExceededError"
+        ? "Changes not saved. Storage quota exceeded. Free space and retry."
+        : "Changes not saved. Check browser storage and reload before retrying.");
+    }
+    if (next) remember(next, digest);
+    else known.delete(id);
+  }
+
+  const known = new Map();
+  const damaged = new Set();
+  const validated = new Map();
+  function remember(row, seal) {
+    known.set(row.id, { revision: row.revision, stamp: row.stamp, name: row.config?.name,
+      seal, serialized: JSON.stringify(row) });
+  }
+
+  async function replace(data) {
+    const previous = known.get(data.id);
+    if (!confirm(previous
+      ? "Replace all local data for " + (previous.name || data.id) + " with this backup, including any current workout?"
+      : "Restore " + data.config.name + " as a local athlete?")) return;
+    const revision = Number.isSafeInteger(previous?.revision) ? previous.revision + 1 : 1;
+    await commit(data.id, previous, { ...data, stamp: crypto.randomUUID(), revision }, true);
+    return data.id;
   }
 
   // Engine calls may span multiple promises. Stage their tracking changes
   // until the host can atomically commit the workout, proposal and cursor.
   const staged = new Map();
-  let known = new Map();
+
   const persistence = {
     async loadActiveWorkout(scope, id) {
       const record = staged.get(scope);
@@ -72,23 +137,67 @@ export async function openStore() {
 
   return {
     persistence,
+    damaged,
+    async stale(id) {
+      const row = await read(db.transaction("athletes").objectStore("athletes").get(id));
+      return JSON.stringify(row) !== known.get(id)?.serialized;
+    },
     async list() {
-      const rows = await read(db.transaction("athletes").objectStore("athletes").getAll());
-      // Version 1 kept tracking in a separate database. Copy only referenced
-      // snapshots. Interrupted upgrades retry safely without erasing the source.
-      for (const row of rows) {
-        if (row.workoutId && !row.tracking) {
-          const tracking = await legacy.loadActiveWorkout(row.id, row.workoutId);
-          if (!tracking) continue;
-          const next = { ...row, tracking, stamp: crypto.randomUUID() };
-          await commit(row.id, row, next);
-          Object.assign(row, next);
-        }
-      }
-      known = new Map(rows.map(({ id, revision, stamp, config }) => [id, { revision, stamp, name: config.name }]));
+      const tx = db.transaction(["athletes", "integrity", "recovery"]);
+      const [rows, seals, backups, keys] = await Promise.all([
+        read(tx.objectStore("athletes").getAll()),
+        read(tx.objectStore("integrity").getAll()),
+        read(tx.objectStore("recovery").getAllKeys()),
+        read(tx.objectStore("integrity").getAllKeys()),
+      ]);
+      const integrity = new Map(keys.map((key, i) => [key, seals[i]]));
+      known.clear();
+      damaged.clear();
       staged.clear();
-      for (const row of rows) if (row.tracking) staged.set(row.id, row.tracking);
-      return rows;
+      const valid = [];
+      for (const row of rows) {
+        const seal = integrity.get(row.id);
+        try {
+          remember(row, seal);
+          if (seal === "legacy") {
+            // Retry interrupted split-database upgrades without deleting the source.
+            const next = { ...row, stamp: crypto.randomUUID() };
+            if (row.workoutId && !row.tracking) next.tracking = await legacy.loadActiveWorkout(row.id, row.workoutId);
+            validateAthlete(next);
+            checkRuntime(next);
+            await commit(row.id, row, next);
+            Object.assign(row, next);
+          } else {
+            check(seal === await checksum(row));
+            // Recheck compatibility on cold launch or a write from another instance.
+            if (validated.get(row.id) !== seal) {
+              validateAthlete(row);
+              checkRuntime(row);
+            }
+          }
+          validated.set(row.id, known.get(row.id).seal);
+        } catch (error) {
+          if (error.message === changed || error.message?.includes("not saved")) throw error;
+          damaged.add(row.id);
+          continue;
+        }
+        valid.push(row);
+        if (row.tracking) staged.set(row.id, row.tracking);
+      }
+      this.backups = backups;
+      return valid;
+    },
+    async undo(id) {
+      const copy = await read(db.transaction("recovery").objectStore("recovery").get(id));
+      check(copy?.athlete.id === id && copy.digest === await checksum(copy.athlete));
+      validateAthlete(copy.athlete);
+      checkRuntime(copy.athlete);
+      return replace(copy.athlete);
+    },
+    async export(id) {
+      const row = await read(db.transaction("athletes").objectStore("athletes").get(id));
+      if (!row || JSON.stringify(row) !== known.get(id)?.serialized) throw new Error(changed);
+      return row;
     },
     async save(athlete) {
       const tracking = staged.get(athlete.id);
@@ -96,20 +205,18 @@ export async function openStore() {
       const next = { ...athlete, revision: (athlete.revision ?? 0) + 1, stamp: crypto.randomUUID() };
       if (athlete.workoutId) next.tracking = tracking;
       else delete next.tracking;
-      await commit(athlete.id, athlete, next);
+      await commit(athlete.id, known.has(athlete.id) ? athlete : undefined, next);
+      validated.set(next.id, known.get(next.id).seal);
       athlete.stamp = next.stamp;
       if (!athlete.workoutId) staged.delete(athlete.id);
     },
     async restore(file) {
       let data;
-      try { data = await decodeBackup(file); }
-      catch { throw new Error("Invalid or incompatible Caudex backup. No data was replaced."); }
-      const previous = known.get(data.id);
-      if (!confirm(previous
-        ? "Replace all local data for " + previous.name + " with this backup, including any current workout?"
-        : "Restore " + data.config.name + " as a local athlete?")) return;
-      await commit(data.id, previous, { ...data, stamp: crypto.randomUUID(), revision: (previous?.revision ?? 0) + 1 });
-      return data.id;
+      try {
+        data = await decodeBackup(file);
+        checkRuntime(data);
+      } catch { throw new Error("Invalid or incompatible Caudex backup. No data was replaced."); }
+      return replace(data);
     },
     remove: athlete => commit(athlete.id, athlete, null),
   };
@@ -127,14 +234,24 @@ function check(valid) {
 
 function checkExercises(exercises, tracking = false) {
   check(Array.isArray(exercises));
+  const memberships = new Set();
   for (const exercise of exercises) {
-    check(typeof exercise.exerciseId === "string" && Array.isArray(exercise.sets));
+    check(typeof exercise.exerciseId === "string" && exercise.exerciseId && Array.isArray(exercise.sets));
+    const sets = new Set();
+    if (tracking) {
+      check(typeof exercise.id === "string" && exercise.id && !memberships.has(exercise.id));
+      memberships.add(exercise.id);
+    }
     for (const set of exercise.sets) {
+      if (tracking) {
+        check(typeof set.id === "string" && set.id && !sets.has(set.id));
+        sets.add(set.id);
+      }
       check(["completed", "partial", "failed", "skipped"].includes(set.status) || tracking && set.status === "open");
       check(Array.isArray(set.actualMetrics) || tracking && set.actualMetrics == null);
       for (const metric of [...(set.targetMetrics ?? []), ...(set.actualMetrics ?? [])]) {
         check(typeof metric.code === "string" && typeof metric.value.unit === "string" &&
-          typeof metric.value.amount === "string" && Number.isFinite(Number(metric.value.amount)));
+          typeof metric.value.amount === "string" && metric.value.amount.trim() && Number.isFinite(Number(metric.value.amount)));
       }
     }
   }
@@ -162,6 +279,19 @@ export async function decodeBackup(file) {
   check(file.size <= 128 * 1024 * 1024);
   const { format, version, athlete, sha256 } = JSON.parse(await file.text());
   check(format === "caudex-training" && version === 1 && sha256 === await checksum(athlete));
+  return validateAthlete(athlete);
+}
+
+function checkPrescription(prescription) {
+  check(Array.isArray(prescription.exercises));
+  for (const exercise of prescription.exercises) {
+    check(typeof exercise.exerciseId === "string" && Array.isArray(exercise.sets) &&
+      exercise.sets.every(set => Array.isArray(set.targetMetrics) && set.targetMetrics.every(m =>
+        m.code && m.value?.unit && typeof m.value.amount === "string" && Number.isFinite(Number(m.value.amount)))));
+  }
+}
+
+function validateAthlete(athlete) {
   const { id, config, profile, planning, entries, lanes, log, workoutId, tracking, preview, pending } = athlete;
   check(Number.isSafeInteger(athlete.cycle) && athlete.cycle > 0 && Number.isSafeInteger(athlete.offset ?? 0));
   check(typeof id === "string" && id && profile.id === id &&
@@ -196,8 +326,12 @@ export async function decodeBackup(file) {
     if (entry !== pending) check(Number.isFinite(Date.parse(entry.date)));
     check(Array.isArray(entry.corrections ?? []) && (entry.corrections ?? []).every(note =>
       Number.isFinite(Date.parse(note.date)) && typeof note.text === "string" && note.text.length <= 500));
+    if (entry.prescription) checkPrescription(entry.prescription);
     const workout = entry.completion;
-    if (!workout) continue;
+    if (!workout) {
+      check(!entry.tracked && !entry.manual && !entry.acceptedProgression && entry.intent);
+      continue;
+    }
     check(workout.id && !ids.has(workout.id) && Number.isFinite(Date.parse(workout.completedAt)));
     ids.add(workout.id);
     checkExercises(workout.exercises);
@@ -214,19 +348,45 @@ export async function decodeBackup(file) {
       }
     }
   }
+  // Never replay proposals into the journal. Verify the supplied accepted
+  // state against the same decision history used by corrections.
+  const accepted = acceptedLoads(entries);
+  check(Object.keys(lanes).length === accepted.size);
+  for (const [key, state] of accepted) {
+    check(Object.hasOwn(lanes, key) && Number.isSafeInteger(state.schemaVersion) &&
+      Object.hasOwn(state, "data") && JSON.stringify(lanes[key]) === JSON.stringify(state));
+  }
   if (preview) {
     check(preview.result.ok && Array.isArray(preview.result.recommendation.exercises) && preview.context.intent &&
       Number.isFinite(Date.parse(preview.context.asOf)) && preview.context.intent.instanceId === planning.instance.id);
-    for (const exercise of preview.result.recommendation.exercises) {
-      check(typeof exercise.exerciseId === "string" && Array.isArray(exercise.sets) &&
-        exercise.sets.every(set => Array.isArray(set.targetMetrics) && set.targetMetrics.every(m => m.value?.unit && m.code)));
-    }
+    check(preview.context.intent.planningStateRevision === planning.state.revision);
+    checkPrescription(preview.result.recommendation);
   }
-  if (pending) check(pending.volume?.proposal || pending.intent && pending.proposal?.nextState);
+  if (pending?.volume) {
+    check(!pending.completion && !preview && pending.volume.proposal && pending.volume.inputs &&
+      pending.context.intent.instanceId === planning.instance.id &&
+      pending.context.intent.planningStateRevision === planning.state.revision);
+  } else if (pending) {
+    check(pending.intent.instanceId === planning.instance.id && pending.intent.planningStateRevision === planning.state.revision);
+    if (pending.completion) {
+      check(preview && pending.intent.occurrenceId === preview.context.intent.occurrenceId);
+      if (pending.evaluation?.ok) {
+        const proposals = pending.evaluation.progressionStateProposals;
+        check(Array.isArray(proposals) && proposals.every(lane =>
+          typeof lane.stateId === "string" && lane.stateId && lane.stateId !== "__proto__" &&
+          Number.isSafeInteger(lane.state.schemaVersion) && Object.hasOwn(lane.state, "data")));
+        check(new Set(proposals.map(lane => lane.stateId)).size === proposals.length);
+      }
+    } else check(!pending.evaluation && !pending.tracked && !preview);
+    const proposal = proposeProgramAdvancement({ ...planning, intent: pending.intent,
+      status: pending.completion ? "completed" : "skipped" });
+    check(JSON.stringify(proposal) === JSON.stringify(pending.proposal));
+  }
   if (workoutId) {
     const workout = workoutOf(tracking);
-    check(!pending && !ids.has(workoutId) && tracking.hostScopeKey === id && tracking.workoutId === workoutId &&
-      workout.scope.hostScopeKey === id && Number.isSafeInteger(workout.revision));
+    check(tracking.snapshot.workouts.length === 1 && typeof workoutId === "string" && !pending &&
+      !ids.has(workoutId) && tracking.hostScopeKey === id && tracking.workoutId === workoutId &&
+      workout.scope.hostScopeKey === id && (workout.scope.athleteId ?? id) === id && Number.isSafeInteger(workout.revision) && workout.revision >= 0);
     check(["active", "paused", "completed", "abandoned"].includes(workout.status));
     check(Array.isArray(athlete.training?.extras ?? []) && Number.isFinite(athlete.training?.restUntil ?? 0));
     checkExercises(workout.exercises, true);
@@ -252,14 +412,30 @@ export function dataControls(parent, store, athlete, run, render) {
   }
   element("h3", "Local data");
   element("p", "This browser holds your records. Clearing site data or storage eviction can erase them. Keep a private backup of each athlete.");
-  if (athlete) action("Export backup", async () => {
-    const backup = { format: "caudex-training", version: 1, athlete, sha256: await checksum(athlete) };
+  async function download(id, isolated = false) {
+    const saved = await store.export(id);
+    const backup = isolated ? { format: "caudex-isolated-record", version: 1, athlete: saved }
+      : { format: "caudex-training", version: 1, athlete: saved, sha256: await checksum(saved) };
     const blob = new Blob([JSON.stringify(backup)], { type: "application/json" });
+    if (!isolated && blob.size > 128 * 1024 * 1024) throw new Error("Backup exceeds the 128 MiB restore limit. No file was exported.");
     const link = document.createElement("a");
-    link.download = "caudex-" + new Date().toISOString().slice(0, 10) + ".json";
+    link.download = (isolated ? "isolated-" : "caudex-") + id.slice(0, 8) + "-" + new Date().toISOString().slice(0, 10) + ".json";
     link.href = URL.createObjectURL(blob);
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  }
+  if (athlete) action("Export backup", () => download(athlete.id));
+  for (const key of store.damaged) {
+    element("p", "Save a private copy for troubleshooting before replacing isolated data. This copy cannot be restored as a backup.");
+    action("Download isolated record · " + key, () => download(key, true));
+    if (store.backups.includes(key)) action("Recover previous journal · " + key, async () => {
+      const id = await store.undo(key);
+      if (id) await render(id);
+    });
+  }
+  if (athlete && store.backups.includes(athlete.id)) action("Undo last restore", async () => {
+    const id = await store.undo(athlete.id);
+    if (id) await render(id);
   });
   const label = element("label", "Restore backup");
   const file = document.createElement("input");
@@ -283,7 +459,7 @@ export function dataControls(parent, store, athlete, run, render) {
     });
   }
   if (athlete) action("Delete athlete", async () => {
-    if (!confirm("Delete " + athlete.config.name + " and their entire training journal on this device? This cannot be undone.")) return;
+    if (!confirm("Delete " + athlete.config.name + " and their entire training journal including local recovery copies on this device? This cannot be undone.")) return;
     await store.remove(athlete);
     await render(null);
   });

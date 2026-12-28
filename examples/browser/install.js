@@ -3,9 +3,10 @@ const workers = navigator.serviceWorker;
 let registration;
 let failed = false;
 let ready = false;
+let latestCheck = 0;
 
 function showStatus() {
-  const availability = ready ? (navigator.onLine ? "Offline ready" : "Offline · saved on device")
+  const availability = ready ? (navigator.onLine ? "Offline ready" : "Offline · app cached")
     : failed ? "Offline access unavailable" : "Preparing offline access…";
   const update = registration?.waiting
     ? " · Update ready. After training, close all Caudex windows and reopen."
@@ -14,6 +15,7 @@ function showStatus() {
 }
 
 function checkCache() {
+  const check = ++latestCheck;
   const controller = workers.controller;
   if (!controller) return;
   const channel = new MessageChannel();
@@ -21,13 +23,17 @@ function checkCache() {
   function finish(complete) {
     clearTimeout(timeout);
     channel.port1.close();
-    if (controller !== workers.controller) return;
+    if (check !== latestCheck || controller !== workers.controller) return;
     ready = complete;
     failed = !ready;
     showStatus();
   }
   channel.port1.onmessage = event => finish(event.data);
-  controller.postMessage("offline-status", [channel.port2]);
+  try {
+    controller.postMessage("offline-status", [channel.port2]);
+  } catch {
+    finish(false);
+  }
 }
 
 function observeInstall() {
@@ -46,9 +52,16 @@ async function connect() {
   registration.addEventListener("updatefound", observeInstall);
   observeInstall();
   checkCache();
-  window.addEventListener("offline", showStatus);
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) checkCache();
+  });
+  window.addEventListener("offline", () => {
+    showStatus();
+    checkCache();
+  });
   window.addEventListener("online", () => {
     showStatus();
+    checkCache();
     registration.update().catch(() => {});
   });
   document.addEventListener("visibilitychange", () => {

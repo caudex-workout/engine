@@ -154,21 +154,60 @@ in iPhone Safari. Open the installed app while online and wait for **Offline
 ready**. Close every Caudex window after training to activate waiting updates.
 The shell, catalog, fixtures and engine are cached as a verified release.
 
-The personal journal stores each athlete and active workout together in
-IndexedDB. Each committed edit checks the previous revision and write stamp
-to reject stale tabs. On first launch, old playground profiles, including
-sample athletes, stay available here. Referenced active workouts are copied
-from the original tracking database. Close older tabs if migration is
-blocked. The old tracking database remains for recovery. To erase all
-legacy and sandbox copies, clear site data after backing up other athletes.
+**Offline ready** describes the app cache only. The worker checks the bytes
+of the installed release, including WebAssembly, and tries to repair missing
+or damaged files when online. If offline access is unavailable, reconnect and
+wait for verification before relying on a restart. A partial update leaves
+the previous release in control. No connection is required for personal
+training, programming, history or local backup once the release is cached.
 
-Use **Settings → Export backup** for each athlete. Keep these unencrypted
-files private. Restore checks the format, version, checksum and record
-structure before asking for confirmation. Imports up to 128 MiB are
-supported. Restoring an existing ID replaces that athlete, including an
-active workout. Browser or installed-app storage may be separate, evicted
-or cleared. Request persistent storage where supported and keep backups.
-There is no cloud copy.
+### Resume a session
+
+Record each set and wait for the updated count before closing or locking
+the device. Typed fields that you have not submitted are temporary. Reopen
+**Today** with the same athlete, browser profile and site address to resume
+a committed workout or pending review. Check the last recorded set before
+retrying after an interruption. If a save fails, the app reports the error
+and attempts to reopen committed data. For quota errors, export what you
+can, free space without clearing this site's data, then retry.
+
+The personal journal commits an athlete's tracking snapshot, actual results,
+original prescription and programming decisions together in IndexedDB.
+Updates check both revision and write stamp. If another window changed the
+athlete, reload to review its work before entering more data. There is no
+automatic merge between windows or devices.
+
+Journal schema 3 adds integrity checks and a local recovery copy. Close
+older tabs if an upgrade is blocked. Existing profiles (including old
+playground samples) are checked with the installed engine before use.
+Referenced workouts from the original split database are copied without
+deleting the source. Interrupted conversions retry on next launch. A
+damaged or incompatible record is isolated, leaving other athletes usable.
+Save its private troubleshooting copy from Settings before replacing it.
+This raw copy cannot be imported as a verified backup.
+
+### Move or restore an athlete
+
+1. In **Settings**, select the athlete and choose **Export backup**. Save
+   the JSON outside the browser, preferably on another device. Repeat for
+   each athlete and after important sessions. Keep older copies.
+2. On the destination, open **Settings → Restore backup** and choose the
+   file. The app checks the `caudex-training` version 1 envelope, SHA-256
+   checksum, references, workout history and runtime compatibility before
+   confirmation. The limit is 128 MiB per file. Files are unencrypted.
+   Checksums detect accidental damage. Only load files you trust.
+3. Confirm the athlete and check Today and History. A matching athlete ID
+   replaces that entire journal, including active work. Different IDs stay
+   separate. **Undo last restore** swaps back the previous healthy journal,
+   replacing any intervening edits. Export those edits first. Only one
+   previous copy per athlete is retained. **Delete athlete** permanently
+   removes the current journal and its recovery copy after confirmation.
+
+Browser and installed-app storage may be separate. Quotas, private browsing,
+eviction or clearing site data can remove the journal, recovery copies and
+cached app. **Request persistent storage** can reduce eviction risk. It
+cannot guarantee retention. There is no cloud copy. To erase legacy and
+sandbox copies too, clear site data after backing up all other athletes.
 
 ## Developer playground and sandbox journal
 

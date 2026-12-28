@@ -3,7 +3,7 @@ import { workoutCatalog } from "./training.js";
 // Program position records which occurrences the athlete resolved. Only loads
 // and adaptive volume depend on the results of those occurrences. Restore the
 // last accepted values before the edit, without accepting proposals on replay.
-function acceptedLoads(entries) {
+export function acceptedLoads(entries) {
   const lanes = new Map();
   for (const entry of entries) {
     if (entry.superseded || !entry.acceptedProgression) continue;
