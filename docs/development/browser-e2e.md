@@ -141,7 +141,12 @@ and deployment → Source** and allow `main` in the **github-pages** environment
 Required reviewers will pause automatic deployment. Leave the custom domain
 unset for the project URL above. To republish manually, run
 **Required CI** on `main`. The same checks gate manual publication.
-**Browser qualification** retains weekly extended checks and manual profiles.
+**Browser qualification** schedules the extended profile for Mondays at
+08:23 UTC (03:23 EST or 04:23 EDT). GitHub may delay the start. A lightweight
+job checks whether a push to `main` triggered **Required CI** in the preceding
+7 days, regardless of its result. Without a matching run, browser setup
+and tests are skipped. Manual profiles and deployment smoke tests always
+bypass this check.
 Choose `deploy` there to test and upload without publishing, or `post` to
 check the public site independently.
 

@@ -8,7 +8,8 @@ on:
         required: true
         type: string
   schedule:
-    - cron: "23 5 * * 1"
+    # Monday at 03:23 EST / 04:23 EDT.
+    - cron: "23 8 * * 1"
   workflow_dispatch:
     inputs:
       profile:
@@ -25,8 +26,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  activity:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      recent: ${{ steps.pushes.outputs.recent }}
+    steps:
+      - name: Check for main pushes in the last 7 days
+        id: pushes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cutoff=$(date -u -d '7 days ago' +%FT%TZ)
+          recent=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f branch=main -f event=push -f "created=>=$cutoff" -F per_page=1 \
+            --jq '.total_count > 0')
+          echo "recent=$recent" >> "$GITHUB_OUTPUT"
+
   qualify:
-    if: inputs.site_url == '' && inputs.profile != 'post'
+    needs: activity
+    if: >-
+      ${{ !cancelled() && inputs.site_url == '' && inputs.profile != 'post' &&
+      (github.event_name != 'schedule' || needs.activity.outputs.recent == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

@@ -71,6 +71,16 @@ for (const command of [
   previous = index;
 }
 const browserWorkflow = await fs.readFile(".github/workflows/browser.yml", "utf8");
+
+if (
+  !browserWorkflow.includes('cron: "23 8 * * 1"') ||
+  !browserWorkflow.includes("date -u -d '7 days ago'") ||
+  !browserWorkflow.includes('actions/workflows/ci.yml/runs') ||
+  !browserWorkflow.includes('-f branch=main -f event=push -f "created=>=$cutoff"') ||
+  !browserWorkflow.includes("github.event_name != 'schedule' || needs.activity.outputs.recent == 'true'")
+) {
+  throw new Error("Scheduled browser qualification must check the preceding week of main pushes");
+}
 const ciWorkflow = await fs.readFile(".github/workflows/ci.yml", "utf8");
 if (!ciWorkflow.includes("node tests/e2e/run.mjs pr")) {
   throw new Error("Required CI must exercise the production browser consumer");
