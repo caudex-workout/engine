@@ -1,0 +1,36 @@
+name: Recover macOS runner acquisition
+
+on:
+  workflow_run:
+    workflows: [Required CI]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: recover-native-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt <= 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      pull-requests: read
+    steps:
+      # workflow_run uses the trusted default branch. Never check out the triggering revision.
+      - name: Load trusted recovery script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: tools/repo/recover-native.mjs
+          sparse-checkout-cone-mode: false
+      - name: Check acquisition failure and retry eligible job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/repo/recover-native.mjs

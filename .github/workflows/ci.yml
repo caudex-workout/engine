@@ -33,6 +33,8 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - name: Test macOS recovery policy
+        run: node --test tests/recover_native_test.mjs
       - name: Run fast checks
         run: zig build check-fast --summary all
       - name: Write summary
@@ -81,15 +83,11 @@ jobs:
             echo '- Required subsystems: core, contracts, methodologies, adapters, C/WASM/npm consumers, CLI, catalog, and executable documentation.'
           } >> "$GITHUB_STEP_SUMMARY"
 
-  native-compatibility:
-    name: Native compatibility (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  native-windows:
+    name: Native compatibility (windows-latest)
+    runs-on: windows-latest
     timeout-minutes: 20
-    steps:
+    steps: &native-steps
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,7 +106,14 @@ jobs:
       - name: Write summary
         if: always()
         shell: bash
-        run: echo "- Native C compatibility completed on ${{ matrix.os }}." >> "$GITHUB_STEP_SUMMARY"
+        run: echo "- Native C compatibility completed on ${{ runner.os }}." >> "$GITHUB_STEP_SUMMARY"
+
+  # Keep macOS failures visible without blocking or replaying Pages deployment.
+  native-macos:
+    name: Native compatibility (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps: *native-steps
 
   browser:
     name: Browser integration (Chromium and mobile)
@@ -153,7 +158,7 @@ jobs:
 
   deploy:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    needs: [quality, canonical-check, native-compatibility, browser]
+    needs: [quality, canonical-check, native-windows, browser]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

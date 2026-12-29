@@ -129,9 +129,10 @@ are shared.
 Required CI checks out the PR verification revision. Require **Browser
 integration (Chromium and mobile)** in branch protection. On pushes to
 `main`, **Required CI** uploads the exact directory tested by its `pr`
-profile. Once quality, canonical, native compatibility and browser checks
+profile. Once quality, canonical, Windows native compatibility and browser checks
 pass, it publishes that artifact to [the playground](https://caudex-workout.github.io/engine/).
-It then calls the browser workflow for live smoke only, checking the deployed
+macOS runs independently. Its failures remain visible in Required CI, but
+publication does not wait for it. After deployment, Required CI calls the browser workflow for live smoke only, checking the deployed
 SHA. The displayed version can match a release even when the source SHA
 includes new features. Main runs serialize through live smoke. After any
 environment approval the deploy job skips superseded revisions.

@@ -33,3 +33,18 @@ for boundary invariants, resource limits, reproducer commands, mutation
 classification, and extension guidance.
 
 Run the [Playwright browser profiles](browser-e2e.md) alongside the Zig checks for packaged browser verification.
+
+## macOS runner recovery
+
+After a failed Required CI run, the recovery workflow on the default branch
+checks the macOS job for GitHub's hosted runner acquisition error. GitHub can
+mark that job cancelled. Recovery requires an empty runner name, no steps,
+and the specific failure annotation. It checks the current branch or open PR
+head and the latest run attempt before requesting a job rerun.
+
+Attempts one and two can trigger a retry. Manual reruns count toward the same
+limit. After a third acquisition failure, Required CI stays red. Inspect the
+job annotations and the recovery workflow log before retrying manually.
+Pages deployment depends on Windows native compatibility and runs independently
+of macOS. Retrying the macOS job cannot redeploy the site. Run `node --test tests/recover_native_test.mjs` locally
+to check the policy without making GitHub API requests.

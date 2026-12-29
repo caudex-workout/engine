@@ -109,8 +109,9 @@ if (
   deployGate < 0 ||
   browserJob.indexOf("uses: actions/upload-pages-artifact@") < deployGate ||
   !browserJob.includes("path: zig-out/e2e/site/") ||
-  !ciWorkflow.includes(`  deploy:\n    if: ${mainOnly}`) ||
-  !ciWorkflow.includes("needs: [quality, canonical-check, native-compatibility, browser]") ||
+  !ciWorkflow.includes("  native-windows:\n    name: Native compatibility (windows-latest)\n    runs-on: windows-latest") ||
+  !ciWorkflow.includes("  native-macos:\n    name: Native compatibility (macos-latest)\n    runs-on: macos-latest") ||
+  !ciWorkflow.split("\n  deploy:")[1]?.startsWith(`\n    if: ${mainOnly}\n    needs: [quality, canonical-check, native-windows, browser]\n`) ||
   !ciWorkflow.includes('[[ "$head_sha" == "$GITHUB_SHA" ]]') ||
   !ciWorkflow.includes("if: steps.head.outputs.current == 'true'") ||
   !ciWorkflow.includes("uses: actions/deploy-pages@") ||
