@@ -30,11 +30,20 @@ choose **No program** to stop. Stopping retains history and accepted loads.
   sets with fresh IDs. Previous actuals become editable targets. Skipped sets
   retain their targets. No previous result counts as newly performed work.
 - Enter reps, duration in hours, minutes and seconds or distance in meters. Add load, RPE or
-  RIR as appropriate. Open **How to log a set** for effort examples. **Use as target** saves the plan without recording a
-  result. **Record set** saves the actual effort. Select a logged set to
-  correct it. **Edit exercise & sets** includes set type, duplication, removal,
-  reordering and substitution. Swapping remaining sets leaves logged work
-  on the original exercise.
+  RIR as appropriate. Open **How to log a set** for effort examples. Tap a
+  stepper once or hold to repeat. Use the exercise name to switch exercises.
+- **Update this set’s target** changes only the selected open set for this
+  workout. It leaves the original prescription, other sets and progression
+  alone. **Record set** saves the actual effort and confirms what was logged.
+- **Add set** starts an unplanned working set with editable numbers from the
+  current set or the last logged result. Check effort and duration before
+  recording. **Duplicate set** in **Edit exercise & sets** copies the plan
+  and set type instead. That menu also offers reordering and substitution.
+  Swapping remaining sets leaves logged work on the original exercise.
+- Select a logged set to correct it. **Cancel edit** keeps the saved result.
+  **Remove set** drops an open or skipped set immediately and asks before
+  deleting a recorded result. Removing the last set leaves the exercise
+  available for another set.
 - Pause and resume from Today. Pause saves the current draft. Typing alone
   does not guarantee recovery after a closure. Recorded edits survive an offline reload.
   **Skip all remaining sets** closes outstanding sets before review.

@@ -204,3 +204,93 @@ test("workout time includes rest and excludes multiple pauses across offline rel
   await coach.locator("summary").filter({ hasText: "Completed" }).click();
   await expect(coach).toContainText("Active 1:00:20 · Elapsed 1:01:40");
 });
+
+test("hold steppers, cancel and release without a trailing click", async ({ page, browserName }) => {
+  const { coach, button, tap } = await start(page);
+  const reps = coach.getByLabel("Reps", { exact: true });
+  const plus = button("Increase reps");
+  await tap("Increase reps");
+  await expect(reps).toHaveValue("1");
+  await plus.press("Space");
+  await expect(reps).toHaveValue("2");
+  await plus.hover();
+  await page.mouse.down();
+  await expect.poll(async () => Number(await reps.inputValue())).toBeGreaterThan(3);
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  const stopped = await reps.inputValue();
+  await page.mouse.up();
+  await page.waitForTimeout(220);
+  await expect(reps).toHaveValue(stopped);
+  await reps.fill("2");
+  await button("Decrease reps").focus();
+  await page.keyboard.down("Enter");
+  await expect(reps).toHaveValue("0");
+  await page.keyboard.up("Enter");
+  await expect(reps).toHaveValue("0");
+
+  if (browserName === "chromium") {
+    const session = await page.context().newCDPSession(page);
+    const box = await plus.boundingBox();
+    const touch = type => session.send("Input.dispatchTouchEvent", { type,
+      touchPoints: type === "touchStart" ? [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] : [] });
+    for (const end of ["touchCancel", "touchEnd"]) {
+      await reps.fill("0");
+      await touch("touchStart");
+      await expect.poll(async () => Number(await reps.inputValue())).toBeGreaterThan(1);
+      await touch(end);
+      const released = await reps.inputValue();
+      await page.waitForTimeout(220);
+      await expect(reps).toHaveValue(released);
+    }
+  }
+});
+
+test("touch logging preserves drafts across exercises and announces each transition once", async ({ page }) => {
+  const { coach, button, tap } = await start(page);
+  const reps = coach.getByLabel("Reps", { exact: true });
+  const selector = coach.getByLabel("Current exercise");
+  const record = button("Record set");
+  const rest = await button("Start rest").boundingBox();
+  const size = await record.boundingBox();
+  expect(size.width).toBeGreaterThanOrEqual(rest.width);
+  expect(size.height).toBeGreaterThanOrEqual(rest.height);
+  await reps.fill("7");
+  await tap("Add set");
+  await expect(reps).toHaveValue("7");
+  await reps.fill("9");
+  await coach.locator("summary").filter({ hasText: /^Add exercise$/ }).tap();
+  await coach.getByLabel("Search exercises").fill("plank");
+  await coach.getByLabel("Exercise to add").selectOption("free-exercise-db:Plank");
+  await tap("Add exercise");
+  await coach.getByLabel("Duration seconds", { exact: true }).fill("45");
+  await selector.selectOption({ index: 0 });
+  await expect(reps).toHaveValue("7");
+  await tap("Record set");
+  // A second activation on the newly rendered button must not log the next draft.
+  await record.evaluate(element => element.click());
+  await expect(coach).toContainText("1 set logged · 2 sets left");
+  await expect(reps).toHaveValue("9");
+  await expect(coach.locator(".set-notice")).toContainText("Set 1 recorded");
+  await tap("Record set");
+  await expect(coach.locator(".set-notice")).toContainText("Next exercise · Plank");
+  await expect(coach.getByLabel("Duration seconds", { exact: true })).toHaveValue("45");
+  await tap("Record set");
+  await expect(coach.locator(".set-notice")).toContainText("No sets left");
+  await expect(coach).toContainText("3 sets logged · 0 sets left");
+  await page.setViewportSize({ width: 720, height: 360 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = "125%"; });
+  await tap("Add set");
+  await expect(coach.getByLabel("Duration seconds", { exact: true })).toHaveValue("45");
+  await record.scrollIntoViewIfNeeded();
+  await reachable(record);
+  await tap("Remove set");
+  await selector.selectOption({ index: 0 });
+  await tap("Add set");
+  await reps.fill("11");
+  await tap("Record set");
+  await expect(coach.locator(".set-notice")).toContainText("No sets left");
+  await expect(selector.locator("option:checked")).toContainText("Bench press");
+  await tap("Add set");
+  await expect(reps).toHaveValue("11");
+  expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+});

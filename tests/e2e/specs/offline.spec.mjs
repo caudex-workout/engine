@@ -163,7 +163,7 @@ test("train offline across restarts and use accepted performance in the next ses
     await click("Record set");
     const id = (await journal()).workoutId;
     await page.reload();
-    await expect(coach).toContainText("1 logged");
+    await expect(coach).toContainText("1 set logged");
     for (let i = 1; i < sets.length; i++) await click("Record set");
     await click("Finish & review");
     const { evaluation, completion } = (await journal()).pending;

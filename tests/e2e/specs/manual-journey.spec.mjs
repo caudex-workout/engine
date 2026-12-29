@@ -74,7 +74,7 @@ test("finish an interrupted gym session offline and train from its template with
     await page.goto("about:blank");
     await context.setOffline(true);
     expect((await page.goto("./")).fromServiceWorker()).toBe(true);
-    await expect(coach).toContainText("2 logged · 1 left");
+    await expect(coach).toContainText("2 sets logged · 1 set left");
     const restored = await athlete();
     expect(restored.config.name).toBe("Rae");
     expect(restored.inventory.available).not.toContain("cable");

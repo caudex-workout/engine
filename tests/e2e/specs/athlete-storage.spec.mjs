@@ -29,17 +29,17 @@ test("a fresh browser process resumes the committed workout offline", async ({ b
     await action(first, "Accept & start").click();
     await coach(first).getByLabel("Reps", { exact: true }).fill("7");
     await action(first, "Record set").click();
-    await expect(coach(first)).toContainText("1 logged");
+    await expect(coach(first)).toContainText("1 set logged");
     const before = await stored(first);
     await context.close();
 
     context = await chromium.launchPersistentContext(profile, { baseURL, offline: true });
     const reopened = context.pages()[0];
     expect((await reopened.goto("./")).fromServiceWorker()).toBe(true);
-    await expect(coach(reopened)).toContainText("1 logged");
+    await expect(coach(reopened)).toContainText("1 set logged");
     expect(await stored(reopened)).toEqual(before);
     await action(reopened, "Record set").click();
-    await expect(coach(reopened)).toContainText("2 logged");
+    await expect(coach(reopened)).toContainText("2 sets logged");
     const [after] = await stored(reopened);
     expect(after.workoutId).toBe(before[0].workoutId);
     expect(after.preview).toEqual(before[0].preview);
@@ -77,7 +77,7 @@ for (const failure of ["quota exhausted", "transaction aborted after request suc
     await expect(action(page, "Record set")).toBeVisible();
     expect(await stored(page)).toEqual(before);
     await action(page, "Record set").click();
-    await expect(coach(page)).toContainText("1 logged");
+    await expect(coach(page)).toContainText("1 set logged");
     const [after] = await stored(page);
     expect(after.revision).toBe(before[0].revision + 1);
     expect(after.preview).toEqual(before[0].preview);
@@ -271,7 +271,7 @@ test("restore can be undone after restart and a corrupt record stays isolated", 
   await page.goto("./#today");
   await action(page, "Accept & start").click();
   await action(page, "Record set").click();
-  await expect(coach(page)).toContainText("1 logged");
+  await expect(coach(page)).toContainText("1 set logged");
   const [active] = await stored(page);
   await page.goto("./#settings");
   const restore = coach(page).getByLabel("Restore backup");

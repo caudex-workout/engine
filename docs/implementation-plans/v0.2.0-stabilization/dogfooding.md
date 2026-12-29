@@ -7,8 +7,9 @@ tracker. Keep decisions reproducible from explicit inputs and explainable
 across hosts. **W01 complete at `4a08ef6`. W02 complete at `e98c995`.
 W03 complete at `e159991`. W04 complete at `022c3c7`. W05 verified locally on 2026-12-29.
 W06 verified locally on 2026-12-29.
-Next is W07, active workout interaction and ergonomics.**
-W07–W15 remain open.
+W07 verified locally on 2026-12-29.
+Next is W08, rest timers, notifications and screen wake lock.**
+W08–W15 remain open.
 Preserve the original probes below for W15.
 
 Use this sequence for dogfooding. Reuse the [stabilization roadmap](roadmap.md)
@@ -109,7 +110,7 @@ fresh pages at 360 × 720. Repeat with the accessible selectors in
 
 ## Sequential work and acceptance register
 
-Each heading owns its entries. **DF02 is resolved locally. All other IDs remain open.** Findings below are source inspections unless measured
+Each heading owns its entries. See each workstream for current resolution and verification status. Findings below are source inspections unless measured
 above or explicitly exercised by a named test. Spec names abbreviate
 `tests/e2e/specs/<name>.spec.mjs`. They identify existing adjacent coverage,
 not proof of the new checks after the arrow. Browser paths are relative to
@@ -484,47 +485,65 @@ passed. Physical devices remain a W15 check.
 
 ### W07 — Active workout interaction and ergonomics
 
-Host changes in `training.js` and `training.css`. Extend `mobile-workout`
-for touch, keyboard and narrow layouts and `training` for persisted results.
-Use W04 target identity and W06 draft semantics.
+**DF05 · resolved · target scope.** “Use as target” issued one `reviseSet`.
+The new **Update this set’s target** action explains its scope beside the
+button. Only this open set's target changes. The draft, original prescription
+and W04 comparison remain available. Other sets, actuals, rest, future
+prescriptions and progression receive no update from this action. W05
+finish and acceptance rules still apply.
 
-- **DF05 · hidden explanation.** setEditor sends `reviseSet` with target
-  metrics. Help is collapsed. → Explain beside the action that it changes
-  this plan only. Verify no actual, completion, rest or advancement until Record.
-- **DF07 · draft gap.** Probe 2. `addSet` creates an empty working set.
-  Defaults prefer actuals then target then same-kind logged work or history.
-  Draft is keyed by set ID. Existing touch test repeats recorded 85 × 8.
-  → Define which fields carry forward from valid current input. Preserve
-  source draft, units and prior target, never copy completion or silently
-  record effort. Test draft, recorded, timed, failed and warm-up cases.
-- **DF09 · missing repeat.** stepField handles click only. → One step per tap,
-  delayed bounded repeat respecting increments and minimum, immediate stop on
-  release, cancellation, blur or navigation. Test no extra synthetic click.
-- **DF10 · visual risk.** exerciseControls uses secondary styling despite
-  confirmed removal of all sets. → Use red with explicit destructive wording,
-  test cancel preserves work and confirm removes only selected membership.
-- **DF13 · discoverability.** Probe 2. `removeSet` is inside Edit exercise &
-  sets for a selected set. Recorded removal asks confirmation. → Surface next
-  to Add set and test open, recorded, last-set and cancellation behavior.
-- **DF14 · unclear units.** Header counts logged and open sets without nouns.
-  → Check zero, singular and plural labels after record, skip and reopen.
-- **DF15 · duplication.** train renders a selector then currentExercise adds
-  a heading. → One accessible heading/selector with remaining count, unique
-  repeated memberships and correct focus after reorder or resume.
-- **DF18 · missing transition cue.** advance clears selection on last open
-  set and render falls through to first open exercise. → Announce destination
-  visibly and to assistive technology, respect reduced motion and distinguish
-  final workout, skip and correction from a genuine transition.
-- **DF19 · confirmed layout mismatch.** Probe 2. Narrow rest grid spans both
-  columns while set actions share space. → Equal primary width and comparable
-  touch height without obstruction at 360 px, larger text and landscape.
-- **DF22 · visual ambiguity.** Cancel edit clears draft and selected set with
-  secondary styling. → Red discard cue plus explicit label distinct from
-  deletion. Verify saved actuals survive cancellation and reload.
-- **DF33 · text-only controls.** exerciseControls and `templates.js`
-  editExercise both render move labels. → Add directional arrows with
-  accessible names. Verify boundaries, focus and persisted order in both
-  editors (`templates` too).
+**DF07, DF13 · resolved · set identity.** Probe 2 exposed an empty Add set
+and buried removal. In `training.js`, Add set creates a fresh open working
+set. A separate draft carries displayed load or assistance, reps, RPE, RIR,
+duration and distance with their source units. A running effort stops on the
+source. The copy has no measured provenance, outcome history, target or
+actual. With no editor, the last logged result supplies defaults. Duplicate
+set still copies kind and plan. Remove set sits beside Add set. Open and
+skipped sets disappear immediately. Recorded results require confirmation
+showing the set number, saved numbers and irreversible loss. An empty
+exercise remains usable.
+
+**DF09, DF19 · resolved · repetitive input.** The click-only controls now
+repeat after 400 ms at 100 ms intervals with configured steps, zero floor
+and a 65,535 rep ceiling. Pointer capture, cancellation, focus and visibility
+handling stop repetition. Keyboard activation steps immediately. The release
+click cannot add another step. In `training.css`, Record set spans the row
+and is at least as tall as Start rest.
+
+**DF10, DF22, DF33 · resolved · editing.** Red outlined removal actions
+distinguish deletion from red text-only Cancel edit, which discards the
+correction draft. Exercise and set moves use named arrow buttons in the
+workout. Template exercise moves use the same helper in `views.js`.
+Focus returns to the moved editor summary.
+
+**DF14, DF15, DF18 · resolved · navigation and feedback.** The exercise
+heading is a selector keyed by membership and numbered in workout order.
+Counts include singular or plural set labels. Per-set drafts survive
+navigation. After persistence, a motion-free status names the recorded set
+and announces the next exercise or no sets left. Corrections get a separate
+acknowledgment. Finishing out of order keeps the final exercise selected
+for Add set. Skips never announce a recording. The replacement record
+button ignores repeat activation for 350 ms. W08 owns rest expiry signals,
+notifications and wake lock. It should keep those separate from recording
+and avoid a second transition cue.
+
+**Regression coverage.** `mobile-workout` exercises 360 × 720 touch logging,
+720 × 360 landscape at 125% text, reachability, hold and cancellation,
+keyboard and mouse input, repeat activation and switching between bench
+and timed work. `training` covers target versus actual, warm-up and failed
+sets, assistance, correction cancellation, destructive confirmation and
+reload. `templates` checks arrow boundaries, focus and persisted order.
+The initial portable journey failed on the obsolete “1 logged” assertion.
+It now checks the explicit set noun, as do storage and offline tests.
+
+**Verification on 2026-12-29.** `zig build check -j2 --summary failures`
+passed. After one extra Space adjustment, suppressing native key-up
+activation passed 16 repeated stepper tests. The full local browser run
+(`node tests/e2e/run.mjs local --reuse --project=chromium --project=mobile-chromium --workers=5`)
+passed 190 tests with the expected desktop-only recovery skip and one
+mobile offline repair timeout on reconnect. Two single-worker reruns of
+the mobile offline spec passed all eight cases without changes. Physical
+device checks remain with W15.
 
 ### W08 — Rest timers, notifications, and screen wake lock
 

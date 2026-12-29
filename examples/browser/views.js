@@ -10,6 +10,14 @@ export const excluded = choice => ({
   "only-db": ["fly"], "only-cable": ["db-fly"], none: ["fly", "db-fly"],
 })[choice] ?? [];
 
+export function moveButton(parent, ui, item, direction, move) {
+  const label = "Move " + item + " " + direction;
+  const control = ui.button(parent, label, move, "secondary");
+  const arrow = ui.add(control, "span", direction === "up" ? "↑ " : "↓ ");
+  arrow.setAttribute("aria-hidden", "true");
+  control.prepend(arrow);
+}
+
 export function preferences(parent, { field, row, add, details, button }, current, submit) {
   const c = current ?? {};
   if (!current) {

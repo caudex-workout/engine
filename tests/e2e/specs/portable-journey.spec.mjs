@@ -59,7 +59,7 @@ test("move a paused program to a fresh offline device and progress from the comb
     }
     await page.locator('#tabs a[href="#today"]').click();
     await click(page, "Resume workout");
-    await expect(coach).toContainText("1 logged · 5 left");
+    await expect(coach).toContainText("1 set logged · 5 sets left");
     for (let i = 0; i < 5; i++) await click(page, "Record set");
     await click(page, "Finish & review");
     await page.reload();
@@ -82,7 +82,7 @@ test("move a paused program to a fresh offline device and progress from the comb
     await click(page, "Accept & start");
     await click(page, "Record set");
     await page.reload();
-    await expect(coach).toContainText("1 logged");
+    await expect(coach).toContainText("1 set logged");
     const continued = await journal();
     expect(continued.workoutId).not.toBe(saved.workoutId);
     expect(continued.entries).toEqual(next.entries);

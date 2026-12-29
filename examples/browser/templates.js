@@ -1,3 +1,4 @@
+import { moveButton } from "./views.js";
 import { durationFields } from "./duration.js";
 import { kg, lb, metrics, minutes, reps as repetitions, rir, rpe, seconds } from "@caudex-workout/engine";
 
@@ -198,6 +199,8 @@ function editExercise(panel, ui, athlete, template, exercise, index) {
     : display(first.targetMetrics);
   const summary = [names[id] ?? id, countLabel, description, unavailable].filter(Boolean);
   const editor = details(panel, summary.join(" · "));
+  const editorId = position => "template-" + athlete.templates.indexOf(template) + "-exercise-" + position;
+  editor.id = editorId(index);
   if (unavailable) add(editor, "p", "Remove this exercise or restore its availability in Exercises before starting.");
   const count = countField(editor, ui, exercise.sets.length);
   const options = { all: "All sets" };
@@ -229,15 +232,17 @@ function editExercise(panel, ui, athlete, template, exercise, index) {
     revise(template);
     return save();
   });
-  function move(to) {
+  async function move(to) {
     template.exercises.splice(index, 1);
     template.exercises.splice(to, 0, exercise);
     revise(template);
-    return save();
+    const destination = editorId(to);
+    await save();
+    requestAnimationFrame(() => ui.root.querySelector("#" + destination + " > summary")?.focus());
   }
-  if (index > 0) button(controls, "Move exercise up", () => move(index - 1), "secondary");
+  if (index > 0) moveButton(controls, ui, "exercise", "up", () => move(index - 1));
   if (index + 1 < template.exercises.length) {
-    button(controls, "Move exercise down", () => move(index + 1), "secondary");
+    moveButton(controls, ui, "exercise", "down", () => move(index + 1));
   }
   button(controls, "Remove from template", () => {
     template.exercises.splice(index, 1);

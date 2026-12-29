@@ -78,7 +78,15 @@
 #coach .training .set-numbers > label { grid-column: span 1; align-content: end; }
 .step-field { display: grid; grid-column: span 2; grid-template-columns: 1fr 1fr; gap: .3rem; }
 .step-field label { grid-column: 1 / -1; }
-#coach .step-field button { padding: 0; font-size: 1.4rem; color: var(--acid); background: var(--acid-soft); }
+#coach .step-field button {
+  padding: 0;
+  font-size: 1.4rem;
+  color: var(--acid);
+  background: var(--acid-soft);
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
 #coach .training .step-field input { font-size: 1.4rem; padding-block: .4rem; }
 #coach .training .rest-duration { flex: 0 1 7rem; gap: .1rem; }
 #coach .training .rest-duration select { padding: .35rem; }
@@ -128,3 +136,10 @@
 }
 #coach .duration-fields small { grid-column: 1 / -1; }
 #coach .duration-fields label, #coach .duration-fields input { min-width: 0; width: 100%; }
+
+#coach .training > h3 select { width: 100%; font-size: 1.1rem; font-weight: 700; color: var(--acid); }
+#coach .training .set-notice { display: block; color: var(--acid); }
+#coach .training .set-actions .primary { grid-column: 1 / -1; grid-row: 1; }
+#coach .training .set-target { display: grid; gap: .25rem; }
+#coach .training .destructive { color: var(--error); border-color: currentColor; }
+#coach .training .cancel-edit { color: var(--error); border-color: transparent; }
