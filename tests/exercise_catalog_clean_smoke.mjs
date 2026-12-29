@@ -15,12 +15,14 @@ try {
   run("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", join(pack, tarball)], project);
   await writeFile(join(project, "smoke.mjs"), `
 import { readFile } from "node:fs/promises";
-import { catalog, project, resolveContent, search, validateContentManifest } from "@caudex-workout/exercise-catalog";
+import { catalog, equipmentSatisfied, project, resolveContent, search, validateContentManifest } from "@caudex-workout/exercise-catalog";
 import asset from "@caudex-workout/exercise-catalog/catalog.json" with { type: "json" };
 import manifest from "@caudex-workout/exercise-catalog/source-manifest.json" with { type: "json" };
 const [record] = search({ text: "air bike", limit: 1 });
 if (!record || project(record).id !== record.id || asset.fingerprint !== catalog.fingerprint || catalog.mediaIncluded) throw new Error("clean catalog package failed");
 if (manifest.license !== "Unlicense" || manifest.normalizedOutputFingerprint !== catalog.fingerprint) throw new Error("catalog source manifest mismatch");
+const custom = { knowledge: { equipmentConfigurations: [["bar", "bench"], ["db", "support"]] } };
+if (!equipmentSatisfied(custom, new Set(["db", "support"])) || equipmentSatisfied(custom, new Set(["db", "bench"]))) throw new Error("incomplete setup selected");
 const empty = { schemaVersion: 1, resources: [] };
 validateContentManifest(empty);
 if (resolveContent(empty, record.id, "video", "en") !== undefined) throw new Error("unexpected video");
@@ -33,7 +35,7 @@ if (!upstreamLicense.includes("free and unencumbered software released into the 
   run(process.execPath, ["smoke.mjs"], project);
   await writeFile(join(project, "smoke.ts"), `
 import { resolveContent, search, validateContentManifest, type ContentResource, type ExerciseCatalogRecord } from "@caudex-workout/exercise-catalog";
-const result: ExerciseCatalogRecord[] = search({ category: "strength", limit: 2 });
+const result: ExerciseCatalogRecord[] = search({ modality: "strength", availableEquipmentIds: ["caudex.equipment:dumbbell"], limit: 2 });
 const manifest: unknown = JSON.parse('{"schemaVersion":1,"resources":[]}');
 validateContentManifest(manifest);
 const cue: ContentResource | undefined = resolveContent(manifest, result[0].id, "cues", "en");

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { test, expect } from "../test.mjs";
 import { stored } from "./playground.mjs";
 
@@ -73,7 +74,8 @@ test("custom identities survive edits, archived history keeps its original name 
   await coach.getByLabel("Aliases", { exact: true }).fill("HKP, Half-kneeling DB");
   await select("Primary muscle", "shoulders");
   await select("Exercise movement", "vertical-push");
-  await select("Exercise equipment", "dumbbell");
+  await open("Equipment setup 1");
+  await coach.getByRole("checkbox", { name: "Dumbbell", exact: true }).check();
   await click("Create exercise");
   const [exercise] = (await athlete()).customExercises;
   expect(exercise.id).toMatch(/^custom:/);
@@ -181,4 +183,114 @@ test("library preferences reach scheduled programming and invalidate conflicting
   await click("Generate workout");
   await expect(coach.getByRole("alert")).toContainText("Bench press is excluded");
   expect((await stored(page))[0].planning).toEqual(planned.planning);
+});
+
+test("custom setups, modalities and muscle roles survive authoring and filtering", async ({ page }) => {
+  const { coach, click, select, open, athlete } = await setup(page);
+  const name = "Twin setup press";
+  const check = label => coach.getByRole("checkbox", { name: label, exact: true }).check();
+  await open("New custom exercise");
+  await coach.getByLabel("Exercise name", { exact: true }).fill(name);
+  await select("Primary muscle", "chest");
+  await open("Secondary muscles");
+  await expect(coach.getByRole("checkbox", { name: "Chest" })).toBeDisabled();
+  await check("Shoulders");
+  await check("Triceps");
+  await open("Modalities");
+  await check("Powerlifting");
+  await open("Equipment setup 1");
+  await check("Barbell");
+  await check("Flat bench");
+  await click("Add alternative setup");
+  await check("Dumbbell");
+  await check("Adjustable bench");
+  await click("Create exercise");
+  const [lift] = (await athlete()).customExercises;
+  expect(lift.knowledge.modalities).toEqual(expect.arrayContaining(["strength", "powerlifting"]));
+  expect(lift.knowledge.loadingMode).toBe("external_load");
+  expect(lift.knowledge.equipmentConfigurations).toEqual([
+    ["barbell", "flat-bench"], ["dumbbell", "adjustable-bench"],
+  ]);
+  expect(lift.muscleContributions).toEqual([
+    { muscleId: "caudex.muscle:chest", role: "primary" },
+    { muscleId: "caudex.muscle:shoulders", role: "secondary" },
+    { muscleId: "caudex.muscle:triceps", role: "secondary" },
+  ]);
+  await select("Equipment", "adjustable-bench");
+  await select("Muscle group", "triceps");
+  await select("Modality", "powerlifting");
+  await select("Availability", "yes");
+  await open(name);
+  await expect(coach).toContainText("Barbell + Flat bench or Dumbbell + Adjustable bench");
+  await open("Edit exercise");
+  await open("Secondary muscles");
+  await coach.getByRole("checkbox", { name: "Shoulders" }).uncheck();
+  await select("Record performance", "distance_duration");
+  await click("Save changes");
+  const [edited] = (await athlete()).customExercises;
+  expect(edited.muscleContributions).toEqual([lift.muscleContributions[0], lift.muscleContributions[2]]);
+  expect(edited.knowledge.equipmentConfigurations).toEqual(lift.knowledge.equipmentConfigurations);
+  expect(edited.knowledge.trackingDimensions.map(d => d.metricCode)).toEqual(["distance", "duration"]);
+  expect(edited.knowledge.progressionCapabilities).toMatchObject({ externalLoad: false, duration: true });
+  await select("Modality", "strength");
+  await expect(coach.getByText(name, { exact: true })).toBeVisible();
+  await select("Modality", "external_load");
+  await expect(coach).toContainText("No matches");
+  await select("Modality", "distance_duration");
+  await open(name);
+  await click("Start with this exercise");
+  await coach.getByLabel("Distance (m)", { exact: true }).fill("200");
+  await coach.getByLabel("Duration (s)", { exact: true }).fill("45");
+  await click("Record set");
+  await click("Finish workout");
+  const [entry] = (await athlete()).entries;
+  expect(entry.completion.exercises[0].sets[0].actualMetrics.map(m => m.code).sort()).toEqual(["distance", "duration"]);
+  await page.goto("./#exercises");
+  await open(name);
+  await expect(coach.getByRole("button", { name: "Suggest next load" })).toHaveCount(0);
+});
+
+test("restore rejects conflicting custom facts and preserves legacy exercise definitions", async ({ page }) => {
+  const { coach, click, select, open, athlete } = await setup(page);
+  await open("New custom exercise");
+  await coach.getByLabel("Exercise name", { exact: true }).fill("Legacy curl");
+  await select("Primary muscle", "biceps");
+  await click("Create exercise");
+  const before = await athlete();
+  await page.goto("./#settings");
+  async function restore(exercise, version) {
+    const data = { ...before, customExercises: [exercise] };
+    const sha256 = createHash("sha256").update(JSON.stringify(data)).digest("hex");
+    const backup = { format: "caudex-training", version, athlete: data, sha256 };
+    await coach.getByLabel("Restore backup").setInputFiles({
+      name: "custom.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(backup)),
+    });
+    await expect(coach).not.toHaveAttribute("inert", "");
+  }
+  for (const corrupt of [
+    item => item.muscleContributions.push({ ...item.muscleContributions[0], role: "secondary" }),
+    item => item.knowledge.modalities.push("strength"),
+    item => item.knowledge.equipmentConfigurations.push(["barbell", "flat-bench"], ["flat-bench", "barbell"]),
+    item => { item.knowledge.progressionCapabilities.externalLoad = false; },
+  ]) {
+    const item = structuredClone(before.customExercises[0]);
+    corrupt(item);
+    await restore(item, 2);
+    await expect(coach.getByRole("alert")).toContainText("backup");
+    expect(await athlete()).toEqual(before);
+  }
+  const legacy = structuredClone(before.customExercises[0]);
+  delete legacy.knowledge;
+  legacy.equipmentIds = ["caudex.equipment:dumbbell"];
+  page.once("dialog", dialog => dialog.accept());
+  await restore(legacy, 1);
+  await expect.poll(async () => (await athlete()).customExercises).toEqual([legacy]);
+  await page.goto("./#exercises");
+  await select("Availability", "yes");
+  await select("Modality", "strength");
+  await select("Equipment", "dumbbell");
+  await open(legacy.name);
+  await open("Edit exercise");
+  await open("Equipment setup 1");
+  await expect(coach.getByRole("checkbox", { name: "Dumbbell", exact: true })).toBeChecked();
 });

@@ -149,7 +149,8 @@ export function rotations(root, athlete, ui, call, clock, start) {
       const { prescription, plan } = session;
       const role = title(plan.origin.role_id.bytes);
       const catalog = saved.catalog.exercises.map(e => ({ id: e.id.bytes, name: title(e.id.bytes),
-        equipmentIds: e.equipment_ids.map(id => id.bytes), movementTags: [],
+        equipmentIds: e.equipment_ids.map(id => id.bytes), movementTags: (e.movement_tags ?? []).map(id => id.bytes),
+        ...(e.knowledge && { knowledge: e.knowledge }),
         muscleContributions: e.muscle_contributions.map(m => ({ muscleId: m.muscle_id.bytes, role: m.role })) }));
       preview.replaceChildren();
       add(preview, "h3", role + " · " + (plan.origin.phase ?? prepared.selection));

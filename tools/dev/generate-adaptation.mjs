@@ -70,6 +70,15 @@ function describe(key, path) {
   return reference;
 }
 const oneOf = ["Request", "Response"].map(key => describe("adaptive_workflow." + key)[0]);
+const knowledge = defs.AdaptiveCanonicalExerciseKnowledge;
+const { equipmentConfigurations, modalities } = knowledge.properties;
+for (const field of [equipmentConfigurations, modalities]) Object.assign(field, { maxItems: 16, uniqueItems: true });
+Object.assign(equipmentConfigurations.items, { minItems: 1, maxItems: 32, uniqueItems: true });
+for (const id of [equipmentConfigurations.items.items, modalities.items]) Object.assign(id, { minLength: 1, maxLength: 200 });
+knowledge.not = {
+  required: ["equipmentConfigurations", "equipmentRequirements"],
+  properties: { equipmentConfigurations: { minItems: 1 }, equipmentRequirements: { minItems: 1 } },
+};
 defs.AdaptivePlanningProblemRankingRef.properties.version.minimum = 1;
 defs.AdaptiveScenariosRequest.properties.scenarios.minItems = 1;
 defs.AdaptiveTraceGraph.properties.nodes.maxItems = 512;

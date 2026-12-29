@@ -183,13 +183,20 @@ pub fn recommendPlannedSessionWithEquipment(
             for (bindings, 0..) |binding, index| {
                 for (bindings[0..index]) |prior|
                     if (prior.slot_id.eql(binding.slot_id)) return error.InvalidInventory;
-                for (problem.slots) |slot| {
-                    if (slot.id.eql(binding.slot_id)) break;
+                const source = for (problem.slots) |slot| {
+                    if (slot.id.eql(binding.slot_id)) break slot;
                 } else return error.InvalidInventory;
                 for (slots) |slot| {
                     if (!slot.slot_id.eql(binding.slot_id)) continue;
                     for (problem.constraints.excluded_equipment_ids) |excluded|
                         if (excluded.eql(binding.equipment_id)) return error.EquipmentUnavailable;
+                    const exercise = problem.catalog.find(slot.exercise_id) orelse return error.ExerciseNotFound;
+                    if (exercise.knowledge) |k| if (k.equipmentConfigurations.len != 0) {
+                        const filter = planning.solver.setupFilter(problem, source);
+                        for (k.equipmentConfigurations) |setup| {
+                            if (filter.matches(setup) and training.containsString(setup, binding.equipment_id.bytes)) break;
+                        } else return error.EquipmentUnavailable;
+                    };
                     selected[count] = binding;
                     count += 1;
                     break;
@@ -288,6 +295,10 @@ pub fn recommendFixedSession(
         } else null;
         const constraint = if (binding) |item| blk: {
             if (!item.matches(exercise.*)) return error.IncompatibleProgression;
+            if (exercise.knowledge) |k| if (k.equipmentConfigurations.len != 0) {
+                const filter = exercise_knowledge.SetupFilter{ .available = request.available_equipment_ids, .required = &.{item.equipment_id} };
+                if (filter.find(k.equipmentConfigurations) == null) return error.EquipmentUnavailable;
+            };
             break :blk item.constraint;
         } else null;
         exercises[index] = switch (slot.progression) {

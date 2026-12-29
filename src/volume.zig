@@ -10,7 +10,7 @@ const primitives = @import("primitives.zig");
 const training = @import("training.zig");
 
 pub const units_per_set: u64 = 1_000_000;
-pub const max_muscles: usize = 128;
+pub const max_muscles: usize = training.max_muscles;
 pub const max_contributions: usize = 32_768;
 pub const max_credit_per_muscle_per_set: u64 = 100 * units_per_set;
 pub const max_state_credit: u64 = max_contributions * max_credit_per_muscle_per_set;

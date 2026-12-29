@@ -34,6 +34,16 @@ The authoritative representations are:
 - Results are proposals. `nextMethodologyState` is never implicitly accepted or
   persisted.
 
+## Exercise knowledge extensions
+
+The optional fields in [exercise knowledge](../catalog/exercise-knowledge.md)
+are additive in schema version 1. Older strict readers must be upgraded before
+receiving `knowledge.equipmentConfigurations` or `knowledge.modalities`.
+Omitted and empty arrays preserve the legacy interpretation. Keep original
+accepted snapshots intact. When an older consumer needs a single fixed setup,
+supply all equipment IDs from one explicitly selected complete configuration
+in a new snapshot. Flattening alternatives changes the eligibility decision.
+
 ## Reviewed TypeScript representation
 
 These types are examples for contract review. A later package issue may
@@ -71,6 +81,7 @@ interface Exercise {
   id: string;
   name?: string;
   equipmentIds?: string[];
+  knowledge?: ExerciseKnowledge;
   movementTags?: string[];
   muscleContributions?: Array<{
     muscleId: string;

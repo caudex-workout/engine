@@ -79,6 +79,8 @@ pub fn load(allocator: std.mem.Allocator) DecodeError!std.json.Parsed(Document) 
 pub const SearchQuery = struct {
     text: []const u8 = "",
     equipment_id: ?[]const u8 = null,
+    available_equipment_ids: ?[]const caudex.training.Id = null,
+    modality: ?[]const u8 = null,
     muscle_id: ?[]const u8 = null,
     difficulty: ?[]const u8 = null,
     category: ?[]const u8 = null,
@@ -101,6 +103,7 @@ pub const SearchError = error{ ResultLimitExceeded, OutputTooSmall };
 pub fn search(records: []const Record, query: SearchQuery, output: []*const Record) SearchError![]const *const Record {
     if (query.max_results > max_search_results) return error.ResultLimitExceeded;
     if (output.len < query.max_results) return error.OutputTooSmall;
+    if (query.max_results == 0) return output[0..0];
     var count: usize = 0;
     for (records) |*record| {
         if (!matches(record.*, query)) continue;
@@ -111,13 +114,55 @@ pub fn search(records: []const Record, query: SearchQuery, output: []*const Reco
     return output[0..count];
 }
 
+fn mentionsEquipment(record: Record, id: []const u8) bool {
+    if (record.equipment) |equipment| if (std.mem.eql(u8, equipment.normalizedId, id)) return true;
+    const knowledge = record.knowledge orelse return false;
+    for (knowledge.equipmentRequirements) |rule| if (std.mem.eql(u8, rule.equipmentId, id)) return true;
+    for (knowledge.equipmentConfigurations) |setup| if (hasString(setup, id)) return true;
+    return false;
+}
+
+fn equipmentMatches(record: Record, query: SearchQuery) bool {
+    const available = query.available_equipment_ids orelse
+        return if (query.equipment_id) |id| mentionsEquipment(record, id) else true;
+    const knowledge = record.knowledge orelse caudex.canonical.ExerciseKnowledge{};
+    if (knowledge.equipmentConfigurations.len != 0) {
+        const filter = caudex.exercise_knowledge.SetupFilter{
+            .available = available,
+            .required = if (query.equipment_id) |id| &.{.{ .bytes = id }} else &.{},
+        };
+        return knowledge.equipmentRequirements.len == 0 and filter.find(knowledge.equipmentConfigurations) != null;
+    }
+    // A missing source value means unknown gear in this catalog.
+    if (record.equipment == null and knowledge.equipmentRequirements.len == 0) return false;
+    if (query.equipment_id) |id| {
+        for (available) |item| {
+            if (std.mem.eql(u8, item.bytes, id)) break;
+        } else return false;
+        var binding = false;
+        for (knowledge.equipmentRequirements) |rule| {
+            if (rule.requirement == .optional) continue;
+            binding = true;
+            if (std.mem.eql(u8, rule.equipmentId, id)) break;
+        } else if (binding or record.equipment == null or !std.mem.eql(u8, record.equipment.?.normalizedId, id)) return false;
+    }
+    return caudex.exercise_knowledge.requiredEquipmentSatisfied(.{
+        .id = .{ .bytes = record.id },
+        .equipment_ids = if (record.equipment) |equipment| &.{.{ .bytes = equipment.normalizedId }} else &.{},
+        .knowledge = record.knowledge,
+    }, available);
+}
+
 fn matches(record: Record, query: SearchQuery) bool {
     if (query.text.len != 0 and !containsIgnoreCase(record.name, query.text) and
         !containsIgnoreCase(record.id, query.text) and
         !containsAnyIgnoreCase(record.aliases, query.text)) return false;
-    if (query.equipment_id) |id| {
-        const equipment = record.equipment orelse return false;
-        if (!std.mem.eql(u8, equipment.normalizedId, id)) return false;
+    if (!equipmentMatches(record, query)) return false;
+    if (query.modality) |value| {
+        const modalities = if (record.knowledge) |knowledge| knowledge.modalities else &.{};
+        if (modalities.len != 0) {
+            if (!hasString(modalities, value)) return false;
+        } else if (!optionalStringEquals(record.category, value)) return false;
     }
     if (query.muscle_id) |id| {
         if (!hasTaxonomy(record.primaryMuscles, id) and !hasTaxonomy(record.secondaryMuscles, id)) return false;
@@ -246,16 +291,20 @@ pub fn project(record: Record, storage: ProjectionStorage) ProjectionError!caude
     const equipment_count: usize = if (record.equipment == null) 0 else 1;
     if (storage.equipment_ids.len < equipment_count) return error.EquipmentBufferTooSmall;
     if (record.equipment) |equipment| storage.equipment_ids[0] = equipment.normalizedId;
-    const muscle_count = std.math.add(usize, record.primaryMuscles.len, record.secondaryMuscles.len) catch return error.MuscleBufferTooSmall;
-    if (storage.muscle_contributions.len < muscle_count) return error.MuscleBufferTooSmall;
-    var index: usize = 0;
-    for (record.primaryMuscles) |muscle| {
-        storage.muscle_contributions[index] = .{ .muscleId = muscle.normalizedId, .role = .primary };
-        index += 1;
-    }
-    for (record.secondaryMuscles) |muscle| {
-        storage.muscle_contributions[index] = .{ .muscleId = muscle.normalizedId, .role = .secondary };
-        index += 1;
+    // Some upstream records repeat a primary muscle in the secondary list.
+    var muscle_count: usize = 0;
+    for ([_][]const TaxonomyRef{ record.primaryMuscles, record.secondaryMuscles }, 0..) |muscles, group| {
+        next: for (muscles) |muscle| {
+            for (storage.muscle_contributions[0..muscle_count]) |prior| {
+                if (std.mem.eql(u8, prior.muscleId, muscle.normalizedId)) continue :next;
+            }
+            if (muscle_count == storage.muscle_contributions.len) return error.MuscleBufferTooSmall;
+            storage.muscle_contributions[muscle_count] = .{
+                .muscleId = muscle.normalizedId,
+                .role = if (group == 0) .primary else .secondary,
+            };
+            muscle_count += 1;
+        }
     }
     return .{
         .id = record.id,

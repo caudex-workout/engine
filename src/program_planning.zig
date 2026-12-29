@@ -446,15 +446,15 @@ fn matchesRequirements(exercise: training.Exercise, requirements: SlotRequiremen
             if (exercise_knowledge.hasMovementPattern(exercise, pattern)) break;
         } else return false;
     }
-    for (requirements.required_equipment_ids) |id| {
-        for (exercise.equipment_ids) |equipment| {
-            if (std.mem.eql(u8, equipment.bytes, id)) break;
-        } else {
-            const knowledge = exercise.knowledge orelse return false;
-            for (knowledge.equipmentRequirements) |entry| {
-                if (entry.requirement == .required and std.mem.eql(u8, entry.equipmentId, id)) break;
-            } else return false;
-        }
+    const setups = if (exercise.knowledge) |k| k.equipmentConfigurations else &.{};
+    if (setups.len != 0) {
+        for (setups) |setup| {
+            for (requirements.required_equipment_ids) |id| {
+                if (!training.containsString(setup, id)) break;
+            } else break;
+        } else return false;
+    } else for (requirements.required_equipment_ids) |id| {
+        if (!(exercise_knowledge.SetupFilter{}).matchesRule(exercise, id)) return false;
     }
     if (requirements.progression_requirement) |requirement|
         return exercise_knowledge.progressionCompatibility(exercise, requirement) != .incompatible;

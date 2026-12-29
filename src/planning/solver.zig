@@ -396,19 +396,13 @@ fn validateProblem(problem: model.PlanningProblem) SolveError!void {
             exercise.movement_tags.len > max_constraint_ids or
             exercise.muscle_contributions.len > max_constraint_ids)
             return error.ProblemLimitExceeded;
-        if (problem.volume_context != null) {
-            for (exercise.muscle_contributions, 0..) |item, i| {
-                for (exercise.muscle_contributions[0..i]) |prior| {
-                    if (prior.muscle_id.eql(item.muscle_id)) return error.InvalidProblem;
-                }
-            }
-        }
         if (exercise.knowledge) |knowledge| {
             if (knowledge.movementPatterns.len > max_constraint_ids or
                 knowledge.restrictionTags.len > max_constraint_ids or
                 knowledge.equipmentRequirements.len > max_constraint_ids)
                 return error.ProblemLimitExceeded;
         }
+        if (!training.validKnowledge(exercise)) return error.InvalidProblem;
         for (problem.catalog.exercises[0..index]) |prior| if (prior.id.eql(exercise.id))
             return error.InvalidProblem;
     }
@@ -655,6 +649,19 @@ fn candidateRejection(
     return null;
 }
 
+pub fn setupFilter(problem: model.PlanningProblem, slot: model.Slot) exercise_knowledge.SetupFilter {
+    var filter = exercise_knowledge.SetupFilter{
+        .available = problem.constraints.available_equipment_ids,
+        .excluded = problem.constraints.excluded_equipment_ids,
+    };
+    if (slot.selection == .adaptive) {
+        const equipment = slot.selection.adaptive.requirements.equipment;
+        filter.required = equipment.ids;
+        filter.require_any = equipment.mode == .any;
+    }
+    return filter;
+}
+
 fn rejectionWithoutVolume(
     problem: model.PlanningProblem,
     slot: model.Slot,
@@ -695,7 +702,26 @@ fn rejectionWithoutVolume(
     if (containsId(constraints.excluded_exercise_ids, exercise.id)) return .excluded;
     if (hasAnyFamily(exercise, constraints.excluded_family_ids)) return .family_excluded;
     if (hasAnyMovement(exercise, constraints.excluded_movement_pattern_ids)) return .movement_excluded;
-    if (hasAnyEquipment(exercise, constraints.excluded_equipment_ids)) return .equipment_excluded;
+    const setups = if (exercise.knowledge) |k| k.equipmentConfigurations else &.{};
+    if (setups.len != 0) {
+        var filter = setupFilter(problem, slot);
+        if (filter.find(setups) == null) {
+            filter.excluded = &.{};
+            if (filter.find(setups) != null) return .equipment_excluded;
+            if (exercise_knowledge.requiredEquipmentSatisfied(exercise, constraints.available_equipment_ids)) return .equipment_missing;
+            return .equipment_unavailable;
+        }
+    } else if (constraints.excluded_equipment_ids.len != 0 and
+        exercise_knowledge.requiredEquipmentSatisfied(exercise, constraints.available_equipment_ids) and
+        !exercise_knowledge.equipmentAllowed(exercise, constraints.available_equipment_ids, constraints.excluded_equipment_ids)) return .equipment_excluded;
+    if (setups.len == 0 and slot.selection == .adaptive) {
+        const filter = setupFilter(problem, slot);
+        for (filter.required) |id| {
+            if (filter.matchesRule(exercise, id.bytes)) {
+                if (filter.require_any) break;
+            } else if (!filter.require_any) return .equipment_missing;
+        } else if (filter.require_any and filter.required.len != 0) return .equipment_missing;
+    }
     if (slot.progression.method == .policy) {
         if (slot.progression.method.compatibility(exercise) == .incompatible) return .progression_incompatible;
         // A host must explicitly reset an accepted lane before swapping exercises.
@@ -820,6 +846,10 @@ fn hasFamily(exercise: training.Exercise, id: primitives.Id) bool {
 }
 
 pub fn hasEquipment(exercise: training.Exercise, id: primitives.Id) bool {
+    if (exercise.knowledge) |k| if (k.equipmentConfigurations.len != 0) {
+        for (k.equipmentConfigurations) |setup| if (training.containsString(setup, id.bytes)) return true;
+        return false;
+    };
     if (containsId(exercise.equipment_ids, id)) return true;
     if (exercise.knowledge) |knowledge| for (knowledge.equipmentRequirements) |requirement| {
         if (std.mem.eql(u8, requirement.equipmentId, id.bytes) or
@@ -848,18 +878,22 @@ fn hasAnyMovement(exercise: training.Exercise, ids: []const primitives.Id) bool 
     return false;
 }
 
-fn hasAnyEquipment(exercise: training.Exercise, ids: []const primitives.Id) bool {
-    for (ids) |id| if (hasEquipment(exercise, id)) return true;
-    return false;
-}
-
 fn localScore(problem: model.PlanningProblem, slot: model.Slot, exercise: training.Exercise) SolveError!model.ScoreVector {
     var score: model.ScoreVector = .{};
     if (slot.selection == .adaptive and exerciseSetContains(exercise, slot.selection.adaptive.preferred))
         score.preference = 1;
     for (problem.objectives) |objective| switch (objective) {
-        .muscle_priority => |value| if (exerciseHas(exercise, value.muscle_id, .muscle))
-            try addScore(&score.training, value.weight),
+        .muscle_priority => |value| {
+            for (exercise.muscle_contributions) |item| {
+                if (!item.muscle_id.eql(value.muscle_id)) continue;
+                try addScore(&score.training, switch (item.role) {
+                    .primary => value.weight,
+                    .secondary => value.weight / 2,
+                    .stabilizer, .custom => 0,
+                });
+                break;
+            }
+        },
         .exercise_preference => |value| {
             const matches = switch (value.target) {
                 .exercise => |id| exercise.id.eql(id),
@@ -1220,11 +1254,24 @@ fn equipmentTransitions(
         const left = candidates[assignment[prior_slot] orelse return error.InvalidProblem];
         const right = candidates[assignment[slot_index] orelse return error.InvalidProblem];
         if (!sameEquipment(
-            problem.catalog.exercises[left.exercise_index],
-            problem.catalog.exercises[right.exercise_index],
+            try transitionExercise(problem, prior_slot, left),
+            try transitionExercise(problem, slot_index, right),
         )) transitions += 1;
     }
     return transitions;
+}
+
+fn transitionExercise(problem: model.PlanningProblem, slot_index: usize, candidate: Candidate) SolveError!training.Exercise {
+    var exercise = problem.catalog.exercises[candidate.exercise_index];
+    if (exercise.knowledge) |*k| if (k.equipmentConfigurations.len > 0) {
+        const filter = setupFilter(problem, problem.slots[slot_index]);
+        for (k.equipmentConfigurations, 0..) |setup, i| {
+            if (!filter.matches(setup)) continue;
+            k.equipmentConfigurations = k.equipmentConfigurations[i..][0..1];
+            return exercise;
+        } else return error.InvalidProblem;
+    };
+    return exercise;
 }
 
 fn sameEquipment(left: training.Exercise, right: training.Exercise) bool {
@@ -1232,6 +1279,10 @@ fn sameEquipment(left: training.Exercise, right: training.Exercise) bool {
 }
 
 fn equipmentSubset(left: training.Exercise, right: training.Exercise) bool {
+    if (left.knowledge) |k| if (k.equipmentConfigurations.len > 0) {
+        for (k.equipmentConfigurations[0]) |id| if (!hasRequiredEquipment(right, .{ .bytes = id })) return false;
+        return true;
+    };
     var has_structured_required = false;
     if (left.knowledge) |knowledge| for (knowledge.equipmentRequirements) |requirement| {
         if (requirement.requirement != .required) continue;
@@ -1245,6 +1296,8 @@ fn equipmentSubset(left: training.Exercise, right: training.Exercise) bool {
 }
 
 fn hasRequiredEquipment(exercise: training.Exercise, id: primitives.Id) bool {
+    if (exercise.knowledge) |k| if (k.equipmentConfigurations.len > 0)
+        return training.containsString(k.equipmentConfigurations[0], id.bytes);
     var has_structured_required = false;
     if (exercise.knowledge) |knowledge| for (knowledge.equipmentRequirements) |requirement| {
         if (requirement.requirement != .required) continue;
@@ -1573,6 +1626,10 @@ fn fingerprintExercise(hash: *std.crypto.hash.sha2.Sha256, exercise: training.Ex
         aggregateStrings(hash, knowledge.movementPatterns);
         aggregateStrings(hash, knowledge.restrictionTags);
         aggregateEntities(hash, knowledge.equipmentRequirements, fingerprintEquipmentRequirement);
+        if (knowledge.equipmentConfigurations.len > 0) {
+            hash.update("equipment-configurations");
+            for (knowledge.equipmentConfigurations) |setup| aggregateStrings(hash, setup);
+        }
         if (knowledge.progressionCapabilities) |capabilities| {
             const values = [_]?bool{ capabilities.externalLoad, capabilities.repetitions, capabilities.duration, capabilities.distance };
             for (values) |value| hash.update(if (value == null) "?" else if (value.?) "1" else "0");
@@ -2299,4 +2356,38 @@ test "built-in neutral ranking removes local preference but preserves exclusions
         try std.testing.expectEqualStrings(expected, plan.slots[0].exercise_id.bytes);
         try std.testing.expectEqualDeep(ref, plan.planner.ranker.?);
     }
+}
+
+test "adaptive equipment requirements and exclusions must fit one available configuration" {
+    const exercises = [_]training.Exercise{.{ .id = testId("custom:press"), .knowledge = .{ .equipmentConfigurations = &.{ &.{ "bar", "bench" }, &.{ "stack", "handle" } } } }};
+    var slots = [_]model.Slot{.{ .id = testId("press"), .selection = .{ .adaptive = .{} }, .progression = testLane("lane") }};
+    var problem = testProblem(&exercises, &slots);
+    problem.constraints.available_equipment_ids = &.{ testId("bar"), testId("bench"), testId("stack"), testId("handle") };
+    var storage: FixedWorkspace = .{};
+    var workspace = try storage.workspace(problem, .{});
+    slots[0].selection.adaptive.requirements.equipment = .{ .ids = &.{ testId("bar"), testId("handle") }, .mode = .all };
+    try std.testing.expect((try solve(problem, .{}, &workspace)) == .infeasible);
+    slots[0].selection.adaptive.requirements.equipment.ids = &.{testId("bar")};
+    problem.constraints.excluded_equipment_ids = &.{testId("bench")};
+    try std.testing.expect((try solve(problem, .{}, &workspace)) == .infeasible);
+    slots[0].selection.adaptive.requirements.equipment.ids = &.{testId("stack")};
+    const resolved = (try solve(problem, .{}, &workspace)).resolved;
+    try std.testing.expectEqualStrings("custom:press", resolved.slots[0].exercise_id.bytes);
+    try validateResolvedPlan(problem, resolved);
+}
+
+test "an available alternative cannot stand in for an unavailable pinned implement" {
+    const exercises = [_]training.Exercise{.{ .id = testId("curl"), .knowledge = .{ .equipmentRequirements = &.{
+        .{ .equipmentId = "bar", .requirement = .one_of, .alternativeGroup = "implement" },
+        .{ .equipmentId = "cable", .requirement = .one_of, .alternativeGroup = "implement" },
+    } } }};
+    var slots = [_]model.Slot{.{ .id = testId("curl"), .selection = .{ .adaptive = .{} }, .progression = testLane("lane") }};
+    slots[0].selection.adaptive.requirements.equipment = .{ .ids = &.{testId("bar")}, .mode = .any };
+    var problem = testProblem(&exercises, &slots);
+    problem.constraints.available_equipment_ids = &.{testId("cable")};
+    var storage: FixedWorkspace = .{};
+    var workspace = try storage.workspace(problem, .{});
+    try std.testing.expect((try solve(problem, .{}, &workspace)) == .infeasible);
+    problem.constraints.available_equipment_ids = &.{testId("bar")};
+    try std.testing.expect((try solve(problem, .{}, &workspace)) == .resolved);
 }

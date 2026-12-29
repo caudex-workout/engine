@@ -152,3 +152,19 @@ test "mixed lanes retain explicit unbound entries and reject mismatched snapshot
     tampered.exercises = &.{ owned.recommendation.exercises[1], owned.recommendation.exercises[0] };
     try t.expectError(error.InvalidInventory, equipment.read(arena.allocator(), tampered));
 }
+
+test "custom exercise prescription binds load only within a complete available setup" {
+    var input = request;
+    input.catalog = .{ .exercises = &.{.{ .id = bench, .knowledge = .{
+        .equipmentConfigurations = &.{ &.{ "barbell", "bench" }, &.{ "cable", "handle" } },
+        .modalities = &.{ "strength", "conditioning" },
+        .loadingMode = .external_load,
+    } }} };
+    try t.expectError(error.EquipmentUnavailable, programming.recommendFixedSession(t.allocator, input));
+    input.available_equipment_ids = &.{ bar, try .parse("cable"), try .parse("handle") };
+    try t.expectError(error.EquipmentUnavailable, programming.recommendFixedSession(t.allocator, input));
+    input.available_equipment_ids = &.{ bar, bench };
+    var result = try programming.recommendFixedSession(t.allocator, input);
+    defer result.deinit();
+    try t.expectEqualStrings("185", result.recommendation.exercises[0].sets[0].targetMetrics[0].value.amount);
+}

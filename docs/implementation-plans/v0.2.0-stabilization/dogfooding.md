@@ -4,9 +4,10 @@
 
 Make the offline PWA reliable enough to be someone's only everyday workout
 tracker. Keep decisions reproducible from explicit inputs and explainable
-across hosts. **W01 complete at `4a08ef6`. W02 implemented and verified locally
-on 2026-12-28. Next is W03, exercise domain model and custom authoring.**
-W03–W15 remain open. Preserve the original probes below for W15.
+across hosts. **W01 complete at `4a08ef6`. W02 complete at `e98c995`.
+W03 verified locally on 2026-12-29. Next is W04, exercise selection,
+customization and dynamic targets.** W04–W15 remain open.
+Preserve the original probes below for W15.
 
 Use this sequence for dogfooding. Reuse the [stabilization roadmap](roadmap.md)
 for contracts and gates, [implementation notes](implementation.md) for prior
@@ -190,29 +191,73 @@ is distinct from infeasible required work.
 
 ### W03 — Exercise domain model and custom exercise authoring
 
-- **DF38 · host restriction and contract gap.** `library.js` editor and
-  validation allow one equipment item, one primary muscle and one category.
-  `customProjection` drops category and knowledge. Used definitions restrict
-  semantic edits. `src/canonical.zig` Exercise/ExerciseKnowledge and
-  `packages/npm/workout-engine/src/index.ts` already expose equipment IDs,
-  movement patterns, tracking dimensions and multiple muscle contributions
-  including secondary. Loading mode is singular. Decide whether modalities
-  are search tags or change loading and validation before extending the API.
-  → Author, filter, export, restore and use multi-gear, multi-modality lifts
-  with several secondary muscles. Verify partial volume credit once, reject
-  conflicting duplicates, preserve old definitions and historical identity.
-  Extend `library`, `equipment` and Zig knowledge tests.
+**DF38 · resolved locally on 2026-12-29.** The single-choice editor
+discarded classification on projection and could not express indirect work
+or a pair of alternative setups. The original availability filter flattened
+requirements. Selecting only a barbell could admit a bench press, while
+requiring the union of two setups could reject both valid pairs.
 
-`src/exercise_knowledge.zig` requiredEquipmentSatisfied requires all required
-items plus at least one per one_of group. Optional items do not bind and
-legacy IDs fall back to all required when no binding rules apply.
-Independent groups can admit invalid mixes of paired alternatives. Decide
-how to represent (A and B) or (C and D) before offering those configurations.
-`equipment.js` requirements and `library.js` available filtering flatten or
-omit choices and require a nonempty list with every item present. Test both
-complete pairs, missing items, invalid cross-pairs, optional and unknown gear
-through Zig, packaged search and prescription. Use shared eligibility for W04
-and W11. Bring W14 backup validation/versioning forward before new data writes.
+- **Eligibility.** [Exercise knowledge](../../catalog/exercise-knowledge.md)
+  now accepts up to 16 `equipmentConfigurations`. Each is a complete set
+  of 1–32 distinct IDs. For example, barbell + flat bench or dumbbell +
+  adjustable bench admits either full pair and rejects both cross-pairs.
+  Availability, exclusions and requested equipment must agree on a setup.
+  A slot pinned to a barbell still needs the barbell even if the exercise
+  also permits a cable.
+  A nonempty list supersedes legacy IDs and cannot mix with structured
+  rules. Existing `required` items and independent `one_of` groups retain
+  their semantics. Optional equipment never binds. With no binding rule
+  every legacy ID is required. Missing metadata leaves the core unconstrained.
+  Inventory search and suggestions omit unknown gear. Select bodyweight
+  explicitly for work without implements.
+- **Classification and performance.** Up to 16 descriptive `modalities`
+  support filtering. The browser falls back to the original category.
+  One recording choice defines loading mode, tracking dimensions and
+  progression capabilities. Labels cannot enable loaded progression, multiply
+  observations or change a prescription. The editor prioritizes the relevant
+  measurements while manual logging stays flexible. Only suitable recorded
+  load and reps support standalone double progression. Alternative setups
+  share an exercise history. The first complete setup supplies the browser
+  increment. Use separate IDs for incompatible units, scopes or progression.
+- **Muscles.** The editor supports one primary and several distinct secondary
+  muscles. Ranking and substitution favor direct involvement. Default volume
+  credit is one per primary and half per secondary per qualifying set.
+  Recovery scales that credit by demand and effort. Systemic work is still
+  attributed by set. Host conflicts fail validation. Nine upstream records
+  repeated a primary muscle in the secondary list and broke packaged ranking
+  under stricter validation. Zig and npm projections keep the primary once.
+  The browser applies the same rule when reading older catalog snapshots
+  for calculations, without modifying saved history.
+- **W02 integration.** `volume-coach.js` supplies the same requirements to
+  adaptive planning and final prescription. The journal bench press and
+  dumbbell fly require a flat bench with the implement. Existing timing,
+  forced roles, optional support and rotation versions remain intact.
+  Custom lifts participate in ranking, substitution, templates, generated
+  library workouts and muscle evidence. Guided plans keep their authored
+  candidate lists. W04 owns adding extras to a scheduled preview.
+- **Migration and W14 prerequisite.** Canonical and adaptive v1 knowledge
+  fields are additive. Upgrade strict readers first. SQLite and IndexedDB
+  retain embedded definitions with no table migration. Browser backup v2
+  carries the new definitions. Restore still accepts v1 and validates the
+  checksum, library, captured definitions and references before replacement.
+  Existing definitions retain unspecified recording semantics until explicitly
+  edited. Used definitions lock semantic edits. Renaming and archiving retain
+  the ID and captured names. No accepted state is regenerated.
+- **Regressions.** Zig knowledge, selection, solver, load binding, recovery,
+  tracking and SQLite portable round-trip tests cover complete and partial
+  setups, incompatible modes, role credit, duplicate rejection and replay.
+  Catalog tests exercise Zig, npm and a clean package. The TypeScript loader
+  exercises WASM eligibility. Packaged `library`, `equipment` and `regression`
+  cover editing, restore, cross-pairs, incremental loads and the incline press
+  projection. The generated workout test checks three primary credits and
+  1.5 for each secondary before starting the next prescription. It then
+  restores the generated session from a v2 backup. A missing flat bench
+  blocks the guided press without advancing the athlete.
+- **Verification on 2026-12-29.** `zig build check --summary failures` passed.
+  `node tests/e2e/run.mjs local` passed 79/79 in Chromium. The same package
+  passed 10/10 in mobile Chromium with `--reuse --project=mobile-chromium
+  equipment.spec library.spec regression.spec`. Physical device and
+  deployment checks remain with W15.
 
 ### W04 — Exercise selection, customization, and dynamic targets
 
@@ -510,8 +555,8 @@ in the host. Follow roadmap §2 for analytics definitions.
 ### W14 — Developer tools, persistence, and backup integrity
 
 Use [roadmap §3](roadmap.md#3-harden-data-portability-and-recovery).
-`store.js` owns browser durability. Qualify recovery before W03 schema writes
-and W09 destructive operations, then repeat against all new data.
+`store.js` owns browser durability. W03 brought forward backup v2 validation and legacy restore.
+Repeat recovery checks before W09 destructive operations and against all new data.
 
 - **DF44 · unexplained permission.** dataControls offers persist() when
   available, reports the boolean transiently and never checks persisted().

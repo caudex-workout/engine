@@ -407,7 +407,19 @@ test "portable data dry-runs and round trips across independent SQLite databases
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    try source.replaceCatalog(allocator, .{ .host_scope_key = "scope-1", .as_of = "2026-08-04T12:00:00Z" }, &.{.{ .id = "squat", .name = "Back Squat" }});
+    try source.replaceCatalog(allocator, .{ .host_scope_key = "scope-1", .as_of = "2026-08-04T12:00:00Z" }, &.{.{
+        .id = "squat",
+        .name = "Back Squat",
+        .knowledge = .{
+            .equipmentConfigurations = &.{ &.{ "barbell", "rack" }, &.{ "barbell", "stands" } },
+            .modalities = &.{ "strength", "powerlifting" },
+        },
+        .muscleContributions = &.{
+            .{ .muscleId = "quads", .role = .primary },
+            .{ .muscleId = "glutes", .role = .secondary },
+            .{ .muscleId = "calves", .role = .secondary },
+        },
+    }});
     try source.appendCompletedWorkout(allocator, "scope-1", .{
         .id = "completed-1",
         .startedAt = "2026-08-04T11:00:00Z",
@@ -525,6 +537,10 @@ test "portable data dry-runs and round trips across independent SQLite databases
     const imported_history = try destination.historySource().load(allocator, .{ .host_scope_key = "scope-1", .through = "2026-08-04T12:00:00Z" });
     try std.testing.expectEqualStrings("185.00", imported_history.workouts[0].exercises[0].sets[0].actualMetrics[0].value.amount);
     const reexported = try destination.portableStore().exportData(allocator, .{ .host_scope_key = "scope-1", .exported_at = "2026-08-04T12:00:00Z" });
+    const restored = reexported.customExercises[0].exercise;
+    try std.testing.expectEqualStrings("stands", restored.knowledge.?.equipmentConfigurations[1][1]);
+    try std.testing.expectEqualStrings("powerlifting", restored.knowledge.?.modalities[1]);
+    try std.testing.expectEqual(.secondary, restored.muscleContributions[2].role);
     try std.testing.expectEqualStrings("program-result", reexported.acceptedProgramRecommendations[0].result.metadata.resultFingerprint);
     try std.testing.expectEqualStrings("block-1-accessory", reexported.progressionStates[0].stateId);
     try std.testing.expectEqualStrings("program-1", reexported.programStates[0].programId);

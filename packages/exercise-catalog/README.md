@@ -24,6 +24,29 @@ Use `projectKnowledge`, `projectCapabilities`,
 refs retain source values/IDs and expose Caudex-owned `normalizedId` values;
 search and core projection use those normalized IDs.
 
+## Search by setup and modality
+
+```ts
+const presses = search({
+  modality: "strength",
+  availableEquipmentIds: ["caudex.equipment:barbell", "caudex.equipment:flat-bench"],
+}, records);
+```
+
+The optional second argument accepts a merged catalog. The `modality` filter
+matches any declared modality and falls back to the source category. Use
+`loadingMode` independently for the performance model. The `equipmentId` filter
+alone finds references to an item. Combined with `availableEquipmentIds`,
+it must belong to a complete available setup. Inventory searches exclude
+unknown equipment. Each array in `knowledge.equipmentConfigurations` describes
+one alternative and requires every item in that array.
+
+Use `equipmentSatisfied(projection, availableSet, normalizeId?, requiredId?)`
+to apply the same inventory test to validated projections. The optional
+normalizer maps equipment IDs into the inventory namespace.
+Supply `requiredId` in that namespace. Projection keeps primary credit once
+when the source also lists the same muscle as secondary.
+
 ## Optional content
 
 Keep a separate manifest for presentation. The host can use any stable exercise

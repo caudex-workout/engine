@@ -1,3 +1,4 @@
+import { equipmentSatisfied as matchesEquipment } from "@caudex-workout/exercise-catalog";
 import { kg, lb } from "@caudex-workout/engine";
 import { explanations } from "./views.js";
 
@@ -15,10 +16,31 @@ export const equipmentChoices = {
 const loadable = ["barbell", "dumbbell", "cable", "machine", "kettlebell", "ez-curl-bar", "medicine-ball"];
 const home = ["barbell", "dumbbell", "bodyweight", "flat-bench", "adjustable-bench"];
 
+// Facets describe equipment mentioned in any setup. Never use the union
+// for eligibility or load increments.
+export function equipmentReferences(item) {
+  const knowledge = item.knowledge;
+  if (knowledge?.equipmentConfigurations?.length) return knowledge.equipmentConfigurations.flat();
+  const binding = knowledge?.equipmentRequirements?.filter(rule => rule.requirement !== "optional");
+  return binding?.length ? binding.map(rule => rule.equipmentId) : item.equipmentIds ?? [];
+}
+
 export function requirements(item) {
-  const curated = item.knowledge?.equipmentRequirements;
-  if (curated?.length) return curated.filter(r => r.requirement === "required").map(r => equipmentId(r.equipmentId));
-  return (item.equipmentIds ?? []).map(equipmentId);
+  return [...new Set(equipmentReferences(item).map(equipmentId))];
+}
+
+export function equipmentSatisfied(item, available, facet) {
+  return matchesEquipment(item, available instanceof Set ? available : new Set(available), equipmentId, facet);
+}
+
+export function loadIncrement(athlete, item) {
+  const available = new Set(availableEquipment(athlete));
+  const configurations = item.knowledge?.equipmentConfigurations;
+  const setup = configurations?.length
+    ? configurations.find(group => group.every(id => available.has(equipmentId(id)))) ?? []
+    : equipmentReferences(item);
+  const key = setup.map(equipmentId).find(id => available.has(id) && loadable.includes(id));
+  return athlete.inventory?.increments[key];
 }
 
 export function availableEquipment(athlete) {
@@ -100,8 +122,7 @@ export function equipmentSettings(parent, { add, button, details, field, row, sa
 // Programming lanes in the example use pounds even when display units change.
 // Conversion is confined to method inputs, leaving recorded loads untouched.
 export function configureMethod(athlete, exercise, method) {
-  const key = requirements(exercise).find(id => loadable.includes(id));
-  const step = athlete.inventory?.increments[key];
+  const step = loadIncrement(athlete, exercise);
   if (!step) return method;
   const configured = structuredClone(method);
   const config = configured.config;
@@ -119,9 +140,9 @@ export function progression(panel, item, ui, athlete, engine, methods) {
   const capabilities = item.knowledge?.progressionCapabilities;
   if (!athlete || item.archived || athlete.preferences?.[item.id] === "excluded" ||
       (capabilities && (!capabilities.externalLoad || !capabilities.repetitions)) ||
-      ["cardio", "stretching", "plyometrics"].includes(item.category)) return;
+      (!capabilities && ["cardio", "stretching", "plyometrics"].includes(item.category))) return;
   const available = availableEquipment(athlete);
-  if (requirements(item).some(id => !available.includes(id))) return;
+  if (!equipmentSatisfied(item, available)) return;
   const latest = athlete.entries.findLast(entry => entry.completion?.exercises.some(e => e.exerciseId === item.id));
   if (!latest) return;
   const workout = forEvaluation(latest.completion);
@@ -139,7 +160,7 @@ export function progression(panel, item, ui, athlete, engine, methods) {
     // Pass the original identities through to the engine, even when the
     // source and curated records use different equipment namespaces.
     const { id, name, equipmentIds, movementTags, muscleContributions, knowledge } = item;
-    const required = [...(equipmentIds ?? []), ...(knowledge?.equipmentRequirements ?? []).map(r => r.equipmentId)];
+    const required = equipmentReferences(item);
     const result = engine.recommendProgram({
       schemaVersion: 1, asOf: new Date(Date.now() + (athlete.offset ?? 0)).toISOString(),
       catalog: [{ id, name, equipmentIds, movementTags, muscleContributions, knowledge }],

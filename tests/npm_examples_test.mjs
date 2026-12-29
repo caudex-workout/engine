@@ -151,6 +151,15 @@ await import("./browser/dist/app.js");
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async () => ({ ok: true, json: async () => (await import("./browser/adaptive.json", { with: { type: "json" } })).default });
 const { volumeEvidence, reviewVolume } = await import("./browser/volume-coach.js");
+const { capturedExercise } = await import("./browser/history-input.js");
+const oldPress = { id: "free-exercise-db:Clean_and_Press", muscleContributions: [
+  { muscleId: "caudex.muscle:shoulders", role: "primary" },
+  { muscleId: "caudex.muscle:triceps", role: "secondary" },
+  { muscleId: "caudex.muscle:shoulders", role: "secondary" },
+] };
+const projected = capturedExercise(oldPress);
+if (projected.muscleContributions.length !== 2 || projected.muscleContributions[0].role !== "primary" ||
+    oldPress.muscleContributions.length !== 3) throw new Error("Legacy projection changed the saved record or repeated credit.");
 const { createCaudex } = await import("@caudex-workout/engine");
 const engine = await createCaudex();
 try {

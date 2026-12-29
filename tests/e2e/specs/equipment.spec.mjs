@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { test, expect } from "../test.mjs";
 import { stored } from "./playground.mjs";
 
@@ -55,13 +56,25 @@ test("a custom lift progresses by its equipment increment without enrolling in a
   const { root, athlete, click, open, equipment } = await journal(page);
   await click("Track without a program");
   await equipment();
+  await root.getByRole("checkbox", { name: "Adjustable bench", exact: true }).uncheck();
+  await root.getByLabel("Barbell increment (lb)", { exact: true }).fill("10");
   await root.getByLabel("Dumbbell increment (lb)", { exact: true }).fill("2.5");
   await click("Save equipment");
   await page.goto("./#exercises");
   await open("New custom exercise");
   const name = "Garage dumbbell press";
   await root.getByLabel("Exercise name", { exact: true }).fill(name);
-  await root.getByRole("combobox", { name: "Exercise equipment", exact: true }).selectOption("dumbbell");
+  await root.getByRole("combobox", { name: "Primary muscle", exact: true }).selectOption("chest");
+  await open("Secondary muscles");
+  for (const name of ["Shoulders", "Triceps"]) await root.getByRole("checkbox", { name, exact: true }).check();
+  await open("Modalities");
+  await root.getByRole("checkbox", { name: "Cardio", exact: true }).check();
+  await open("Equipment setup 1");
+  await root.getByRole("checkbox", { name: "Barbell", exact: true }).check();
+  await root.getByRole("checkbox", { name: "Adjustable bench", exact: true }).check();
+  await click("Add alternative setup");
+  await root.getByRole("checkbox", { name: "Dumbbell", exact: true }).check();
+  await root.getByRole("checkbox", { name: "Flat bench", exact: true }).check();
   await click("Create exercise");
   const [lift] = (await athlete()).customExercises;
   const inspect = async () => {
@@ -81,6 +94,22 @@ test("a custom lift progresses by its equipment increment without enrolling in a
   await click("Finish workout");
   const [entry] = (await athlete()).entries;
   expect(entry.completion.exercises[0].exerciseId).toBe(lift.id);
+  expect(entry.extras[0].knowledge).toEqual(lift.knowledge);
+  await page.goto("./#progress");
+  for (const credit of ["Chest · 3", "Shoulders · 1.5", "Triceps · 1.5"]) {
+    await expect(root.getByText(credit, { exact: true })).toBeVisible();
+  }
+  // Barbell + flat bench is a cross-pair. Neither setup is complete.
+  await equipment();
+  await root.getByRole("checkbox", { name: "Dumbbell", exact: true }).uncheck();
+  await click("Save equipment");
+  await inspect();
+  await expect(root.getByRole("button", { name: "Suggest next load" })).toHaveCount(0);
+  await root.getByRole("combobox", { name: "Availability", exact: true }).selectOption("yes");
+  await expect(root).toContainText("No matches");
+  await equipment();
+  await root.getByRole("checkbox", { name: "Dumbbell", exact: true }).check();
+  await click("Save equipment");
   await inspect();
   await click("Suggest next load");
   await expect(root).toContainText("32.5 lb");
@@ -98,4 +127,28 @@ test("a custom lift progresses by its equipment increment without enrolling in a
   expect(after.entries[0]).toEqual(entry);
   expect(after.entries[1].prescription.exercises[0].exerciseId).toBe(lift.id);
   expect(after.planning).toBeUndefined();
+  await page.goto("./#settings");
+  const download = page.waitForEvent("download");
+  await click("Export backup");
+  const path = await (await download).path();
+  expect(JSON.parse(await readFile(path, "utf8")).version).toBe(2);
+  page.once("dialog", dialog => dialog.accept());
+  await click("Delete athlete");
+  page.once("dialog", dialog => dialog.accept());
+  await root.getByLabel("Restore backup").setInputFiles(path);
+  await expect.poll(async () => (await athlete())?.customExercises).toEqual([lift]);
+  expect((await athlete()).entries).toEqual(after.entries);
+});
+
+test("a barbell alone cannot satisfy the guided bench slot", async ({ page }) => {
+  const { root, athlete, click } = await journal(page);
+  await root.getByRole("combobox", { name: "Program", exact: true }).selectOption("full-body");
+  await click("Create athlete");
+  const before = await athlete();
+  await root.getByRole("combobox", { name: "Unavailable today" }).selectOption("flat-bench");
+  await root.getByRole("button", { name: "Generate workout" }).click();
+  await expect(root.getByRole("alert")).toContainText("Check today’s time and equipment");
+  const after = await athlete();
+  expect(after.preview).toBeUndefined();
+  expect(after.planning).toEqual(before.planning);
 });

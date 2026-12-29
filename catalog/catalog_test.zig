@@ -15,6 +15,18 @@ test "embedded catalog loads, searches, and projects deterministically" {
     const projected = try catalog.project(found[0].*, .{ .equipment_ids = &equipment, .muscle_contributions = &muscles });
     try std.testing.expectEqualStrings(found[0].id, projected.id);
     try std.testing.expect(projected.muscleContributions.len != 0);
+    for (parsed.value.records) |record| {
+        const item = try catalog.project(record, .{ .equipment_ids = &equipment, .muscle_contributions = &muscles });
+        for (item.muscleContributions, 0..) |contribution, i| {
+            for (item.muscleContributions[0..i]) |prior|
+                try std.testing.expect(!std.mem.eql(u8, contribution.muscleId, prior.muscleId));
+        }
+        if (std.mem.eql(u8, record.upstreamId, "All_Fours_Quad_Stretch")) {
+            try std.testing.expectEqual(1, record.secondaryMuscles.len);
+            try std.testing.expectEqual(1, item.muscleContributions.len);
+            try std.testing.expectEqual(.primary, item.muscleContributions[0].role);
+        }
+    }
     const knowledge = catalog.projectKnowledge(found[0].*);
     try std.testing.expect(knowledge == null or knowledge.?.evidence.len != 0);
     var enriched_results: [10]*const catalog.Record = undefined;
@@ -143,4 +155,32 @@ test "wire kinds must be names even when a numeric string is a valid Zig enum ta
         \\"license":"MIT","attribution":"Author"}]}
     ;
     try std.testing.expectError(error.MalformedJson, content.decode(std.testing.allocator, invalid));
+}
+
+test "inventory search requires one complete configuration and filters descriptive modalities" {
+    const Id = @import("caudex").training.Id;
+    const bar: Id = .{ .bytes = "bar" };
+    const bench: Id = .{ .bytes = "bench" };
+    const db: Id = .{ .bytes = "db" };
+    const support: Id = .{ .bytes = "support" };
+    const records = [_]catalog.Record{.{
+        .id = "custom",
+        .upstreamId = "custom",
+        .name = "Custom press",
+        .source = .{ .dataset = "host", .upstreamRepository = "host", .upstreamCommit = "1", .upstreamId = "custom", .license = "host" },
+        .knowledge = .{
+            .equipmentConfigurations = &.{ &.{ "bar", "bench" }, &.{ "db", "support" } },
+            .modalities = &.{ "strength", "power" },
+        },
+    }};
+    var result: [1]*const catalog.Record = undefined;
+    try std.testing.expectEqual(0, (try catalog.search(&records, .{ .max_results = 0, .modality = "power" }, &.{})).len);
+    var query: catalog.SearchQuery = .{ .max_results = 1, .modality = "power" };
+    for ([_][]const Id{ &.{ bar, bench }, &.{ db, support }, &.{bar}, &.{ bar, support } }, 0..) |inventory, i| {
+        query.available_equipment_ids = inventory;
+        try std.testing.expectEqual(i < 2, (try catalog.search(&records, query, &result)).len == 1);
+        query.equipment_id = "bench";
+        try std.testing.expectEqual(i == 0, (try catalog.search(&records, query, &result)).len == 1);
+        query.equipment_id = null;
+    }
 }

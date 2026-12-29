@@ -4,6 +4,7 @@ import {
   type ContentResource,
   resolveContent,
   validateContentManifest,
+  equipmentSatisfied,
   fingerprint,
   mergeCatalog,
   project,
@@ -20,11 +21,46 @@ if (version !== "2026.08.10.2" || catalog.baseVersion !== "b0eed061e1c832b3ed815
 const [record] = search({ text: "alternate incline dumbbell curl", limit: 1 });
 if (!record || record.upstreamId !== "Alternate_Incline_Dumbbell_Curl") throw new Error("catalog text search failed");
 if ("images" in record || JSON.stringify(record).includes(".jpg")) throw new Error("catalog record exposed excluded media");
+for (const source of records) {
+  const contributions = project(source).muscleContributions;
+  if (new Set(contributions.map(c => c.muscleId)).size !== contributions.length ||
+      source.primaryMuscles.some(primary => !contributions.some(c => c.role === "primary" && c.muscleId === primary.normalizedId))) {
+    throw new Error("catalog projection lost primary role or duplicated muscle credit for " + source.id);
+  }
+}
 const projected = project(record);
 if (projected.id !== record.id || projected.muscleContributions.length === 0) throw new Error("canonical projection failed");
 if (record.equipment?.normalizedId !== "caudex.equipment:dumbbell" || !record.primaryMuscles.every((muscle) => muscle.normalizedId.startsWith("caudex.muscle:"))) throw new Error("catalog taxonomy mapping failed");
 const [incline] = search({ familyId: "horizontal-press", loadingMode: "external_load", trackingMetric: "load", limit: 1 });
 if (!incline || !projectKnowledge(incline)?.evidence.some((evidence) => evidence.authority === "caudex_curated" && evidence.version === catalog.enrichmentVersion) || !projectCapabilities(incline)?.progressionCapabilities.repetitions) throw new Error("catalog knowledge projection failed");
+const customPress = {
+  ...incline, id: "custom:press",
+  knowledge: {
+    ...incline.knowledge!, equipmentRequirements: [], modalities: ["strength", "power"],
+    equipmentConfigurations: [["bar", "bench"], ["db", "support"]],
+  },
+};
+for (const [availableEquipmentIds, expected] of [
+  [["bar", "bench"], 1], [["db", "support"], 1], [["bar"], 0], [["bar", "support"], 0],
+] as const) {
+  const results = search({ availableEquipmentIds, modality: "power" }, [customPress]);
+  if (results.length !== expected) throw new Error("inventory search did not require a complete configuration");
+}
+if (search({ modality: "power", limit: 0 }, [customPress]).length) throw new Error("search exceeded its limit");
+if (search({ availableEquipmentIds: ["db", "support", "bench"], equipmentId: "bench" }, [customPress]).length) {
+  throw new Error("equipment facet and inventory matched different setups");
+}
+if (project(customPress).knowledge?.modalities?.length !== 2 || search({ modality: "endurance" }, [customPress]).length) {
+  throw new Error("custom modalities lost in search or projection");
+}
+const optional = { equipmentId: "pad", requirement: "optional" } as const;
+const choices = ["bar", "db"].map(equipmentId => ({ equipmentId, requirement: "one_of" as const, alternativeGroup: "load" }));
+const grouped = { knowledge: { equipmentRequirements: [optional, { equipmentId: "bench" }, ...choices] } };
+if (equipmentSatisfied(grouped, new Set(["bench"])) || !equipmentSatisfied(grouped, new Set(["db", "bench"])) ||
+    equipmentSatisfied({}, new Set()) || !equipmentSatisfied({ knowledge: { equipmentRequirements: [optional] } }, new Set()) ||
+    equipmentSatisfied({ equipmentIds: ["bar"], knowledge: { equipmentRequirements: [optional] } }, new Set())) {
+  throw new Error("legacy, optional or grouped requirements lost in availability filtering");
+}
 if (!search({ relatedExerciseId: "free-exercise-db:Dumbbell_Bench_Press", relationshipKind: "substitute", limit: 1 }).length) throw new Error("catalog relationship search failed");
 if (records.some((candidate, index) => index > 0 && records[index - 1]!.id.localeCompare(candidate.id, "en") > 0)) throw new Error("catalog output ordering is unstable");
 const replacement = { ...record, name: "Host replacement", source: { ...record.source, dataset: "host" } };

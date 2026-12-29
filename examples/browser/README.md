@@ -44,7 +44,9 @@ choose **No program** to stop. Stopping retains history and accepted loads.
 ### Exercises, templates and equipment
 
 Search **Exercises** by name or alias and combine muscle, movement, modality
-and equipment filters. **My equipment** checks all known required equipment.
+and equipment filters. **My equipment** requires one complete setup. When combined with the
+equipment filter, that setup must include the chosen item. Exercises with
+unknown gear remain available for manual logging.
 Open a match for instructions where available, recent sets, preferences and
 actions to start training, add to the current workout or build a template.
 During training, type in the exercise picker for immediate matches. Use
@@ -58,7 +60,22 @@ smallest load change in the displayed unit. Manual logging remains unrestricted.
 For eligible loaded lifts, **Suggest next load** uses the public double
 progression method independently of scheduled program slots.
 
-**New custom exercise** creates a local identity. Names, aliases and instructions
+In **New custom exercise**, check everything needed together under
+**Equipment setup 1**. For a lift that works with a different combination,
+choose **Add alternative setup** and check the entire second combination.
+The first complete setup in your inventory supplies the load increment.
+Use separate exercises if changing implements changes how you measure load
+or if you want independent progression histories.
+
+Select all applicable **Modalities** for search. **Record performance** sets
+the measurement dimensions. Load and reps enable double progression after
+a suitable logged workout. Timed and distance work prioritizes those fields
+in the set editor. Actuals remain editable. The progress view counts recorded
+sets once regardless of their classifications. Choose one primary muscle
+and any other muscles involved as secondary. Each working set normally gives
+the primary one set of volume credit and each secondary half a set.
+
+Names, aliases and instructions
 remain editable. Once referenced, movement, equipment, modality and muscle are
 locked. Archive to hide an exercise and restore it under **Show → Archived**.
 Only unreferenced archived exercises can be permanently deleted. New workouts
@@ -242,7 +259,7 @@ This raw copy cannot be imported as a verified backup.
    the JSON outside the browser, preferably on another device. Repeat for
    each athlete and after important sessions. Keep older copies.
 2. On the destination, open **Settings → Restore backup** and choose the
-   file. The app checks the `caudex-training` version 1 envelope, SHA-256
+   file. The app checks the `caudex-training` envelope (exports use version 2, imports accept 1 and 2), SHA-256
    checksum, references, workout history and runtime compatibility before
    confirmation. The limit is 128 MiB per file. Files are unencrypted.
    Checksums detect accidental damage. Only load files you trust.
@@ -402,7 +419,8 @@ the remaining sets afterward. `runPersistedWorkout(request)` runs both steps.
 The example uses one fixed profile and accepted recommendation ID. Clear
 the example database before replaying a new scenario. Hosts can supply
 `request.catalog` or omit it to use the first-party incline press projection
-with `caudex.equipment:dumbbell` available in the training context.
+with both `free-exercise-db.equipment:dumbbell` and
+`caudex.equipment:adjustable-bench` available in the training context.
 
 ## Adaptive chest volume
 

@@ -286,3 +286,16 @@ body:has(#training:not([hidden])) footer { display: none; }
   #coach :is(a, summary, textarea) { scroll-margin-bottom: 6rem; }
   html:has(#training:not([hidden])) { scroll-padding-bottom: calc(4rem + env(safe-area-inset-bottom)); }
 }
+
+#coach .library-checklist {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  column-gap: .8rem;
+}
+#coach .library-checklist input { flex-shrink: 0; }
+#coach .exercise-library summary small {
+  display: block;
+  font-weight: 400;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}

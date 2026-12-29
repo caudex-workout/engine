@@ -1859,7 +1859,7 @@ fn executeRecommendation(
     var resolved = try resolveRecommendationContext(arena.allocator(), document.value.athleteProfile, .{}, document.value.trainingContext);
     defer resolved.deinit();
     const request = try translateRequest(arena.allocator(), document.value, resolved.value);
-    try validateSelectedCatalog(request.catalog, resolved.value);
+    try validateSelectedCatalog(arena.allocator(), request.catalog, resolved.value);
     var engine_output: engine.Output = .{};
     var result = try engine.recommendSession(request, &engine_output);
     if (document.value.athleteProfile != null) {
@@ -1926,7 +1926,7 @@ fn executeRpeRecommendation(
     for (history.workouts) |workout| {
         if (workout.completed_at.before(workout.started_at) or as_of.before(workout.completed_at)) return error.InvalidRequest;
     }
-    try validateSelectedCatalog(catalog, resolved.value);
+    try validateSelectedCatalog(allocator, catalog, resolved.value);
     const available = try translateIds(allocator, resolved.value.available_equipment_ids);
     if (!caudex.exercise_knowledge.requiredEquipmentSatisfied(exercise, available)) return error.InvalidRequest;
     const method = programming.Method{ .rpe_top_set_backoff = .{ .config = config, .state = state } };
@@ -2087,7 +2087,7 @@ fn executeProgramRecommendation(runtime: *Runtime, input: []const u8, out: *Owne
         };
     }
     const translated_catalog = try translateCatalog(allocator, source.catalog);
-    try validateResolvedProgramContext(translated_catalog, slots, resolved.value);
+    try validateResolvedProgramContext(allocator, translated_catalog, slots, resolved.value);
     var recommendation = programming.recommendFixedSession(runtime.allocator(), .{
         .as_of = primitives.Timestamp.parse(source.asOf) catch return error.InvalidRequest,
         .catalog = translated_catalog,
@@ -2125,40 +2125,52 @@ fn executeProgramRecommendation(runtime: *Runtime, input: []const u8, out: *Owne
     try encodeOwned(runtime, result, out);
 }
 
-fn validateResolvedProgramContext(catalog: training.ExerciseCatalog, slots: []const programming.ExerciseSlot, context: athlete_profile.Resolved) ExecuteError!void {
+fn validateResolvedProgramContext(allocator: std.mem.Allocator, catalog: training.ExerciseCatalog, slots: []const programming.ExerciseSlot, context: athlete_profile.Resolved) ExecuteError!void {
     for (context.required_exercises) |required| {
         for (slots) |slot| if (std.mem.eql(u8, slot.exercise_id.bytes, required.exercise_id)) break else {} else return error.InvalidRequest;
     }
+    const restrictions = try equipmentRestrictions(allocator, context);
     for (slots) |slot| {
         const exercise = catalog.find(slot.exercise_id) orelse return error.InvalidRequest;
-        try validateSelectedExercise(exercise, context);
+        try validateSelectedExercise(exercise, context, restrictions);
     }
 }
 
 // Both single-methodology operations prescribe every catalog exercise.
-fn validateSelectedCatalog(catalog: training.ExerciseCatalog, context: athlete_profile.Resolved) ExecuteError!void {
+fn validateSelectedCatalog(allocator: std.mem.Allocator, catalog: training.ExerciseCatalog, context: athlete_profile.Resolved) ExecuteError!void {
     for (context.required_exercises) |required| {
         const id = primitives.Id.parse(required.exercise_id) catch return error.InvalidRequest;
         if (catalog.find(id) == null) return error.InvalidRequest;
     }
-    for (catalog.exercises) |*exercise| try validateSelectedExercise(exercise, context);
+    const restrictions = try equipmentRestrictions(allocator, context);
+    for (catalog.exercises) |*exercise| try validateSelectedExercise(exercise, context, restrictions);
 }
 
-fn validateSelectedExercise(exercise: *const training.Exercise, context: athlete_profile.Resolved) ExecuteError!void {
+fn equipmentRestrictions(allocator: std.mem.Allocator, context: athlete_profile.Resolved) ExecuteError!caudex.exercise_knowledge.SetupFilter {
+    var excluded: std.ArrayList(primitives.Id) = .empty;
+    for (context.restrictions) |restriction| {
+        if (restriction.value.target_kind != .equipment) continue;
+        try excluded.append(allocator, primitives.Id.parse(restriction.value.target_id) catch return error.InvalidRequest);
+    }
+    if (excluded.items.len == 0) return .{};
+    return .{ .available = try translateIds(allocator, context.available_equipment_ids), .excluded = excluded.items };
+}
+
+fn validateSelectedExercise(exercise: *const training.Exercise, context: athlete_profile.Resolved, restrictions: caudex.exercise_knowledge.SetupFilter) ExecuteError!void {
     for (context.excluded_exercises) |excluded| if (std.mem.eql(u8, excluded.exercise_id, exercise.id.bytes)) return error.InvalidRequest;
+    // Missing inventory is a domain issue. Only classify a host restriction
+    // as a request error if it removes every otherwise feasible setup.
+    if (restrictions.available) |available| {
+        if (caudex.exercise_knowledge.requiredEquipmentSatisfied(exercise.*, available) and
+            !caudex.exercise_knowledge.equipmentAllowed(exercise.*, available, restrictions.excluded)) return error.InvalidRequest;
+    }
     for (context.restrictions) |restriction| switch (restriction.value.target_kind) {
         .exercise => if (std.mem.eql(u8, restriction.value.target_id, exercise.id.bytes)) return error.InvalidRequest,
         .movement_pattern => if (caudex.exercise_knowledge.hasMovementPattern(exercise.*, restriction.value.target_id)) return error.InvalidRequest,
         .restriction_tag => if (caudex.exercise_knowledge.hasRestriction(exercise.*, restriction.value.target_id)) return error.InvalidRequest,
-        .equipment => if (exerciseUsesEquipment(exercise.*, restriction.value.target_id)) return error.InvalidRequest,
+        .equipment => {},
         .exercise_family => if (exercise.knowledge) |knowledge| if (knowledge.familyId) |family| if (std.mem.eql(u8, family, restriction.value.target_id)) return error.InvalidRequest,
     };
-}
-
-fn exerciseUsesEquipment(exercise: training.Exercise, equipment_id: []const u8) bool {
-    if (exercise.knowledge) |knowledge| for (knowledge.equipmentRequirements) |requirement| if (std.mem.eql(u8, requirement.equipmentId, equipment_id)) return true;
-    for (exercise.equipment_ids) |equipment| if (std.mem.eql(u8, equipment.bytes, equipment_id)) return true;
-    return false;
 }
 
 fn executeProgramEvaluation(runtime: *Runtime, input: []const u8, out: *OwnedBuffer) ExecuteError!void {

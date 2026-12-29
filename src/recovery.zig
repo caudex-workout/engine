@@ -682,6 +682,7 @@ test "fresh athlete is explicitly unknown rather than fully recovered" {
 test "completed compound work lowers distinct local and systemic readiness then time recovers" {
     const quad = try primitives.Id.parse("quadriceps");
     const glute = try primitives.Id.parse("gluteus-maximus");
+    const adductor = try primitives.Id.parse("adductor");
     const squat_id = try primitives.Id.parse("barbell-squat");
     const set_id = try primitives.Id.parse("set-1");
     const rpe = [_]training.Metric{.{ .code = try .parse("rpe"), .value = .{ .value = try .parse("9"), .unit = .rpe } }};
@@ -694,7 +695,9 @@ test "completed compound work lowers distinct local and systemic readiness then 
         .exercises = &completed_exercises,
     }};
     const contributions = [_]training.MuscleContribution{
-        .{ .muscle_id = quad, .role = .primary }, .{ .muscle_id = glute, .role = .secondary },
+        .{ .muscle_id = quad, .role = .primary },
+        .{ .muscle_id = glute, .role = .secondary },
+        .{ .muscle_id = adductor, .role = .secondary },
     };
     const exercises = [_]training.Exercise{.{
         .id = squat_id,
@@ -713,7 +716,12 @@ test "completed compound work lowers distinct local and systemic readiness then 
         .volume_state = credited.state,
     });
     defer recent.deinit();
-    try std.testing.expect(recent.state.find(quad).?.readiness.? < recent.state.find(glute).?.readiness.?);
+    try std.testing.expectEqual(3, credited.state.contributions.len);
+    try std.testing.expectEqual(volume.units_per_set, credited.state.find(quad).?.completed_credit);
+    for ([_]primitives.Id{ glute, adductor }) |indirect| {
+        try std.testing.expectEqual(volume.units_per_set / 2, credited.state.find(indirect).?.completed_credit);
+        try std.testing.expect(recent.state.find(quad).?.readiness.? < recent.state.find(indirect).?.readiness.?);
+    }
     try std.testing.expect(recent.state.systemic.readiness.? < readiness_units);
     var later = try evaluate(std.testing.allocator, .{
         .as_of = try .parse("2026-08-25T13:00:00Z"),

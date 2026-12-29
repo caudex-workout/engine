@@ -507,6 +507,14 @@ fn fingerprintKnowledge(hash: *std.crypto.hash.sha2.Sha256, knowledge: canonical
         hash.update(value);
         hash.update("\x00");
     }
+    for (knowledge.equipmentConfigurations) |setup| {
+        hash.update("equipment-setup");
+        updateU64(hash, setup.len);
+        for (setup) |id| {
+            updateU64(hash, id.len);
+            hash.update(id);
+        }
+    }
     for (knowledge.equipmentRequirements) |value| {
         hash.update(value.equipmentId);
         if (value.equipmentFamilyId) |family| hash.update(family);

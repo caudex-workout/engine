@@ -17,6 +17,8 @@ export interface ExerciseKnowledge {
   structuralType?: "compound" | "isolation" | "isometric" | "locomotor" | "conditioning" | "mobility" | "other" | null;
   laterality?: "bilateral" | "unilateral" | "alternating" | "independent_bilateral" | "not_applicable" | "unknown" | null;
   repetitionSemantics?: "total" | "per_side" | "alternating_total" | "left_right_independent" | "not_applicable" | "unknown" | null;
+  equipmentConfigurations?: readonly (readonly string[])[];
+  modalities?: readonly string[];
   equipmentRequirements: readonly EquipmentRequirement[];
   trackingDimensions: readonly TrackingDimension[];
   loadingMode?: "external_load" | "bodyweight" | "bodyweight_plus_load" | "assisted_bodyweight" | "repetitions_only" | "duration" | "distance" | "load_duration" | "distance_duration" | "machine_load" | "other" | null;
@@ -49,7 +51,7 @@ export interface CatalogDocument {
   records: readonly ExerciseCatalogRecord[];
 }
 export interface SearchQuery {
-  text?: string; equipmentId?: string; muscleId?: string; difficulty?: string; category?: string; force?: string; mechanic?: string;
+  text?: string; equipmentId?: string; availableEquipmentIds?: readonly string[]; modality?: string; muscleId?: string; difficulty?: string; category?: string; force?: string; mechanic?: string;
   movementPattern?: string; familyId?: string; loadingMode?: NonNullable<ExerciseKnowledge["loadingMode"]>;
   structuralType?: NonNullable<ExerciseKnowledge["structuralType"]>; trackingMetric?: string;
   progressionCapability?: keyof ProgressionCapabilities; relationshipKind?: CuratedRelationship["kind"]; relatedExerciseId?: string; limit?: number;
@@ -60,14 +62,65 @@ export const records = catalog.records;
 export const version = catalog.version;
 export const fingerprint = catalog.fingerprint;
 
-export function search(query: SearchQuery = {}): ExerciseCatalogRecord[] {
+export interface EquipmentProjection {
+  equipmentIds?: readonly string[];
+  knowledge?: {
+    equipmentConfigurations?: readonly (readonly string[])[];
+    equipmentRequirements?: ReadonlyArray<{
+      equipmentId: string;
+      requirement?: EquipmentRequirement["requirement"];
+      alternativeGroup?: string | null;
+    }>;
+  } | null;
+}
+
+/** Availability for validated catalog projections. Unknown equipment stays out of suggestions. */
+export function equipmentSatisfied(
+  item: EquipmentProjection, available: ReadonlySet<string>, normalize: (id: string) => string = id => id,
+  requiredId?: string,
+): boolean {
+  const has = (id: string) => available.has(normalize(id));
+  if (requiredId && !available.has(requiredId)) return false;
+  const matches = (id: string) => normalize(id) === requiredId;
+  const complete = (setup: readonly string[]) => setup.length > 0 && setup.every(has) && (!requiredId || setup.some(matches));
+  const setups = item.knowledge?.equipmentConfigurations;
+  const requirements = item.knowledge?.equipmentRequirements ?? [];
+  if (setups?.length) return setups.length <= 16 && !requirements.length && setups.some(setup => setup.length <= 32 && complete(setup));
+  let binding = false;
+  let matched = !requiredId;
+  const groups = new Map<string, boolean>();
+  for (const rule of requirements) {
+    if (rule.requirement === "optional") continue;
+    binding = true;
+    if (matches(rule.equipmentId)) matched = true;
+    if (rule.requirement === "one_of") {
+      const group = rule.alternativeGroup;
+      if (!group) return false;
+      groups.set(group, groups.get(group) || has(rule.equipmentId));
+    } else if (!has(rule.equipmentId)) return false;
+  }
+  if (binding) return matched && ![...groups.values()].includes(false);
+  return item.equipmentIds?.length ? complete(item.equipmentIds) : !requiredId && requirements.length > 0;
+}
+
+export function search(query: SearchQuery = {}, source: readonly ExerciseCatalogRecord[] = records): ExerciseCatalogRecord[] {
   const limit = query.limit ?? 50;
   if (!Number.isInteger(limit) || limit < 0 || limit > 256) throw new RangeError("Catalog search limit must be an integer from 0 through 256.");
+  if (limit === 0) return [];
   const text = query.text?.toLocaleLowerCase("en-US") ?? "";
   const output: ExerciseCatalogRecord[] = [];
-  for (const record of records) {
+  const available = query.availableEquipmentIds && new Set(query.availableEquipmentIds);
+  const equipmentId = query.equipmentId;
+  for (const record of source) {
     if (text && ![record.id, record.name, ...record.aliases].some((value) => value.toLocaleLowerCase("en-US").includes(text))) continue;
-    if (query.equipmentId && record.equipment?.normalizedId !== query.equipmentId) continue;
+    if (!available && equipmentId && record.equipment?.normalizedId !== equipmentId &&
+        !record.knowledge?.equipmentRequirements?.some(rule => rule.equipmentId === equipmentId) &&
+        !record.knowledge?.equipmentConfigurations?.some(setup => setup.includes(equipmentId))) continue;
+    if (available && !equipmentSatisfied({
+      equipmentIds: record.equipment ? [record.equipment.normalizedId] : [], knowledge: record.knowledge,
+    }, available, undefined, equipmentId)) continue;
+    if (query.modality && !(record.knowledge?.modalities?.length
+      ? record.knowledge.modalities.includes(query.modality) : record.category === query.modality)) continue;
     if (query.muscleId && ![...record.primaryMuscles, ...record.secondaryMuscles].some((value) => value.normalizedId === query.muscleId)) continue;
     if (query.difficulty && record.difficulty !== query.difficulty) continue;
     if (query.category && record.category !== query.category) continue;
@@ -90,11 +143,21 @@ export function search(query: SearchQuery = {}): ExerciseCatalogRecord[] {
 
 export function project(record: ExerciseCatalogRecord): ExerciseProjection {
   const knowledge = projectKnowledge(record);
+  // Some upstream records repeat a primary muscle in the secondary list.
+  const muscleContributions: ExerciseProjection["muscleContributions"] = [];
+  const seen = new Set<string>();
+  for (const role of ["primary", "secondary"] as const) {
+    for (const { normalizedId: muscleId } of record[`${role}Muscles`]) {
+      if (seen.has(muscleId)) continue;
+      seen.add(muscleId);
+      muscleContributions.push({ muscleId, role });
+    }
+  }
   const unilateral = knowledge?.laterality === "unilateral" ? true : knowledge?.laterality === "bilateral" ? false : undefined;
   return {
     id: record.id, name: record.name, aliases: [...record.aliases], equipmentIds: record.equipment ? [record.equipment.normalizedId] : [],
     movementTags: [...record.movementPatterns], ...(unilateral === undefined ? {} : { unilateral }),
-    muscleContributions: [...record.primaryMuscles.map((muscle) => ({ muscleId: muscle.normalizedId, role: "primary" as const })), ...record.secondaryMuscles.map((muscle) => ({ muscleId: muscle.normalizedId, role: "secondary" as const }))],
+    muscleContributions,
     ...(knowledge ? { knowledge } : {}),
   };
 }

@@ -1,3 +1,4 @@
+import { capturedExercise } from "./history-input.js";
 import { plateauReview } from "./plateaus.js";
 import { exerciseById } from "./library.js";
 import { workout as adaptiveWorkout } from "./volume-coach.js";
@@ -146,7 +147,7 @@ export function progress(parent, athlete, ui, catalog) {
   const lifts = new Map();
   const recent = [];
   for (const entry of completed) {
-    const definitions = new Map((entry.extras ?? []).map(item => [item.id, item]));
+    const definitions = new Map((entry.extras ?? []).map(item => [item.id, capturedExercise(item)]));
     const byExercise = new Map();
     let count = 0;
     for (const { exerciseId: id, sets } of entry.completion.exercises) {

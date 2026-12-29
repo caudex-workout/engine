@@ -324,6 +324,14 @@ const swaps = caudex.findSubstitutes({
 });
 ```
 
+Use `knowledge.equipmentConfigurations` for complete alternative setups.
+For example, `[["barbell", "bench"], ["cable", "handle"]]` requires either
+complete pair. Omit `equipmentRequirements` when using configurations. Without
+structured rules, all `equipmentIds` are required. Keep descriptive
+`knowledge.modalities` separate from the single `loadingMode`,
+`trackingDimensions` and `progressionCapabilities` that define performance.
+Specify each muscle once with its role in `muscleContributions`.
+
 Hard eligibility (equipment, restrictions, exclusions, fixed conflicts, and
 progression compatibility) is resolved before ranking. Results include the
 selected candidate, bounded ranked alternatives, rejected candidates with

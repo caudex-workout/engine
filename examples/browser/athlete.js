@@ -1,5 +1,5 @@
 import { progressionChanges, editTargets, explainPrescription } from "./decisions.js";
-import { recommendWithHistory } from "./history-input.js";
+import { capturedExercise, recommendWithHistory } from "./history-input.js";
 import { rotations } from "./rotations.js";
 import { historyPage } from "./history.js";
 import { progress } from "./progress.js";
@@ -22,7 +22,7 @@ const seeds = [
   { name: "Mira · upper/lower", program: "split", goal: "strength", equipment: "home", sessions: 1, estimate: 155 },
   { name: "Sam · two low-stimulus workouts", goal: "hypertrophy", equipment: "full", sessions: 6, estimate: 225, seeded: true },
 ];
-const equipment = { full: ["barbell", "cable", "dumbbell"], home: ["barbell", "dumbbell"] };
+const equipment = { full: ["barbell", "cable", "dumbbell", "flat-bench"], home: ["barbell", "dumbbell", "flat-bench"] };
 const catalog = [...volumeCatalog,
   { id: "dumbbell-calf-raise", name: "Dumbbell calf raise", equipmentIds: ["dumbbell"], movementTags: ["calf"],
     muscleContributions: [{ muscleId: "calves", role: "primary" }] },
@@ -728,7 +728,7 @@ export async function mountAthlete(root, inspect, methods) {
     }
     const available = new Map(catalog.map(item => [item.id, item]));
     for (const entry of entries) {
-      for (const item of entry.extras ?? []) if (!available.has(item.id)) available.set(item.id, item);
+      for (const item of entry.extras ?? []) if (!available.has(item.id)) available.set(item.id, capturedExercise(item));
     }
     return { catalog: [...available.values()], history: { workouts: workouts.reverse() } };
   }

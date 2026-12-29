@@ -66,12 +66,61 @@ equipment label, or broad source category. When a host policy needs a known
 answer, it must decide whether unknown means defer, exclude, use documented
 legacy behavior, or ask the user.
 
-`muscleContributions[].weight`, when supplied, is a unitless programming-credit
-heuristic: it lets a host or future volume policy express relative credit among
-the contributions of one exercise. It is not muscle activation, force,
-hypertrophy, or a physiological percentage, and Caudex does not currently sum
-it into weekly volume. Prefer roles alone when no defensible relative credit is
-available; absence means unknown rather than zero.
+## Equipment, classification and performance
+
+Use `knowledge.equipmentConfigurations` for alternative complete setups.
+
+```json
+{
+  "id": "host:press",
+  "knowledge": {
+    "equipmentConfigurations": [["barbell", "bench"], ["cable", "handle"]],
+    "modalities": ["strength", "conditioning"],
+    "loadingMode": "external_load",
+    "trackingDimensions": [{"metricCode": "load"}, {"metricCode": "repetitions"}],
+    "progressionCapabilities": {"externalLoad": true, "repetitions": true}
+  }
+}
+```
+
+Either complete pair works. A barbell and a handle cannot satisfy the example.
+Supply up to 16 configurations with 1–32 distinct IDs each. Reordered copies of
+the same set are duplicates. A nonempty list overrides legacy `equipmentIds`
+and cannot coexist with nonempty `equipmentRequirements`. A configuration
+contains equipment IDs only. When supplying a load grid, bind it to the
+load-bearing item in a complete, eligible setup. The solver uses the first
+eligible setup for equipment transition estimates. `requiredEquipmentIds`
+reports only the intersection of configurations, so use
+`requiredEquipmentSatisfied` to test availability.
+
+Without configurations, require every `required` item and at least one item in
+each independent `one_of` group. Optional items impose no constraint. Without
+binding rules, all legacy IDs are jointly required. The core accepts an empty
+legacy list as unconstrained. Catalog inventory search treats missing source
+equipment with no rules as unknown and omits that result. Declare bodyweight
+explicitly to distinguish it from missing data.
+
+Supply up to 16 unique `modalities` for classification and search. Their order
+and number do not grant capabilities, select a progression policy, create
+extra sets or multiply analytics. Use one loading mode and explicit tracking
+dimensions to define what a set records. Set progression capabilities for the
+applicable policies. Use separate exercise IDs when setups need incompatible
+measurement conventions or independent performance histories.
+
+## Muscle credit and recording
+
+Supply at most 128 distinct muscle contributions per exercise, each with one
+role. The catalog projection keeps the primary
+role when the pinned upstream data repeats the same muscle as secondary.
+The original source lists remain available. Resolve conflicting duplicates
+before submitting host-authored contributions. The first-party role policy
+credits one set per primary and half a set per secondary. The direct-only
+policy ignores secondary credit. The catalog-weight policy uses an explicit
+`muscleContributions[].weight` when supplied and otherwise falls back to the
+role. Target ranking and substitution similarity give less weight to
+secondary involvement. Local recovery uses the resulting volume credit,
+effort and demand. A set incurs systemic cost once regardless of the number
+of muscle contributions. These are programming heuristics. They do not measure muscle activation.
 
 Laterality and each tracking dimension's `scope` define logging meaning. For
 example, `repetitions/per_side` distinguishes ten repetitions per side from ten

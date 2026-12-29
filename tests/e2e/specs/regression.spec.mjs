@@ -13,7 +13,7 @@ test("catalog-backed example evaluates a complete prescription without recommend
       return example.runPersistedWorkout(request);
     }, {
       schemaVersion, methodology, history, asOf, athleteProfile,
-      trainingContext: { ...trainingContext, equipment: { additions: ["caudex.equipment:dumbbell"] } },
+      trainingContext: { ...trainingContext, equipment: { additions: ["free-exercise-db.equipment:dumbbell", "caudex.equipment:adjustable-bench"] } },
     });
     const exerciseId = "free-exercise-db:Incline_Dumbbell_Press";
     expect(completion.exercises[0].exerciseId).toBe(exerciseId);

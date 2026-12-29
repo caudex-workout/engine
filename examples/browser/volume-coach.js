@@ -1,11 +1,13 @@
+import { capturedExercise } from "./history-input.js";
+
 // This program uses the public adaptive wire format for volume and the
 // canonical workout format for tracking. Keep the conversion at that boundary.
 export const volumeCatalog = [
-  { id: "bench", name: "Bench press", equipmentIds: ["barbell"], movementTags: ["horizontal-push"],
+  { id: "bench", name: "Bench press", equipmentIds: ["barbell", "flat-bench"], movementTags: ["horizontal-push"],
     muscleContributions: [{ muscleId: "chest", role: "primary" }, { muscleId: "triceps", role: "secondary" }] },
   { id: "fly", name: "Cable fly", equipmentIds: ["cable"], movementTags: ["chest-fly"],
     muscleContributions: [{ muscleId: "chest", role: "primary" }] },
-  { id: "db-fly", name: "Dumbbell fly", equipmentIds: ["dumbbell"], movementTags: ["chest-fly"],
+  { id: "db-fly", name: "Dumbbell fly", equipmentIds: ["dumbbell", "flat-bench"], movementTags: ["chest-fly"],
     muscleContributions: [{ muscleId: "chest", role: "primary" }] },
 ];
 
@@ -20,6 +22,12 @@ async function program(asOf, readiness) {
     template = (await response.json()).compose;
   }
   const compose = structuredClone(template);
+  // The lab fixture supplies the plan. Use the same equipment requirements
+  // for adaptive selection and the subsequent canonical prescription.
+  for (const exercise of compose.snapshot.catalog.exercises) {
+    const definition = volumeCatalog.find(item => item.id === exercise.id.bytes);
+    if (definition) exercise.equipment_ids = definition.equipmentIds.map(bytes);
+  }
   compose.snapshot.as_of = bytes(asOf);
   compose.snapshot.observations = readiness
     ? compose.snapshot.observations.map(item => ({ ...item, observed_at: bytes(asOf), level: readiness }))
@@ -38,7 +46,8 @@ function metric({ code, value: { amount, unit } }) {
 // while mapping the catalog package's namespaced muscles into that taxonomy.
 export function chestCatalog(entry) {
   const catalog = new Map(volumeCatalog.map(item => [item.id, item]));
-  for (const { id, muscleContributions } of entry.extras ?? []) {
+  for (const item of entry.extras ?? []) {
+    const { id, muscleContributions } = capturedExercise(item);
     const roles = muscleContributions?.map(({ muscleId, role }) => ({
       muscleId: muscleId.replace(/^caudex\.muscle:/, ""), role,
     }));

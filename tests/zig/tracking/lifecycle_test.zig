@@ -137,6 +137,13 @@ test "catalog management validates revisions and reversible availability" {
         .host_scope_key = catalog_scope,
         .exercise = duplicate,
     } }, &issues), tracking.issue_codes.catalog_invalid_exercise);
+    var mixed = exercise;
+    mixed.knowledge = .{ .equipmentConfigurations = &.{ &.{ "bar", "bench" }, &.{ "bench", "bar" } } };
+    try expectCatalogRejected(try tracking.applyCatalogCommand(.{}, .{ .create = .{
+        .metadata = .{ .command_id = .{ .bytes = "duplicate-setup" }, .occurred_at = command.started_at },
+        .host_scope_key = catalog_scope,
+        .exercise = mixed,
+    } }, &issues), tracking.issue_codes.catalog_invalid_exercise);
     const archived = try tracking.applyCatalogCommand(.{ .exercises = &.{created.accepted.exercise} }, .{ .archive = .{
         .metadata = .{ .command_id = .{ .bytes = "archive" }, .occurred_at = command.started_at },
         .host_scope_key = catalog_scope,

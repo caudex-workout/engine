@@ -86,6 +86,11 @@ pub const ExerciseKnowledge = struct {
     laterality: ?enum { bilateral, unilateral, alternating, independent_bilateral, not_applicable, unknown } = null,
     repetitionSemantics: ?enum { total, per_side, alternating_total, left_right_independent, not_applicable, unknown } = null,
     equipmentRequirements: []const EquipmentRequirement = &.{},
+    /// Alternatives of complete setups. Each inner set is conjunctive.
+    equipmentConfigurations: []const []const []const u8 = &.{},
+    /// Descriptive classifications only. Tracking and progression remain explicit.
+    modalities: []const []const u8 = &.{},
+
     trackingDimensions: []const TrackingDimension = &.{},
     loadingMode: ?enum { external_load, bodyweight, bodyweight_plus_load, assisted_bodyweight, repetitions_only, duration, distance, load_duration, distance_duration, machine_load, other } = null,
     progressionCapabilities: ?ProgressionCapabilities = null,
@@ -103,6 +108,22 @@ pub const ExerciseKnowledge = struct {
         technical: ?enum { low, moderate, high, unknown } = null,
     } = null,
     evidence: []const KnowledgeEvidence = &.{},
+
+    // Keep existing encoded snapshots and program fingerprints byte-stable.
+    pub fn jsonStringify(self: ExerciseKnowledge, writer: *std.json.Stringify) !void {
+        try writer.beginObject();
+        inline for (std.meta.fields(ExerciseKnowledge)) |field| {
+            const value = @field(self, field.name);
+            const extension = comptime std.mem.eql(u8, field.name, "equipmentConfigurations") or
+                std.mem.eql(u8, field.name, "modalities");
+            const omit = if (extension) value.len == 0 else @typeInfo(field.type) == .optional and !writer.options.emit_null_optional_fields and value == null;
+            if (!omit) {
+                try writer.objectField(field.name);
+                try writer.write(value);
+            }
+        }
+        try writer.endObject();
+    }
 };
 
 pub const Exercise = struct {

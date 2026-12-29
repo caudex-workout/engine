@@ -8,8 +8,8 @@ const scope = { hostScopeKey: "browser-profile" };
 function pressCatalog() {
   // This recommendation needs only a small canonical projection of the source catalog.
   const press = records.find((record) => record.id === "free-exercise-db:Incline_Dumbbell_Press");
-  const { id, name, equipmentIds, movementTags, muscleContributions } = project(press);
-  return [{ id, name, equipmentIds, movementTags, muscleContributions }];
+  const { id, name, equipmentIds, movementTags, muscleContributions, knowledge } = project(press);
+  return [{ id, name, equipmentIds, movementTags, muscleContributions, knowledge }];
 }
 
 async function withPersistence(operation) {

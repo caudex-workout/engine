@@ -155,6 +155,7 @@ pub fn rankExercises(
 ) Error!Result {
     try validateLimits(request.catalog.exercises.len, request.alternative_limit, request.rejection_limit);
     try validateContext(request.context);
+    for (request.catalog.exercises) |exercise| if (!training.validKnowledge(exercise)) return error.InvalidPolicy;
     const requested_count = std.math.add(usize, request.alternative_limit, 1) catch std.math.maxInt(usize);
     const top_limit = @min(requested_count, candidate_storage.len);
     var count: usize = 0;
@@ -185,6 +186,7 @@ pub fn findSubstitutes(
 ) Error!Result {
     try validateLimits(request.catalog.exercises.len, request.alternative_limit, request.rejection_limit);
     try validateContext(request.context);
+    for (request.catalog.exercises) |exercise| if (!training.validKnowledge(exercise)) return error.InvalidPolicy;
     const original = request.catalog.find(request.exercise) orelse {
         return .{
             .selected = null,
@@ -268,7 +270,7 @@ pub fn eligibility(exercise: training.Exercise, role: Role, context: Context) ?E
 
 fn scoreCandidate(exercise: *const training.Exercise, role: Role, context: Context) Candidate {
     var candidate = Candidate{ .exercise = exercise, .score = .{} };
-    candidate.score.target_match = if (role.target_muscles.len == 0) 0 else if (anyMuscle(exercise.*, role.target_muscles)) 40 else 0;
+    candidate.score.target_match = muscleScore(exercise.*, role.target_muscles, 40);
     candidate.score.movement_match = if (role.movement_patterns.len == 0) 0 else if (anyMovement(exercise.*, role.movement_patterns)) 35 else 0;
     candidate.score.family_match = if (role.exercise_families.len == 0) 0 else if (anyFamily(exercise.*, role.exercise_families)) 25 else 0;
     if (contains(context.policy.preferred_exercises, exercise.id)) candidate.score.preference = context.policy.preference_bonus;
@@ -401,6 +403,15 @@ fn containsBytes(ids: []const []const u8, id: []const u8) bool {
     for (ids) |candidate| if (std.mem.eql(u8, candidate, id)) return true;
     return false;
 }
+fn muscleScore(exercise: training.Exercise, ids: []const Id, full: i32) i32 {
+    var score: i32 = 0;
+    for (exercise.muscle_contributions) |m| {
+        if (!contains(ids, m.muscle_id)) continue;
+        if (m.role == .primary) return full;
+        if (m.role == .secondary) score = @divTrunc(full, 2);
+    }
+    return score;
+}
 fn anyMuscle(exercise: training.Exercise, ids: []const Id) bool {
     for (exercise.muscle_contributions) |m| for (ids) |id| if (m.muscle_id.eql(id)) return true;
     return false;
@@ -420,8 +431,15 @@ fn similarity(original: training.Exercise, candidate: training.Exercise, role: R
         if (anyMovement(candidate, role.movement_patterns)) score += 35;
     } else if (sameMovement(original, candidate)) score += 35;
     if (role.target_muscles.len != 0) {
-        if (anyMuscle(candidate, role.target_muscles)) score += 35;
-    } else if (sameMuscle(original, candidate)) score += 35;
+        score += muscleScore(candidate, role.target_muscles, 35);
+    } else {
+        var shared: i32 = 0;
+        for (original.muscle_contributions) |item| {
+            if (item.role != .primary and item.role != .secondary) continue;
+            shared = @max(shared, muscleScore(candidate, &.{item.muscle_id}, if (item.role == .primary) 35 else 17));
+        }
+        score += shared;
+    }
     if (original.knowledge != null and candidate.knowledge != null) {
         if (original.knowledge.?.structuralType != null and original.knowledge.?.structuralType == candidate.knowledge.?.structuralType) score += 15;
         if (original.knowledge.?.loadingMode != null and original.knowledge.?.loadingMode == candidate.knowledge.?.loadingMode) score += 15;
@@ -442,11 +460,6 @@ fn sameMovement(a: training.Exercise, b: training.Exercise) bool {
     const patterns = knowledge.movementPatterns(a);
     if (patterns.len == 0) return anyMovement(b, a.movement_tags);
     for (patterns) |pattern| if (knowledge.hasMovementPattern(b, pattern)) return true;
-    return false;
-}
-
-fn sameMuscle(a: training.Exercise, b: training.Exercise) bool {
-    for (a.muscle_contributions) |left| for (b.muscle_contributions) |right| if (left.muscle_id.eql(right.muscle_id)) return true;
     return false;
 }
 
@@ -769,4 +782,26 @@ test "substitute similarity needs positive evidence and respects legacy movement
         try std.testing.expectEqual(0, result.alternatives[0].score.substitution_similarity);
         try std.testing.expect(!hasReason(&result.alternatives[0], .substitution_similarity));
     }
+}
+
+test "substitutions prefer direct work and cannot combine incomplete setups" {
+    const chest = try Id.parse("chest");
+    const direct = [_]training.MuscleContribution{.{ .muscle_id = chest, .role = .primary }};
+    const exercises = [_]training.Exercise{
+        .{ .id = try .parse("original"), .muscle_contributions = &direct },
+        .{ .id = try .parse("a-indirect"), .muscle_contributions = &.{.{ .muscle_id = chest, .role = .secondary }} },
+        .{ .id = try .parse("custom:press"), .muscle_contributions = &direct, .knowledge = .{
+            .equipmentConfigurations = &.{ &.{ "barbell", "bench" }, &.{ "cable", "handle" } },
+        } },
+    };
+    var candidates: [2]Candidate = undefined;
+    var rejected: [2]Rejected = undefined;
+    var request = SubstitutionRequest{ .exercise = exercises[0].id, .role = .{ .target_muscles = &.{chest} }, .catalog = .{ .exercises = &exercises }, .context = .{ .available_equipment_ids = &.{ try .parse("barbell"), try .parse("handle") } } };
+    const mixed = try findSubstitutes(request, &candidates, &rejected);
+    try std.testing.expectEqualStrings("a-indirect", mixed.selected.?.exercise.id.bytes);
+    try std.testing.expectEqual(20, mixed.selected.?.score.target_match);
+    request.context.available_equipment_ids = &.{ try .parse("barbell"), try .parse("bench") };
+    const complete = try findSubstitutes(request, &candidates, &rejected);
+    try std.testing.expectEqualStrings("custom:press", complete.selected.?.exercise.id.bytes);
+    try std.testing.expectEqual(40, complete.selected.?.score.target_match);
 }

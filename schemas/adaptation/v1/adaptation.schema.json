@@ -665,6 +665,32 @@
           },
           "maxItems": 4096
         },
+        "equipmentConfigurations": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "maxItems": 16,
+          "uniqueItems": true
+        },
+        "modalities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1
+          },
+          "maxItems": 16,
+          "uniqueItems": true
+        },
         "trackingDimensions": {
           "type": "array",
           "items": {
@@ -752,7 +778,21 @@
         }
       },
       "required": [],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "not": {
+        "required": [
+          "equipmentConfigurations",
+          "equipmentRequirements"
+        ],
+        "properties": {
+          "equipmentConfigurations": {
+            "minItems": 1
+          },
+          "equipmentRequirements": {
+            "minItems": 1
+          }
+        }
+      }
     },
     "AdaptiveTrainingExercise": {
       "type": "object",

@@ -156,6 +156,10 @@
       "additionalProperties": false
     },
     "exerciseKnowledge": {
+      "not": {
+        "required": ["equipmentConfigurations", "equipmentRequirements"],
+        "properties": { "equipmentConfigurations": { "minItems": 1 }, "equipmentRequirements": { "minItems": 1 } }
+      },
       "type": "object",
       "properties": {
         "schemaVersion": { "const": 1 },
@@ -165,6 +169,11 @@
         "structuralType": { "enum": ["compound", "isolation", "isometric", "locomotor", "conditioning", "mobility", "other"] },
         "laterality": { "enum": ["bilateral", "unilateral", "alternating", "independent_bilateral", "not_applicable", "unknown"] },
         "repetitionSemantics": { "enum": ["total", "per_side", "alternating_total", "left_right_independent", "not_applicable", "unknown"] },
+        "equipmentConfigurations": {
+          "type": "array", "maxItems": 16, "uniqueItems": true,
+          "items": { "type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": { "$ref": "#/$defs/identifier" } }
+        },
+        "modalities": { "type": "array", "maxItems": 16, "uniqueItems": true, "items": { "$ref": "#/$defs/identifier" } },
         "equipmentRequirements": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/equipmentRequirement" } },
         "trackingDimensions": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/trackingDimension" } },
         "loadingMode": { "enum": ["external_load", "bodyweight", "bodyweight_plus_load", "assisted_bodyweight", "repetitions_only", "duration", "distance", "load_duration", "distance_duration", "machine_load", "other"] },
@@ -196,7 +205,7 @@
           "uniqueItems": true
         },
         "muscleContributions": {
-          "type": "array",
+          "type": "array", "maxItems": 128, "uniqueItems": true,
           "items": { "$ref": "#/$defs/muscleContribution" }
         },
         "unilateral": { "type": "boolean" },

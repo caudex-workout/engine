@@ -77,6 +77,12 @@ pub const Binding = struct {
                 };
                 if (semantics != expected) return false;
             }
+            if (knowledge.equipmentConfigurations.len != 0) {
+                for (knowledge.equipmentConfigurations) |setup| {
+                    if (@import("training.zig").containsString(setup, self.equipment_id.bytes)) return true;
+                }
+                return false;
+            }
             var has_bearing = false;
             for (knowledge.equipmentRequirements) |requirement| {
                 if (requirement.role != .load_bearing) continue;

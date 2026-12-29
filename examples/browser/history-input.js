@@ -1,3 +1,16 @@
+// Older catalog projections included some primary muscles again as secondary.
+// Repair the engine input only, retaining the journal's original snapshot.
+export function capturedExercise(item) {
+  if (!item.id.startsWith("free-exercise-db:") || !item.muscleContributions) return item;
+  const seen = new Set();
+  const muscleContributions = item.muscleContributions.filter(({ muscleId }) => {
+    if (seen.has(muscleId)) return false;
+    seen.add(muscleId);
+    return true;
+  });
+  return muscleContributions.length === item.muscleContributions.length ? item : { ...item, muscleContributions };
+}
+
 // A fixed program can evaluate only the exercises it prescribed. A new
 // membership (even for the same lift) is independent work. Keep it in the
 // workout and in future history, without crediting another exercise's lane.

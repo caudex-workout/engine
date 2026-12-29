@@ -12,6 +12,8 @@ export interface ExerciseKnowledge {
   structuralType?: "compound" | "isolation" | "isometric" | "locomotor" | "conditioning" | "mobility" | "other" | null;
   laterality?: "bilateral" | "unilateral" | "alternating" | "independent_bilateral" | "not_applicable" | "unknown" | null;
   repetitionSemantics?: "total" | "per_side" | "alternating_total" | "left_right_independent" | "not_applicable" | "unknown" | null;
+  equipmentConfigurations?: readonly (readonly string[])[];
+  modalities?: readonly string[];
   equipmentRequirements: readonly EquipmentRequirement[]; trackingDimensions: readonly TrackingDimension[];
   loadingMode?: "external_load" | "bodyweight" | "bodyweight_plus_load" | "assisted_bodyweight" | "repetitions_only" | "duration" | "distance" | "load_duration" | "distance_duration" | "machine_load" | "other" | null;
   progressionCapabilities: ProgressionCapabilities; restrictionTags: readonly string[]; relationships: ExerciseRelationships;
@@ -24,12 +26,24 @@ export interface ExerciseProjection { id: string; name: string; aliases: string[
 export interface CapabilityProjection { knowledge: ExerciseKnowledge; trackingDimensions: readonly TrackingDimension[]; progressionCapabilities: ProgressionCapabilities }
 export interface CuratedRelationship { kind: "variant" | "substitute" | "similar" | "shared_progression_state"; exerciseId: string }
 export interface CatalogDocument { schemaVersion: 2; catalogId: string; version: string; fingerprint: string; baseVersion: string; baseFingerprint: string; enrichmentVersion: string; enrichmentFingerprint: string; enrichmentRecordCount: number; recordCount: number; mediaIncluded: false; records: readonly ExerciseCatalogRecord[] }
-export interface SearchQuery { text?: string; equipmentId?: string; muscleId?: string; difficulty?: string; category?: string; force?: string; mechanic?: string; movementPattern?: string; familyId?: string; loadingMode?: NonNullable<ExerciseKnowledge["loadingMode"]>; structuralType?: NonNullable<ExerciseKnowledge["structuralType"]>; trackingMetric?: string; progressionCapability?: keyof ProgressionCapabilities; relationshipKind?: CuratedRelationship["kind"]; relatedExerciseId?: string; limit?: number }
+export interface SearchQuery { text?: string; equipmentId?: string; availableEquipmentIds?: readonly string[]; modality?: string; muscleId?: string; difficulty?: string; category?: string; force?: string; mechanic?: string; movementPattern?: string; familyId?: string; loadingMode?: NonNullable<ExerciseKnowledge["loadingMode"]>; structuralType?: NonNullable<ExerciseKnowledge["structuralType"]>; trackingMetric?: string; progressionCapability?: keyof ProgressionCapabilities; relationshipKind?: CuratedRelationship["kind"]; relatedExerciseId?: string; limit?: number }
 export declare const catalog: CatalogDocument;
 export declare const records: readonly ExerciseCatalogRecord[];
 export declare const version: string;
 export declare const fingerprint: string;
-export declare function search(query?: SearchQuery): ExerciseCatalogRecord[];
+export interface EquipmentProjection {
+  equipmentIds?: readonly string[];
+  knowledge?: {
+    equipmentConfigurations?: readonly (readonly string[])[];
+    equipmentRequirements?: ReadonlyArray<{
+      equipmentId: string;
+      requirement?: EquipmentRequirement["requirement"];
+      alternativeGroup?: string | null;
+    }>;
+  } | null;
+}
+export declare function equipmentSatisfied(item: EquipmentProjection, available: ReadonlySet<string>, normalize?: (id: string) => string, requiredId?: string): boolean;
+export declare function search(query?: SearchQuery, source?: readonly ExerciseCatalogRecord[]): ExerciseCatalogRecord[];
 export declare function project(record: ExerciseCatalogRecord): ExerciseProjection;
 export declare function projectKnowledge(record: ExerciseCatalogRecord): ExerciseKnowledge | undefined;
 export declare function projectCapabilities(record: ExerciseCatalogRecord): CapabilityProjection | undefined;

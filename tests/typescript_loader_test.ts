@@ -797,6 +797,22 @@ if (equipmentSelection.selected?.exerciseId !== "b-bodyweight-press" ||
     equipmentSelection.rejected[0]?.reason !== "equipment_unavailable") {
   throw new Error("hard equipment eligibility was not preserved across WASM");
 }
+const configurablePress = {
+  id: "custom:press",
+  knowledge: {
+    equipmentConfigurations: [["barbell", "bench"], ["dumbbell", "support"]],
+    modalities: ["strength", "powerlifting"],
+    loadingMode: "external_load",
+    progressionCapabilities: { externalLoad: true, repetitions: true },
+  },
+} satisfies Exercise;
+for (const availableEquipmentIds of [["barbell", "bench"], ["dumbbell", "support"], ["barbell"], ["barbell", "support"]]) {
+  const result = caudex.rankExercises({
+    role: {}, catalog: [configurablePress], context: { availableEquipmentIds },
+  });
+  const expected = configurablePress.knowledge.equipmentConfigurations.some(setup => setup.every(id => availableEquipmentIds.includes(id)));
+  if (Boolean(result.selected) !== expected) throw new Error("WASM selection combined partial equipment configurations");
+}
 const fixedConflict = caudex.rankExercises({
   role: { fixedExerciseId: "missing-fixed" },
   catalog: [{ id: "available" }],

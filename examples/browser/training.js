@@ -3,15 +3,15 @@ import {
 } from "@caudex-workout/engine";
 import { records } from "@caudex-workout/exercise-catalog";
 import { exerciseById, searchExercises } from "./library.js";
-import { availableEquipment, equipmentId, requirements } from "./equipment.js";
-import { prescribedCompletion } from "./history-input.js";
+import { availableEquipment, equipmentId, equipmentReferences, equipmentSatisfied, loadIncrement } from "./equipment.js";
+import { capturedExercise, prescribedCompletion } from "./history-input.js";
 import { chestCatalog } from "./volume-coach.js";
 
 const catalogRecords = new Map(records.map(item => [item.id, item]));
 export const exerciseNames = Object.fromEntries(records.map(item => [item.id, item.name]));
 export function workoutCatalog(athlete, catalog) {
   const byId = new Map(catalog.map(item => [item.id, item]));
-  for (const item of athlete.training?.extras ?? []) byId.set(item.id, item);
+  for (const item of athlete.training?.extras ?? []) byId.set(item.id, capturedExercise(item));
   return [...byId.values()];
 }
 
@@ -254,13 +254,13 @@ function timer(parent, { athlete, add, button, field, save, run }, seconds) {
 // the engine with the exact IDs encountered in the candidate definitions.
 function suggestions(ui, omit, text) {
   const { athlete, catalog, engine, active } = ui;
-  const candidates = searchExercises(athlete, catalog, { text, omit, limit: 2047 });
+  const equipment = new Set(availableEquipment(athlete));
+  const candidates = searchExercises(athlete, catalog, { text, omit, limit: 2047 })
+    .filter(item => equipmentSatisfied(item, equipment));
   if (!candidates.length) return [];
   if (omit) candidates.push(workoutCatalog(athlete, catalog).find(e => e.id === omit));
-  const equipment = new Set(availableEquipment(athlete));
   for (const item of candidates) {
-    const requirements = item.knowledge?.equipmentRequirements ?? [];
-    for (const id of [...(item.equipmentIds ?? []), ...requirements.map(r => r.equipmentId)]) {
+    for (const id of equipmentReferences(item)) {
       if (equipment.has(equipmentId(id))) equipment.add(id);
     }
   }
@@ -446,7 +446,10 @@ export function measurementFields(parent, { add, athlete, field }, defaults, exe
   const distance = numberField(inputs, field, "Distance (" + (length?.unit ?? "m") + ")", length?.amount);
   // Put timed work first without hiding alternatives or changing saved draft order.
   const timed = Boolean(time || length || dimensions.some(d => d.metricCode === "duration" || d.metricCode === "distance"));
-  if (timed) inputs.prepend(duration.parentElement, distance.parentElement);
+  if (timed) {
+    inputs.prepend(duration.parentElement, distance.parentElement);
+    if (dimensions.length === 1 && dimensions[0].metricCode === "distance") inputs.prepend(distance.parentElement);
+  } else if (dimensions[0]?.metricCode === "repetitions") inputs.prepend(reps.parentElement);
   const fields = [load, reps, rpe, rir, duration, distance];
   const read = () => {
     if (fields.some(input => !input.checkValidity())) {
@@ -495,7 +498,7 @@ function loadStep(ui, exerciseId) {
   const { athlete, catalog } = ui;
   const unit = athlete.config.unit ?? "lb";
   const item = workoutCatalog(athlete, catalog).find(item => item.id === exerciseId);
-  const step = item && requirements(item).map(id => athlete.inventory?.increments[id]).find(Boolean);
+  const step = item && loadIncrement(athlete, item);
   if (!step) return unit === "kg" ? 2.5 : 5;
   return Number(step.amount) * (unit === step.unit ? 1 : unit === "kg" ? 0.45359237 : 1 / 0.45359237);
 }

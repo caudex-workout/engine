@@ -7,6 +7,8 @@ pub const Decimal = primitives.Decimal;
 pub const Measurement = primitives.Measurement;
 pub const Timestamp = primitives.Timestamp;
 
+pub const max_muscles = 128;
+
 pub const MuscleRole = enum {
     primary,
     secondary,
@@ -33,18 +35,37 @@ pub const Exercise = struct {
     aliases: []const []const u8 = &.{},
     knowledge: ?canonical.ExerciseKnowledge = null,
 
+    fn legacyEquipmentIds(self: Exercise, storage: [][]const u8) error{OutputTooSmall}![]const []const u8 {
+        if (storage.len < self.equipment_ids.len) return error.OutputTooSmall;
+        for (self.equipment_ids, storage) |id, *output| output.* = id.bytes;
+        return storage[0..self.equipment_ids.len];
+    }
+
+    /// Reports only unconditional IDs. Use requiredEquipmentSatisfied for eligibility.
     pub fn requiredEquipmentIds(self: Exercise, storage: [][]const u8) error{OutputTooSmall}![]const []const u8 {
-        const knowledge = self.knowledge orelse {
-            if (storage.len < self.equipment_ids.len) return error.OutputTooSmall;
-            for (self.equipment_ids, storage) |id, *output| output.* = id.bytes;
-            return storage[0..self.equipment_ids.len];
-        };
+        const knowledge = self.knowledge orelse return self.legacyEquipmentIds(storage);
         var count: usize = 0;
+        if (knowledge.equipmentConfigurations.len > 0) {
+            for (knowledge.equipmentConfigurations[0]) |id| {
+                for (knowledge.equipmentConfigurations[1..]) |setup| {
+                    if (!containsString(setup, id)) break;
+                } else {
+                    if (count == storage.len) return error.OutputTooSmall;
+                    storage[count] = id;
+                    count += 1;
+                }
+            }
+            return storage[0..count];
+        }
         for (knowledge.equipmentRequirements) |requirement| {
             if (requirement.requirement != .required) continue;
             if (count == storage.len) return error.OutputTooSmall;
             storage[count] = requirement.equipmentId;
             count += 1;
+        }
+        if (count == 0) {
+            for (knowledge.equipmentRequirements) |item| if (item.requirement == .one_of) return &.{};
+            return self.legacyEquipmentIds(storage);
         }
         return storage[0..count];
     }
@@ -182,9 +203,40 @@ pub fn validate(
     return issue_storage[0..issue_count];
 }
 
-fn validKnowledge(exercise: Exercise) bool {
+pub fn containsString(values: []const []const u8, id: []const u8) bool {
+    for (values) |value| if (std.mem.eql(u8, value, id)) return true;
+    return false;
+}
+
+fn uniqueIds(values: []const []const u8) bool {
+    for (values, 0..) |id, index| {
+        _ = Id.parse(id) catch return false;
+        if (containsString(values[0..index], id)) return false;
+    }
+    return true;
+}
+
+pub fn validKnowledge(exercise: Exercise) bool {
+    if (exercise.muscle_contributions.len > max_muscles) return false;
+    for (exercise.muscle_contributions, 0..) |item, i| {
+        for (exercise.muscle_contributions[0..i]) |prior| {
+            if (prior.muscle_id.eql(item.muscle_id)) return false;
+        }
+    }
     const knowledge = exercise.knowledge orelse return true;
     if (knowledge.schemaVersion != 1) return false;
+    if (knowledge.modalities.len > 16 or !uniqueIds(knowledge.modalities)) return false;
+    const setups = knowledge.equipmentConfigurations;
+    if (setups.len > 16 or (setups.len != 0 and knowledge.equipmentRequirements.len != 0)) return false;
+    for (setups, 0..) |setup, index| {
+        if (setup.len == 0 or setup.len > 32 or !uniqueIds(setup)) return false;
+        for (setups[0..index]) |prior| {
+            if (prior.len != setup.len) continue;
+            for (setup) |id| {
+                if (!containsString(prior, id)) break;
+            } else return false;
+        }
+    }
     for (knowledge.equipmentRequirements, 0..) |requirement, index| {
         if (Id.parse(requirement.equipmentId) catch null == null) return false;
         if (requirement.equipmentFamilyId) |family| if (Id.parse(family) catch null == null) return false;

@@ -142,7 +142,7 @@ pub fn filter(
             );
             exclusion_count += 1;
         }
-        if (anyEquipmentPresent(exercise.*, constraints.host_restrictions.equipment_limitations)) {
+        if (equipmentRestricted(exercise.*, constraints.available_equipment_ids, constraints.host_restrictions.equipment_limitations)) {
             try appendExclusion(
                 buffers,
                 &explanation_len,
@@ -275,14 +275,9 @@ fn allMovementsPresent(exercise: training.Exercise, required: []const primitives
     return allIdsPresent(required, exercise.movement_tags);
 }
 
-fn anyEquipmentPresent(exercise: training.Exercise, values: []const primitives.Id) bool {
-    if (exercise.knowledge) |knowledge| if (knowledge.equipmentRequirements.len != 0) {
-        for (knowledge.equipmentRequirements) |requirement| for (values) |value| {
-            if (std.mem.eql(u8, requirement.equipmentId, value.bytes)) return true;
-        };
-        return false;
-    };
-    return anyIdPresent(exercise.equipment_ids, values);
+fn equipmentRestricted(exercise: training.Exercise, available: []const primitives.Id, values: []const primitives.Id) bool {
+    return values.len != 0 and exercise_knowledge.requiredEquipmentSatisfied(exercise, available) and
+        !exercise_knowledge.equipmentAllowed(exercise, available, values);
 }
 
 fn appendExclusion(

@@ -129,6 +129,10 @@ export interface ExerciseKnowledge {
   structuralType?: "compound" | "isolation" | "isometric" | "locomotor" | "conditioning" | "mobility" | "other";
   laterality?: "bilateral" | "unilateral" | "alternating" | "independent_bilateral" | "not_applicable" | "unknown";
   repetitionSemantics?: "total" | "per_side" | "alternating_total" | "left_right_independent" | "not_applicable" | "unknown";
+  /** Each configuration is complete. All IDs in any one configuration must be available. */
+  equipmentConfigurations?: string[][];
+  /** Descriptive only. Loading mode and tracking dimensions govern performance. */
+  modalities?: string[];
   equipmentRequirements?: EquipmentRequirement[];
   trackingDimensions?: TrackingDimension[];
   loadingMode?: "external_load" | "bodyweight" | "bodyweight_plus_load" | "assisted_bodyweight" | "repetitions_only" | "duration" | "distance" | "load_duration" | "distance_duration" | "machine_load" | "other";

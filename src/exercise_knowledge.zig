@@ -134,15 +134,78 @@ pub fn policyCompatibility(exercise: training.Exercise, config: policy.Config) C
     return result;
 }
 
+/// Every filter applies to the same complete setup, preventing combinations
+/// assembled from unrelated alternatives.
+pub const SetupFilter = struct {
+    available: ?[]const training.Id = null,
+    excluded: []const training.Id = &.{},
+    required: []const training.Id = &.{},
+    require_any: bool = false,
+
+    fn availableId(self: SetupFilter, id: []const u8, family: ?[]const u8) bool {
+        for (self.excluded) |excluded| {
+            if (std.mem.eql(u8, id, excluded.bytes)) return false;
+            if (family) |value| if (std.mem.eql(u8, value, excluded.bytes)) return false;
+        }
+        const available = self.available orelse return true;
+        for (available) |item| if (std.mem.eql(u8, item.bytes, id)) return true;
+        return false;
+    }
+
+    /// A requested implement (or family) must itself be usable. Another
+    /// member of the same one_of group can satisfy inventory but not this pin.
+    pub fn matchesRule(self: SetupFilter, exercise: training.Exercise, id: []const u8) bool {
+        var binding = false;
+        if (exercise.knowledge) |knowledge| {
+            for (knowledge.equipmentRequirements) |rule| {
+                if (rule.requirement == .optional) continue;
+                binding = true;
+                const family_match = if (rule.equipmentFamilyId) |family| std.mem.eql(u8, family, id) else false;
+                if ((family_match or std.mem.eql(u8, rule.equipmentId, id)) and
+                    self.availableId(rule.equipmentId, rule.equipmentFamilyId)) return true;
+            }
+        }
+        if (!binding) for (exercise.equipment_ids) |item| {
+            if (std.mem.eql(u8, item.bytes, id)) return self.availableId(id, null);
+        };
+        return false;
+    }
+
+    pub fn matches(self: SetupFilter, setup: []const []const u8) bool {
+        if (setup.len == 0 or setup.len > 32) return false;
+        for (setup) |id| if (!self.availableId(id, null)) return false;
+        for (self.required) |id| {
+            if (training.containsString(setup, id.bytes)) {
+                if (self.require_any) return true;
+            } else if (!self.require_any) return false;
+        }
+        return !self.require_any or self.required.len == 0;
+    }
+
+    pub fn find(self: SetupFilter, setups: []const []const []const u8) ?[]const []const u8 {
+        if (setups.len > 16) return null;
+        for (setups) |setup| if (self.matches(setup)) return setup;
+        return null;
+    }
+};
+
 pub fn requiredEquipmentSatisfied(
     exercise: training.Exercise,
     available: []const training.Id,
 ) bool {
+    return equipmentAllowed(exercise, available, &.{});
+}
+
+pub fn equipmentAllowed(exercise: training.Exercise, available: []const training.Id, excluded: []const training.Id) bool {
+    const filter = SetupFilter{ .available = available, .excluded = excluded };
     if (exercise.knowledge) |knowledge| {
+        if (knowledge.equipmentConfigurations.len != 0) {
+            return knowledge.equipmentRequirements.len == 0 and filter.find(knowledge.equipmentConfigurations) != null;
+        }
         var has_structured_requirements = false;
         for (knowledge.equipmentRequirements, 0..) |requirement, index| {
             if (requirement.requirement == .one_of) {
-                const group = requirement.alternativeGroup orelse continue;
+                const group = requirement.alternativeGroup orelse return false;
                 for (knowledge.equipmentRequirements[0..index]) |prior| {
                     if (prior.requirement == .one_of and
                         std.mem.eql(u8, prior.alternativeGroup orelse "", group)) break;
@@ -151,24 +214,19 @@ pub fn requiredEquipmentSatisfied(
                     for (knowledge.equipmentRequirements) |alternative| {
                         if (alternative.requirement != .one_of or
                             !std.mem.eql(u8, alternative.alternativeGroup orelse "", group)) continue;
-                        for (available) |candidate| {
-                            if (std.mem.eql(u8, candidate.bytes, alternative.equipmentId)) break;
-                        } else continue;
-                        break;
+                        if (filter.availableId(alternative.equipmentId, alternative.equipmentFamilyId)) break;
                     } else return false;
                 }
                 continue;
             }
             if (requirement.requirement != .required) continue;
             has_structured_requirements = true;
-            for (available) |candidate| {
-                if (std.mem.eql(u8, candidate.bytes, requirement.equipmentId)) break;
-            } else return false;
+            if (!filter.availableId(requirement.equipmentId, requirement.equipmentFamilyId)) return false;
         }
         if (has_structured_requirements) return true;
     }
     for (exercise.equipment_ids) |required| {
-        for (available) |candidate| if (required.eql(candidate)) break else {} else return false;
+        if (!filter.availableId(required.bytes, null)) return false;
     }
     return true;
 }
@@ -317,4 +375,71 @@ test "policy compatibility respects loading direction and required evidence" {
         .knowledge = .{ .loadingMode = .duration, .progressionCapabilities = .{ .duration = true } },
     }, timed));
     try std.testing.expectEqual(Compatibility.unknown, policyCompatibility(.{ .id = press.id }, timed));
+}
+
+test "equipment alternatives are complete setups and descriptive modalities do not grant capabilities" {
+    const ex = training.Exercise{
+        .id = try .parse("custom:press"),
+        .equipment_ids = &.{try .parse("barbell")},
+        .knowledge = .{
+            .equipmentConfigurations = &.{ &.{ "barbell", "bench" }, &.{ "cable", "handle" } },
+            .modalities = &.{ "strength", "conditioning" },
+            .progressionCapabilities = .{ .externalLoad = true, .repetitions = true, .duration = false },
+        },
+    };
+    const bar = try training.Id.parse("barbell");
+    const bench = try training.Id.parse("bench");
+    const cable = try training.Id.parse("cable");
+    const handle = try training.Id.parse("handle");
+    try std.testing.expect(requiredEquipmentSatisfied(ex, &.{ bar, bench }));
+    try std.testing.expect(requiredEquipmentSatisfied(ex, &.{ cable, handle }));
+    try std.testing.expect(!requiredEquipmentSatisfied(ex, &.{bar}));
+    try std.testing.expect(!requiredEquipmentSatisfied(ex, &.{ bar, handle }));
+    try std.testing.expect(!requiredEquipmentSatisfied(ex, &.{ cable, bench }));
+    try std.testing.expectEqual(.incompatible, progressionCompatibility(ex, .duration));
+    try std.testing.expectEqual(.compatible, progressionCompatibility(ex, .externally_loadable_repetitions));
+    const optional = training.Exercise{ .id = ex.id, .equipment_ids = &.{bar}, .knowledge = .{
+        .equipmentRequirements = &.{.{ .equipmentId = "straps", .requirement = .optional }},
+    } };
+    try std.testing.expect(requiredEquipmentSatisfied(optional, &.{bar}));
+    try std.testing.expect(!requiredEquipmentSatisfied(optional, &.{try .parse("unknown")}));
+}
+
+test "conflicting classifications and equivalent configurations are rejected" {
+    const id = try training.Id.parse("press");
+    for ([_]canonical.ExerciseKnowledge{
+        .{ .modalities = &.{ "strength", "strength" } },
+        .{ .equipmentConfigurations = &.{&.{}} },
+        .{ .equipmentConfigurations = &.{&.{ "bench", "bench" }} },
+        .{ .equipmentConfigurations = &.{ &.{ "bench", "bar" }, &.{ "bar", "bench" } } },
+        .{ .equipmentConfigurations = &.{&.{"bar"}}, .equipmentRequirements = &.{.{ .equipmentId = "bench" }} },
+    }) |k| try std.testing.expect(!training.validKnowledge(.{ .id = id, .knowledge = k }));
+    try std.testing.expect(!training.validKnowledge(.{ .id = id, .muscle_contributions = &.{
+        .{ .muscle_id = id, .role = .primary }, .{ .muscle_id = id, .role = .secondary },
+    } }));
+}
+
+test "bounded setup validation and independent one_of exclusions" {
+    const id = try training.Id.parse("press");
+    var items: [33][]const u8 = undefined;
+    inline for (0..items.len) |i| items[i] = std.fmt.comptimePrint("item-{d}", .{i});
+    var setups: [17][]const []const u8 = undefined;
+    for (&setups, 0..) |*setup, i| setup.* = items[i..][0..1];
+    for (15..18) |n| {
+        try std.testing.expectEqual(n <= 16, training.validKnowledge(.{ .id = id, .knowledge = .{ .equipmentConfigurations = setups[0..n] } }));
+        try std.testing.expectEqual(n <= 16, training.validKnowledge(.{ .id = id, .knowledge = .{ .modalities = items[0..n] } }));
+    }
+    for (31..34) |n| {
+        try std.testing.expectEqual(n <= 32, training.validKnowledge(.{ .id = id, .knowledge = .{ .equipmentConfigurations = &.{items[0..n]} } }));
+    }
+    const exercise = training.Exercise{ .id = id, .knowledge = .{ .equipmentRequirements = &.{
+        .{ .equipmentId = "bar", .requirement = .one_of, .alternativeGroup = "load" },
+        .{ .equipmentId = "dumbbell", .requirement = .one_of, .alternativeGroup = "load" },
+        .{ .equipmentId = "bench" },
+        .{ .equipmentId = "straps", .requirement = .optional },
+    } } };
+    const available = [_]training.Id{ try .parse("bar"), try .parse("dumbbell"), try .parse("bench") };
+    try std.testing.expect(equipmentAllowed(exercise, &available, &.{ try .parse("bar"), try .parse("straps") }));
+    try std.testing.expect(!equipmentAllowed(exercise, &available, available[0..2]));
+    try std.testing.expect(!equipmentAllowed(exercise, &available, available[2..]));
 }

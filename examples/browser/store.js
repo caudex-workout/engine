@@ -1,5 +1,5 @@
 import { acceptedLoads } from "./corrections.js";
-import { validateLibrary } from "./library.js";
+import { validateLibrary, validCustomProjection } from "./library.js";
 import { validateEquipment } from "./equipment.js";
 import { validateTemplates } from "./templates.js";
 import { resolveNextSession, validateProgram, proposeProgramAdvancement } from "@caudex-workout/engine";
@@ -267,7 +267,7 @@ function checkCatalog(items = [], exercises = [], customIds) {
         (list ?? []).every(id => typeof id === "string")) &&
       Array.isArray(item.muscleContributions ?? []) && (item.muscleContributions ?? []).every(c =>
         typeof c.muscleId === "string" && ["primary", "secondary"].includes(c.role)));
-    if (item.id.startsWith("custom:")) check(customIds.has(item.id));
+    if (item.id.startsWith("custom:")) check(customIds.has(item.id) && validCustomProjection(item));
     ids.add(item.id);
   }
   for (const { exerciseId } of exercises) {
@@ -278,7 +278,8 @@ function checkCatalog(items = [], exercises = [], customIds) {
 export async function decodeBackup(file) {
   check(file.size <= 128 * 1024 * 1024);
   const { format, version, athlete, sha256 } = JSON.parse(await file.text());
-  check(format === "caudex-training" && version === 1 && sha256 === await checksum(athlete));
+  check(format === "caudex-training" && [1, 2].includes(version) && sha256 === await checksum(athlete));
+  if (version === 1) check(!(athlete.customExercises ?? []).some(item => item.knowledge !== undefined));
   return validateAthlete(athlete);
 }
 
@@ -443,7 +444,7 @@ export function dataControls(parent, store, athlete, run, render) {
   async function download(id, isolated = false) {
     const saved = await store.export(id);
     const backup = isolated ? { format: "caudex-isolated-record", version: 1, athlete: saved }
-      : { format: "caudex-training", version: 1, athlete: saved, sha256: await checksum(saved) };
+      : { format: "caudex-training", version: 2, athlete: saved, sha256: await checksum(saved) };
     const blob = new Blob([JSON.stringify(backup)], { type: "application/json" });
     if (!isolated && blob.size > 128 * 1024 * 1024) throw new Error("Backup exceeds the 128 MiB restore limit. No file was exported.");
     const link = document.createElement("a");

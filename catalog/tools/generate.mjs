@@ -107,6 +107,10 @@ function normalizeKnowledge(input, id, baseIds, version) {
   const laterality = nullableEnum(input.laterality, ["bilateral", "unilateral", "alternating", "independent_bilateral", "not_applicable", "unknown"], "laterality", id);
   const repetitionSemantics = nullableEnum(input.repetitionSemantics, ["total", "per_side", "alternating_total", "left_right_independent", "not_applicable", "unknown"], "repetitionSemantics", id);
   const equipmentRequirements = normalizeEquipmentRequirements(input.equipmentRequirements ?? [], id);
+  const configurations = normalizeConfigurations(input.equipmentConfigurations ?? [], id);
+  assert(!configurations.length || !equipmentRequirements.length, `${id} mixes equipment representations`);
+  const modalities = normalizeIdentifiers(input.modalities ?? [], "modalities", id);
+  assert(modalities.length <= 16, `${id} modalities exceeds its collection limit`);
   const trackingDimensions = normalizeTrackingDimensions(input.trackingDimensions ?? [], id);
   const loadingMode = nullableEnum(input.loadingMode, ["external_load", "bodyweight", "bodyweight_plus_load", "assisted_bodyweight", "repetitions_only", "duration", "distance", "load_duration", "distance_duration", "machine_load", "other"], "loadingMode", id);
   const progressionCapabilities = normalizeProgressionCapabilities(input.progressionCapabilities, id);
@@ -118,6 +122,8 @@ function normalizeKnowledge(input, id, baseIds, version) {
   const fatigue = normalizeFatigue(input.fatigue, id);
   return {
     schemaVersion: 1, familyId, variantDimensions, movementPatterns, structuralType, laterality, repetitionSemantics,
+    ...(configurations.length ? { equipmentConfigurations: configurations } : {}),
+    ...(modalities.length ? { modalities } : {}),
     equipmentRequirements, trackingDimensions, loadingMode, progressionCapabilities, restrictionTags, relationships,
     skillLevel, stabilityDemand, setupBurden, fatigue,
     evidence: [{ authority: "caudex_curated", sourceId: `catalog/enrichment.json#${id}`, version, confidence: "high" }],
@@ -154,13 +160,31 @@ function normalizeVariantDimensions(value, id) {
   }).sort((left, right) => left.dimension.localeCompare(right.dimension, "en"));
 }
 
+function normalizeConfigurations(value, id) {
+  assert(Array.isArray(value) && value.length <= 16, `${id} invalid equipment configurations`);
+  const seen = new Set();
+  return value.map(setup => {
+    assert(Array.isArray(setup) && setup.length > 0 && setup.length <= 32, `${id} invalid equipment configuration`);
+    for (const equipmentId of setup) validateEquipmentId(equipmentId, id);
+    const sorted = [...setup].sort();
+    const key = JSON.stringify(sorted);
+    assert(!seen.has(key) && new Set(sorted).size === sorted.length, `${id} duplicate equipment or configuration`);
+    seen.add(key);
+    return sorted;
+  });
+}
+
+function validateEquipmentId(equipmentId, id) {
+  assertString(equipmentId, `${id} equipmentId`, 200);
+  assert(/^[a-z][a-z0-9.-]*:[a-z][a-z0-9-]*$/.test(equipmentId), `${id} equipment requirement has invalid ID: ${equipmentId}`);
+}
+
 function normalizeEquipmentRequirements(value, id) {
   assert(Array.isArray(value) && value.length <= 16, `${id} equipmentRequirements exceeds its collection limit`);
   const seen = new Set();
   return value.map((item, index) => {
     assertObject(item, `${id} equipmentRequirements[${index}]`);
-    assertString(item.equipmentId, `${id} equipmentRequirements[${index}] equipmentId`, 200);
-    assert(/^[a-z][a-z0-9.-]*:[a-z][a-z0-9-]*$/.test(item.equipmentId), `${id} equipment requirement has invalid ID: ${item.equipmentId}`);
+    validateEquipmentId(item.equipmentId, id);
     const requirement = nullableEnum(item.requirement ?? "required", ["required", "optional", "one_of"], "equipment requirement", id);
     const role = nullableEnum(item.role ?? "other", ["load_bearing", "support", "setup", "other"], "equipment role", id);
     const alternativeGroup = nullableIdentifier(item.alternativeGroup, "alternativeGroup", id);
@@ -262,8 +286,10 @@ function coverageReport(records, entries) {
     missingFamilyRecordCount: count((record) => record.knowledge?.familyId == null),
     missingMovementClassificationRecordCount: count((record) => record.movementPatterns.length === 0),
     missingUsefulMuscleClassificationRecordCount: count((record) => record.primaryMuscles.length === 0 && record.secondaryMuscles.length === 0),
-    unknownEquipmentRecordCount: count((record) => record.equipment == null),
-    multiEquipmentRecordCount: count((record) => (record.knowledge?.equipmentRequirements.length ?? 0) > 1),
+    unknownEquipmentRecordCount: count((record) => record.equipment == null &&
+      !record.knowledge?.equipmentConfigurations?.length && !record.knowledge?.equipmentRequirements.length),
+    multiEquipmentRecordCount: count((record) => (record.knowledge?.equipmentRequirements.length ?? 0) > 1 ||
+      (record.knowledge?.equipmentConfigurations?.flat().length ?? 0) > 1),
     trackingRecordCount: count((record) => (record.knowledge?.trackingDimensions.length ?? 0) !== 0),
     missingTrackingCapabilityRecordCount: count((record) => (record.knowledge?.trackingDimensions.length ?? 0) === 0),
     progressionCapabilityRecordCount: count((record) => record.knowledge?.progressionCapabilities != null && Object.values(record.knowledge.progressionCapabilities).some((value) => value === true)),

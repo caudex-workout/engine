@@ -124,6 +124,8 @@ export interface AdaptiveCanonicalExerciseKnowledge {
   laterality?: AdaptiveCanonicalExerciseKnowledgeLaterality | null;
   repetitionSemantics?: AdaptiveCanonicalExerciseKnowledgeRepetitionSemantics | null;
   equipmentRequirements?: Array<AdaptiveCanonicalEquipmentRequirement>;
+  equipmentConfigurations?: Array<Array<string>>;
+  modalities?: Array<string>;
   trackingDimensions?: Array<AdaptiveCanonicalTrackingDimension>;
   loadingMode?: AdaptiveCanonicalExerciseKnowledgeLoadingMode | null;
   progressionCapabilities?: AdaptiveCanonicalProgressionCapabilities | null;

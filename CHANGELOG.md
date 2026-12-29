@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Accept alternative complete equipment setups and descriptive modalities in
+  [exercise knowledge](docs/catalog/exercise-knowledge.md). Selection favors
+  primary over secondary involvement. Catalog projections resolve duplicate
+  source muscles in favor of primary. Custom browser exercises now retain
+  multiple setups, classifications, recording dimensions and secondary
+  muscles. Training backups export as v2 and still read v1. Upgrade readers
+  before sending the new fields to strict consumers.
+
 - Add optional activity timing and utilization diagnostics to session
   composition. Guided previews price complementary work against today's
   budget. New browser rotations opt into library v2 timing. V1 remains
