@@ -1,19 +1,17 @@
 name: Recover macOS runner acquisition
 
 on:
-  workflow_run:
-    workflows: [Required CI]
-    types: [completed]
+  schedule:
+    - cron: "7,17,27,37,47,57 * * * *"
 
 permissions: {}
 
 concurrency:
-  group: recover-native-${{ github.event.workflow_run.id }}
+  group: recover-native
   cancel-in-progress: false
 
 jobs:
   recover:
-    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt <= 3
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -22,7 +20,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      # workflow_run uses the trusted default branch. Never check out the triggering revision.
+      # Only run the scheduled default-branch revision, never the failed revision.
       - name: Load trusted recovery script
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

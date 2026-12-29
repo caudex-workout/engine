@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { recover } from "../tools/repo/recover-native.mjs";
+import { recover, scan } from "../tools/repo/recover-native.mjs";
 
 function scenario() {
   const run = {
@@ -78,4 +78,18 @@ test("require a current open PR even when fork association is missing", async ()
   s.pulls.length = 0;
   await recover(s.run, s.api);
   assert.deepEqual(s.writes, []);
+});
+
+test("scan only recent Required CI failures and isolate API errors", async () => {
+  const s = scenario();
+  const now = Date.parse("2026-12-29T15:00:00Z");
+  await assert.rejects(scan(async (path, method) => {
+    if (path.startsWith("actions/workflows/")) {
+      assert.equal(path, "actions/workflows/ci.yml/runs?status=failure&per_page=100&created=%3E%3D2026-12-29T12%3A00%3A00.000Z");
+      return { workflow_runs: [{ ...s.run, id: 41 }, s.run] };
+    }
+    if (path.startsWith("actions/runs/41/")) throw new Error("API unavailable");
+    return s.api(path, method);
+  }, now), AggregateError);
+  assert.deepEqual(s.writes, ["actions/jobs/99/rerun"]);
 });

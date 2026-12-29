@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const acquisitionError = "The job was not acquired by Runner of type hosted even after multiple attempts";
@@ -37,14 +36,30 @@ export async function recover(run, api) {
   return `Requested macOS retry ${run.run_attempt} of 2 for run ${run.id}`;
 }
 
+export async function scan(api, now = Date.now()) {
+  // Bound API work and avoid reviving historical failures when recovery is enabled.
+  const since = new Date(now - 3 * 60 * 60 * 1000).toISOString();
+  const { workflow_runs: runs } = await api(
+    `actions/workflows/ci.yml/runs?status=failure&per_page=100&created=${encodeURIComponent(">=" + since)}`,
+  );
+  const errors = [];
+  for (const run of runs) {
+    try {
+      console.log(`Run ${run.id}: ${await recover(run, api)}`);
+    } catch (error) {
+      errors.push(new Error(`Recovery failed for run ${run.id}`, { cause: error }));
+    }
+  }
+  if (errors.length) throw new AggregateError(errors, "Some recovery checks failed");
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { GITHUB_EVENT_PATH, GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN } = process.env;
-  const event = JSON.parse(readFileSync(GITHUB_EVENT_PATH, "utf8"));
-  console.log(await recover(event.workflow_run, async (path, method = "GET") => {
+  const { GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN } = process.env;
+  await scan(async (path, method = "GET") => {
     const response = await fetch(`${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/${path}`, {
       method, headers: { Authorization: `Bearer ${GH_TOKEN}` }, redirect: "error",
     });
     if (!response.ok) throw new Error(`GitHub API ${method} failed with HTTP ${response.status}`);
     if (method === "GET") return response.json();
-  }));
+  });
 }

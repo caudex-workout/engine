@@ -36,8 +36,9 @@ Run the [Playwright browser profiles](browser-e2e.md) alongside the Zig checks f
 
 ## macOS runner recovery
 
-After a failed Required CI run, the recovery workflow on the default branch
-checks the macOS job for GitHub's hosted runner acquisition error. GitHub can
+Every ten minutes the default-branch recovery workflow queries up to 100
+failed Required CI runs created in the past three hours. GitHub may delay
+scheduled runs. The workflow checks each macOS job for GitHub's hosted runner acquisition error. GitHub can
 mark that job cancelled. Recovery requires an empty runner name, no steps,
 and the specific failure annotation. It checks the current branch or open PR
 head and the latest run attempt before requesting a job rerun.
