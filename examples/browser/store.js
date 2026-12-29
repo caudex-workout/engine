@@ -291,6 +291,9 @@ function checkRotation(rotation, customIds) {
     before.definition.fingerprint === next.definition.fingerprint &&
     Number.isSafeInteger(before.revision) && before.revision >= 0 && next.revision === before.revision + 1 &&
     Number.isInteger(rotation.minutes) && rotation.minutes >= 1 && rotation.minutes <= 240 &&
+    (rotation.definitionMinutes === undefined || (Number.isInteger(rotation.definitionMinutes) &&
+      rotation.definitionMinutes >= 1 && rotation.definitionMinutes <= 240)) &&
+    (rotation.nextRole === undefined || (typeof rotation.nextRole === "string" && rotation.nextRole.length <= 256)) &&
     [undefined, "hold", "advance"].includes(decision));
   checkPrescription(prescription);
   checkCatalog(rotation.catalog, prescription.exercises, customIds);

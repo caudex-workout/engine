@@ -63,7 +63,7 @@ test("move a paused program to a fresh offline device and progress from the comb
     for (let i = 0; i < 5; i++) await click(page, "Record set");
     await click(page, "Finish & review");
     await page.reload();
-    await click(page, "Accept progression & advance");
+    await click(page, "Save workout");
     await page.reload();
     await page.clock.setFixedTime(new Date("2026-06-03T09:00:00Z"));
     await click(page, "Generate workout");

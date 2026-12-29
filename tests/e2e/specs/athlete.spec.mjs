@@ -82,7 +82,7 @@ test("full body sessions advance through distinct engine roles and preserve shar
   await click("Accept & start");
   for (const lift of lifts) for (const set of lift.sets) await click("Record set");
   await click("Finish & review");
-  await click("Accept progression & advance");
+  await click("Save workout");
   await page.goto("./#history");
   await root.locator("summary").filter({ hasText: "Completed" }).click();
   await root.getByText("Add a correction note").click();
@@ -150,8 +150,8 @@ for (const program of ["upper", "split", "full-body"]) {
       expect(Object.keys(reduced.work).sort()).toEqual(["bench", "db-fly"]);
     } else {
       expect(normal.work).toEqual({ bench: 3, "db-fly": 3 });
-      await click("Missed session");
-      await click("Accept missed session");
+      await click("Mark session as missed");
+      await click("Confirm missed session");
       await click("Generate workout");
       await expect(root).toContainText(/deload/i);
       const [deload] = await stored(page);
@@ -205,4 +205,72 @@ test("exercise exclusions, abandonment and retry preserve the same program posit
   expect(retry.lanes).toEqual({});
   expect(retry.tracking).toBeUndefined();
   expect(retry.preview.context.intent.roleId).toEqual(plan.preview.context.intent.roleId);
+});
+
+test("a missed guided session consumes one role without recording work, even on retry", async ({ page, context }) => {
+  await page.goto("./");
+  const button = (tab, name) => tab.locator("#coach").getByRole("button", { name, exact: true });
+  await page.locator("#coach").getByRole("combobox", { name: "Program", exact: true }).selectOption("split");
+  await button(page, "Create athlete").click();
+  const mark = "Mark session as missed";
+  const confirm = "Confirm missed session";
+  await expect(button(page, mark)).toBeVisible();
+  const [initial] = await stored(page);
+  await button(page, mark).click();
+  await expect(page.locator("#coach")).toContainText("Next · session 2 · lower");
+  await button(page, "Return to session").click();
+  await expect(button(page, mark)).toBeVisible();
+  expect((await stored(page))[0]).toMatchObject({ planning: initial.planning, entries: [] });
+  await button(page, mark).click();
+  await expect(button(page, confirm)).toBeVisible();
+  await page.reload();
+  const other = await context.newPage();
+  await other.goto("./#today");
+  await expect(button(other, confirm)).toBeVisible();
+  await button(page, confirm).click();
+  await expect(button(page, mark)).toBeVisible();
+  await button(other, confirm).click();
+  await expect(other.locator("#coach [role=alert]")).toContainText("another tab");
+  const [after] = await stored(page);
+  expect(after.planning.state.revision).toBe(1);
+  expect(after.lanes).toEqual(initial.lanes);
+  expect(after.entries).toHaveLength(1);
+  expect(after.entries[0]).toMatchObject({ advanced: true, acceptedProgression: false, intent: { roleId: "upper" } });
+  expect(after.entries[0].completion).toBeUndefined();
+  await page.goto("./#history");
+  await expect(page.locator("#coach")).toContainText("upper · Missed");
+});
+
+test("equipment and time preserve the guided schedule, while a program change needs confirmation", async ({ page }) => {
+  await page.goto("./");
+  const root = page.locator("#coach");
+  const click = async name => {
+    await root.getByRole("button", { name, exact: true }).click();
+    await expect(root).not.toHaveAttribute("inert", "");
+    await expect(root.getByRole("alert")).toHaveCount(0);
+  };
+  await click("Create athlete");
+  await click("Mark session as missed");
+  await click("Confirm missed session");
+  const [before] = await stored(page);
+  await page.goto("./#settings");
+  await root.getByRole("spinbutton", { name: "Session minutes" }).fill("30");
+  await root.getByRole("combobox", { name: "Usual equipment" }).selectOption("home");
+  await click("Save preferences");
+  const [edited] = await stored(page);
+  expect(edited.config).toMatchObject({ minutes: 30, equipment: "home" });
+  expect(edited.planning).toEqual(before.planning);
+  expect(edited.cycle).toBe(before.cycle);
+  await root.getByRole("combobox", { name: "Program", exact: true }).selectOption("full-body");
+  page.once("dialog", dialog => dialog.dismiss());
+  await click("Save preferences");
+  expect((await stored(page))[0]).toEqual(edited);
+  page.once("dialog", dialog => dialog.accept());
+  await click("Save preferences");
+  const [changed] = await stored(page);
+  expect(changed.planning.state.revision).toBe(0);
+  expect(changed.cycle).toBe(before.cycle + 1);
+  expect(changed.entries).toEqual(before.entries);
+  await page.goto("./#today");
+  await expect(root).toContainText("Full body A / B · A");
 });

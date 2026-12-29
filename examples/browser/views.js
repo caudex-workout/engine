@@ -13,7 +13,7 @@ export function preferences(parent, { field, row, add, details, button }, curren
   const c = current ?? {};
   if (!current) {
     add(parent, "h2", "Set up your training");
-    add(parent, "p", "Choose a guided plan below or track independently. After setup, open Program for more first-party programs, including bodyweight and strength rotations.");
+    add(parent, "p", "Choose a guided program for Today or track independently. Either way, you can start a separate rotation in Program → Program library. Each schedule keeps its own position and targets.");
   }
   const basic = row(parent);
   const name = field(basic, "Name", c.name ?? "Athlete");
@@ -22,7 +22,7 @@ export function preferences(parent, { field, row, add, details, button }, curren
   if (!current) button(parent, "Track without a program", () => submit({
     name: name.value, unit: unit.value, program: "manual", rest: 90,
   }));
-  if (!current) add(parent, "h3", "Optional program");
+  if (!current) add(parent, "h3", "Optional guided program for Today");
   const planRow = row(parent);
   const goal = field(planRow, "Primary goal", c.goal ?? "hypertrophy", { hypertrophy: "Build muscle", strength: "Build strength" });
   const program = field(planRow, "Program", c.program ?? "upper", { manual: "No program", upper: "Adaptive chest", split: "Upper / lower", "full-body": "Full body A / B" });
@@ -82,7 +82,7 @@ export function preferences(parent, { field, row, add, details, button }, curren
   program.onchange = method.onchange = describe;
   minutes.oninput = sessions.oninput = describe;
   describe();
-  if (current && c.program !== "manual") add(parent, "p", "Changing the split, build length, bench method or starting estimate starts a new cycle and volume window. History and accepted loads stay intact. Estimates apply before the first accepted progression.");
+  if (current && c.program !== "manual") add(parent, "p", "Equipment and session minutes keep your place. Changing the guided program, build length, bench method or starting estimate starts a new cycle at session 1 with a new volume window. History and accepted loads stay intact. Estimates apply before the first accepted progression.");
   button(parent, current ? "Save preferences" : "Create athlete", () => {
     if (!Number.isInteger(+duration.value) || +duration.value < 1 || +duration.value > 1800) {
       throw new Error("Enter 1–1800 whole seconds for rest.");

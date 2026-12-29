@@ -96,7 +96,11 @@ sets. Templates never advance a scheduled program.
 
 ### Optional programming
 
-Choose a rolling program, set your available time and check the starting
+Choose a guided program for **Today** during setup or in **Settings**.
+You can also track independently. In either case, **Program → Program library**
+offers separate rotations. Each schedule has its own position and targets.
+
+For the guided program, set your available time and check the starting
 weights. The default example assumes a 135 lb
 estimated bench max. Double progression starts at 45 lb. Pick kilograms to
 display and log loads in kg. The program itself uses pounds and evaluation
@@ -140,8 +144,35 @@ separately from added weight. A suggestion never counts as a recorded set.
 History keeps the original prescription,
 the finished tracking record and the engine's completed-workout projection.
 Starting independently while previewing replaces the unaccepted preview.
-After **Finish & review**, accept progression, keep previous loads and
-advance, or **Save without advancing** to retain the program position.
+
+#### Finishing a guided session
+
+After **Finish & review**, check the current session, the next session or
+cycle end, and any target changes. A session is a turn in the schedule.
+The prescription gives you exercises, sets and targets for that turn.
+
+- **Save workout** logs the work, completes this session and applies any
+  proposed targets. If evaluation fails or produces no changes, your saved
+  targets stay in place.
+- **Save and keep targets** completes the same session while declining the
+  proposed targets. It appears only when there are proposals.
+- **Save as extra workout** logs the work and leaves this session next.
+  Your saved targets stay in place. The extra work counts in training
+  history and trends. It can influence volume, recovery estimates and
+  recommendations. The next prescription may differ even for the same role.
+- If you did no training, choose **Mark session as missed** on Today. Check
+  the next session, then confirm or return. Confirmation records a miss for
+  adherence and moves on without adding sets, workout volume or new targets.
+  If you trained but forgot to log it, leave the session open. Backdating
+  workouts is not available yet.
+
+For comparable guided chest work, the engine uses the recorded bench
+result when reviewing future chest volume. Under **Optional chest training
+feedback**, report how much you felt your chest working or flag a disruptive
+interruption. An interruption excludes that performance comparison while
+keeping the sets. The next recovery check asks how you feel before training
+again. These answers help guide set counts. They never replace measured reps
+or weights.
 
 The app supplies the most recent 32 completed sessions to fixed composition.
 For load progression it excludes lifts already resolved by a program review
@@ -158,7 +189,7 @@ prescribed volume even when the athlete changes the workout.
 
 ### First-party rotations
 
-Open **Program → First-party programs** with any local athlete. Compare
+Open **Program → Program library** with any local athlete. Compare
 the installed programs, frequency, equipment, trade-offs and prerequisites.
 Choose a kit and time limit, check the starting loads and increment in kg,
 then **Preview rotation**. Bodyweight work needs no weights. For rolling
@@ -166,13 +197,26 @@ recovery, optionally identify a region that feels ready. The engine uses
 up to 32 recent matching workouts and that observation to choose a role.
 The intermediate plan requires actual training in the selected catalog.
 
-**Start rotation workout** opens the usual set editor. After finishing,
-follow **Review rotation advancement** on Today. Accept proposed targets
-and advance, advance with previous targets, or keep the position. Each
-exercise policy retains accepted targets by role and slot. Switching
-rotations, kits or time limits starts a fresh rotation. The guided plan
-and its accepted loads remain separate. History records actuals, the
-original prescription and the decision. Correcting work rolls back
+A rotation is the ordered series of workouts in a library program. A visit
+is one scheduled turn, independent of the date. Choose the same program and
+kit to resume. Changing the time limit adjusts the prescription for this
+visit while preserving position and accepted targets. If required work
+cannot fit, increase the time or choose another workout. Changing your
+inventory can make a kit unavailable without erasing its progress.
+
+Each new program and kit combination starts at visit 1. **Restart at visit 1**
+starts a fresh rotation with starting targets for that combination. Finishing
+a workout in the new rotation replaces the old position, even if counted as
+extra. Previews and abandoned workouts leave the previous rotation intact.
+Completed rotations also start fresh on the next run.
+
+**Start rotation workout** opens the usual set editor. **Finish workout**
+logs your sets and opens review automatically. **Complete scheduled visit**
+moves on and applies available targets for that role and slot. **Keep targets
+& complete visit** moves on with previous targets. **Count as extra workout**
+keeps the current visit and targets. Rolling recovery can select a different
+role at the next preview. Only performed workouts can complete library visits.
+History retains the prescription and decision. Correcting work rolls back
 affected targets while retaining the accepted schedule position.
 
 The adaptive hypertrophy rotation uses its authored set budget. The guided

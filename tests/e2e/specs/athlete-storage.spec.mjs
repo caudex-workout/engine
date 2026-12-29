@@ -187,7 +187,7 @@ test("concurrent finish and progression attempts apply one completion and one ad
   await second.goto("./#today");
   await expect(action(second, "Finish & review")).toBeVisible();
   await action(page, "Finish & review").click();
-  const advance = "Accept progression & advance";
+  const advance = "Save workout";
   await expect(action(page, advance)).toBeVisible();
   const [review] = await stored(page);
   expect(review.pending.evaluation.ok).toBe(true);

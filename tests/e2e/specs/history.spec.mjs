@@ -18,7 +18,7 @@ test("correcting a reviewed workout rolls back decisions and regenerates from co
   await click("Accept & start");
   for (const lift of lifts) for (const set of lift.sets) await click("Record set");
   await click("Finish & review");
-  await click("Accept progression & advance");
+  await click("Save workout");
   await click("Generate workout");
   await click("Accept volume");
   const before = await athlete();

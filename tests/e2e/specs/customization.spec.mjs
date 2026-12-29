@@ -107,7 +107,7 @@ test("a timed preview addition keeps its own programming and never receives prog
   expect(plank.sets[0].targetMetrics[0].value.amount).toBe("45");
   for (const exercise of workout.exercises) for (const set of exercise.sets) await click("Record set");
   await click("Finish & review");
-  await click("Accept progression & advance");
+  await click("Save workout");
   const [after] = await stored(page);
   expect(after.entries[0].prescription).toEqual(before.preview.result.recommendation);
   expect(after.entries[0].completion.exercises.at(-1).sets[0].actualMetrics[0].value.amount).toBe("45");

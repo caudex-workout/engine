@@ -233,14 +233,14 @@ export async function mountAthlete(root, inspect, methods) {
           const restart = config.program !== athlete.config.program || config.sessions !== athlete.config.sessions ||
             config.method !== (athlete.config.method ?? "rpe") || config.estimate !== athlete.config.estimate;
           if (config.program === "manual") {
-            if (athlete.planning && !confirm("Stop the current program? History and accepted loads will be retained.")) return;
+            if (athlete.planning && !confirm("Stop the guided program on Today? Its schedule and volume window will end. Rejoining starts at session 1. History, saved targets and library rotations stay intact.")) return;
             athlete.config = config;
             if (athlete.planning) athlete.cycle++;
             delete athlete.planning;
             delete athlete.volume;
             return save();
           }
-          if (athlete.planning && restart && !confirm("Start a new cycle with these settings? History and accepted loads will be retained.")) return;
+          if (athlete.planning && restart && !confirm("Replace the guided schedule and volume window? Today will start at session 1 · " + (config.program === "full-body" ? "A" : "upper") + ". History, compatible targets and library rotations stay intact.")) return;
           if (athlete.inventory && config.equipment !== (athlete.config.equipment ?? "full")) {
             if (!confirm("Replace your equipment list and increments with this gym preset?")) return;
             delete athlete.inventory;
@@ -270,14 +270,16 @@ export async function mountAthlete(root, inspect, methods) {
   }
   function programPage() {
     const { planning, config, cycle } = athlete;
+    add(root, "p", planning
+      ? "Today follows your guided program, " + planning.definition.displayName + ". Library programs have separate schedules and targets. Workouts from both appear in History."
+      : "You track independently on Today. Start a library rotation here or choose a guided program in Settings.");
     rotations(root, athlete, ui, call, clock, rotation => manual({ rotation }));
     if (Object.keys(athlete.lanes).length) {
-      add(root, "h3", "Accepted progression");
+      add(root, "h3", "Accepted guided targets");
       progressionChanges(root, Object.values(athlete.lanes).map(state => ({ state })), null, ui);
     }
     if (!planning) {
-      if (!athlete.entries.some(e => e.rotation)) add(root, "p", "You’re tracking independently. Your workouts are saved in History.");
-      add(root, "a", "Choose a program in Settings").href = "#settings";
+      add(root, "a", "Choose a guided program in Settings").href = "#settings";
       return;
     }
     add(root, "h2", planning.definition.displayName + " · cycle " + cycle);
@@ -521,8 +523,11 @@ export async function mountAthlete(root, inspect, methods) {
     else work.id = "session";
     if (!sandbox && !workoutId && !pending && athlete.entries.some(e => e.rotation)) {
       const recent = athlete.entries.findLast(e => e.rotation).rotation;
-      if (recent.decision) add(work, "a", "Continue " + recent.name).href = "#program";
-      else add(work, "a", "Review rotation advancement").href = "#program";
+      if (!recent.decision) {
+        rotations(work, athlete, ui, call, clock, rotation => manual({ rotation }));
+        return;
+      }
+      add(work, "a", (recent.decision === "advance" && recent.next.complete ? "Restart " : "Continue ") + recent.name).href = "#program";
     }
     if (pending) review(work);
     else if (workoutId) {
@@ -649,13 +654,17 @@ export async function mountAthlete(root, inspect, methods) {
     if (!sandbox) {
       const last = athlete.entries.at(-1);
       if (last?.completion) {
-        add(parent, "p", "Last workout · " + new Date(last.date).toLocaleDateString() + " · " +
-          (last.superseded ? "History corrected · prior decisions superseded" : last.manual ? "Extra workout" : last.acceptedProgression ? "Progression accepted" : "Previous loads kept"));
+        const result = last.superseded ? "History corrected · prior decisions superseded"
+          : last.rotation?.decision === "hold" || last.advanced === false ? "Extra workout"
+          : last.rotation ? last.rotation.name : last.manual ? "Extra workout"
+          : last.acceptedProgression ? "Progression accepted" : "Previous loads kept";
+        add(parent, "p", "Last workout · " + new Date(last.date).toLocaleDateString() + " · " + result);
       }
       if (last?.evaluation && !last.superseded) explanations(parent, last.evaluation, ui);
       if (config.days?.length) add(parent, "p", "Preferred days · " + config.days.join(", "));
     }
     if (!sandbox && athlete.offset) add(parent, "p", "This migrated profile uses a simulated date · " + clock.now().slice(0, 10));
+    if (!sandbox) add(parent, "small", "Time and equipment below apply to this workout only. Your guided schedule stays in place.");
     if (sandbox) add(parent, "p", "Equipment and time apply only today. Simulated days advance this athlete’s clock permanently.");
     const controls = row(parent);
     const minutes = field(controls, "Minutes", config.minutes ?? 45);
@@ -687,7 +696,7 @@ export async function mountAthlete(root, inspect, methods) {
       }
       await generate(context);
     });
-    button(actions, "Missed session", () => {
+    button(actions, "Mark session as missed", () => {
       athlete.pending = { intent, proposal: proposeProgramAdvancement({ ...planning, intent, status: "skipped" }) };
       return save();
     }, "secondary");
@@ -968,18 +977,37 @@ export async function mountAthlete(root, inspect, methods) {
       return;
     }
     const { evaluation, proposal, intent, completion } = pending;
-    add(parent, "h3", completion ? "Review progression" : "Skip this occurrence?");
+    const hasTargets = evaluation?.ok === true && evaluation.progressionStateProposals?.length > 0;
+    add(parent, "h3", completion ? "Review workout" : "Mark session as missed?");
+    if (!sandbox || !completion) {
+      const state = proposal.nextState;
+      const next = state.completed ? null : resolveNextSession({
+        ...planning, state, occurrence: { id: crypto.randomUUID() },
+      });
+      add(parent, "p", planning.definition.displayName + " · session " + (planning.state.revision + 1) + " · " + intent.roleId + " · " + intent.phase);
+      add(parent, "p", next ? "Next · session " + (state.revision + 1) + " · " + next.roleId + " · " + next.phase
+        : "This ends the cycle. Start the next cycle on Today when ready.");
+      if (!completion) add(parent, "p", "Confirm only if you did not train. This counts as a missed session in your schedule. No workout, volume or load change is recorded. If you trained but forgot to log it, return to the session.");
+    }
     if (!sandbox && completion) {
       window.scrollTo(0, 0);
       summary(details(parent, "Workout summary"), completion, ui, pending);
-      if (evaluation?.progressionStateProposals?.length) {
-        add(parent, "h4", "Proposed progression");
+      const lifts = athlete.preview.result.recommendation.exercises;
+      const targets = details(parent, "Scheduled targets for this workout");
+      for (const lift of lifts) {
+        add(targets, "strong", ui.names[lift.exerciseId] ?? lift.exerciseId);
+        for (const set of lift.sets) add(targets, "p", metrics(set.targetMetrics));
+      }
+      if (hasTargets) {
+        add(parent, "h4", "Targets for the next time you train these lifts");
         progressionChanges(parent, evaluation.progressionStateProposals, athlete.lanes, ui);
-        add(parent, "small", "Only accepting changes your saved targets. Every save keeps your actual sets.");
+        add(parent, "small", "Save workout applies these targets when the lifts return. The next workout depends on your schedule and available equipment.");
       }
       explanations(parent, evaluation, ui);
       if (!evaluation?.ok) {
-        add(parent, "p", "Progression unavailable for these results. You can still save the workout.");
+        add(parent, "p", "Progression unavailable for these results. Saving keeps your current targets.");
+      } else if (!hasTargets) {
+        add(parent, "p", "No target changes proposed. Saving keeps your current targets.");
       }
     }
     if (sandbox) add(parent, "p", `${intent.phase} · program revision ${planning.state.revision} → ${proposal.nextState.revision}`);
@@ -1009,10 +1037,21 @@ export async function mountAthlete(root, inspect, methods) {
       delete athlete.preview;
       await save();
     };
-    if (evaluation?.ok) button(actions, "Accept progression & advance", () => accept(true));
-    button(actions, completion ? "Keep previous loads & advance" : "Accept missed session", () => accept(false), "secondary");
-    if (!sandbox && completion) button(actions, "Save without advancing", () => accept(false, false), "secondary");
-    if (!completion) button(actions, "Return to session", () => { delete athlete.pending; return save(); }, "secondary");
+    if (!completion) {
+      button(actions, "Confirm missed session", () => accept(false));
+      button(actions, "Return to session", () => { delete athlete.pending; return save(); }, "secondary");
+      return;
+    }
+    button(actions, "Save workout", () => accept(hasTargets));
+    if (hasTargets) button(actions, "Save and keep targets", () => accept(false), "secondary");
+    if (!sandbox) {
+      add(parent, "small", "Saving completes this scheduled session and keeps your sets in History.");
+      const extra = add(parent, "article");
+      add(extra, "h4", "Want to repeat this scheduled session?");
+      add(extra, "p", "An extra workout keeps session " + (planning.state.revision + 1) + " · " + intent.roleId +
+        " next and leaves saved targets unchanged. Your sets still count in History and can affect volume, recovery estimates and future recommendations.");
+      button(extra, "Save as extra workout", () => accept(false, false), "secondary");
+    }
   }
   function history(parent) {
     const panel = details(parent, `Training history · ${athlete.entries.length} sessions`);

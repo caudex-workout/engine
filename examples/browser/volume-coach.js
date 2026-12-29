@@ -161,9 +161,16 @@ export async function reviewVolume(call, { entries, instanceId, asOf, accepted, 
       id: bytes(`recovery-${sequence}`), observed_at: bytes(entry.recoveryAt ?? entry.completion.completedAt),
       timing: "before_next", recovery_timing: entry.recovery,
     });
+    // Keep legacy reports as recorded. New guided sessions use only the
+    // original bench evaluation, leaving ambiguous holds to the engine.
+    const derived = entry.performanceSource === "bench";
+    const evaluation = derived && !entry.superseded && entry.attribution === "comparable" &&
+      entry.evaluation?.ok && entry.evaluation.evaluation.exercises.find(e => e.exerciseId === "bench");
     return {
       sequence, window: sequence, workout_id: workouts[index].id,
-      performance: entry.performance, attribution: entry.attribution, feedback,
+      ...(evaluation ? { evaluation: { exerciseId: evaluation.exerciseId, outcome: evaluation.outcome } }
+        : { performance: derived ? "unknown" : entry.performance }),
+      attribution: entry.attribution, feedback,
     };
   });
   const inputs = adapt(call, { prepare: {

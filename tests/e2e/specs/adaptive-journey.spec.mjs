@@ -36,7 +36,7 @@ test("actual reps drive next bench targets and correcting a miss reverses the in
   await click("Finish & review");
   const review = await athlete();
   expect(review.lanes).toEqual({});
-  await click("Accept progression & advance");
+  await click("Save workout");
   await page.reload();
   const saved = await athlete();
   const [entry] = saved.entries;

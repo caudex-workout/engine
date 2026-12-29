@@ -111,7 +111,7 @@ function session(entry, currentNames) {
   const search = [title, ...lifts, ...exercises.map(e => currentNames[e.exerciseId])].join(" ").toLowerCase();
   const count = exercises.reduce((n, e) => n + e.sets.filter(s => s.status !== "skipped").length, 0);
   const heading = [date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }), title,
-    entry.completion ? "Completed" : "Missed", entry.completion && count + (count === 1 ? " set" : " sets"),
+    !entry.completion ? "Missed" : entry.advanced === false || entry.rotation?.decision === "hold" ? "Extra workout" : "Completed", entry.completion && count + (count === 1 ? " set" : " sets"),
     ...lifts.slice(0, 2), lifts.length > 2 && "+" + (lifts.length - 2)].filter(Boolean).join(" · ");
   return { entry, date, day, type, search, heading };
 }

@@ -28,7 +28,7 @@ test("plateau review compares accepted occurrences with original targets without
     await click("Accept & start");
     for (const lift of lifts) for (const set of lift.sets) await click("Record set");
     await click("Finish & review");
-    await click("Keep previous loads & advance");
+    await click("Save and keep targets");
   }
   const before = await stored(page);
   await page.goto("./#progress");
@@ -42,8 +42,8 @@ test("plateau review compares accepted occurrences with original targets without
 test("program discovery previews the installed rotations without synthetic history", async ({ page }) => {
   const { coach } = await training(page, "Track without a program");
   await page.goto("./#program");
-  await coach.getByText("First-party programs", { exact: true }).click();
-  const selector = coach.getByLabel("Training rotation");
+  await coach.getByText("Program library", { exact: true }).click();
+  const selector = coach.getByLabel("Library program");
   const ids = await selector.locator("option").evaluateAll(options => options.map(o => o.value));
   expect(ids).toHaveLength(11);
   for (const id of ids) {
@@ -66,7 +66,7 @@ test("a first-party rotation uses the chosen kit and waits for explicit advancem
   const { coach, click, workout } = await training(page, "Track without a program");
   async function library() {
     await page.goto("./#program");
-    const panel = coach.locator("summary").filter({ hasText: "First-party programs" });
+    const panel = coach.locator("summary").filter({ hasText: "Program library" });
     await expect(panel).toBeVisible();
     if (!await panel.locator("..").evaluate(element => element.open)) await panel.click();
   }
@@ -86,12 +86,32 @@ test("a first-party rotation uses the chosen kit and waits for explicit advancem
   expect(entry.rotation.selection.version).toBe(2);
   expect(entry.prescription.exercises.map(e => e.exerciseId)).toEqual(active.exercises.map(e => e.exerciseId));
   await page.goto("./#program");
-  await expect(coach).toContainText("Proposed progression");
-  await click("Accept targets & advance");
+  await expect(coach).toContainText("Targets for " + entry.rotation.role);
+  await expect(coach).toContainText("Next visit · 2 · " + entry.rotation.nextRole);
+  await click("Complete scheduled visit");
   await page.reload();
   await library();
   await expect(kit).toHaveValue("travel");
   await expect(coach).toContainText("Next visit · 2");
+  const mode = coach.getByRole("combobox", { name: "Rotation", exact: true });
+  await mode.selectOption("restart");
+  await expect(coach).toContainText("Restart replaces visit 2");
+  await click("Preview rotation");
+  await expect(coach).toContainText("Visit 1 · " + entry.rotation.role);
+  await click("Dismiss preview");
+  await mode.selectOption("resume");
+  const minutes = coach.getByLabel("Time limit (min)");
+  await minutes.fill("60");
+  await click("Preview rotation");
+  await expect(coach).toContainText("of 60 min");
+  await expect(coach).toContainText("Visit 2 · " + entry.rotation.nextRole);
+  await minutes.fill(String(entry.rotation.minutes));
+  await expect(coach.getByRole("button", { name: "Start rotation workout" })).toHaveCount(0);
+  await kit.selectOption("dumbbell");
+  await expect(coach).toContainText("starts at visit 1");
+  await kit.selectOption("travel");
+  await expect(coach).toContainText("Next visit · 2");
+  await minutes.fill("60");
   await click("Preview rotation");
   await expect(coach.getByRole("button", { name: "Start rotation workout" })).toBeVisible();
   const [after] = await stored(page);
@@ -103,10 +123,14 @@ test("a first-party rotation uses the chosen kit and waits for explicit advancem
   // first role, where its previously accepted rep target must still apply.
   await click("Start rotation workout");
   const second = await workout();
+  const continued = (await stored(page))[0].training.rotation;
+  expect(continued.before).toEqual(entry.rotation.next);
+  expect(continued.definitionMinutes).toBe(entry.rotation.minutes);
+  expect(continued.minutes).toBe(60);
   for (const exercise of second.exercises) for (const set of exercise.sets) await click("Record set");
   await click("Finish workout");
   await page.goto("./#program");
-  await click("Advance rotation");
+  await click("Keep targets & complete visit");
   await click("Preview rotation");
   await click("Start rotation workout");
   const third = await workout();
@@ -115,6 +139,36 @@ test("a first-party rotation uses the chosen kit and waits for explicit advancem
   expect(third.exercises[0].sets[0].targetMetrics).toContainEqual({
     code: "repetitions", value: { amount: String(proposed.target), unit: "count" },
   });
+});
+
+test("switching library programs preserves guided progress and each rotation after extra work", async ({ page }) => {
+  const { coach, click, workout } = await training(page);
+  const [original] = await stored(page);
+  await page.goto("./#program");
+  await coach.getByText("Program library", { exact: true }).click();
+  const program = coach.getByLabel("Library program");
+  const first = await program.inputValue();
+  for (const decision of ["Complete scheduled visit", "Count as extra workout"]) {
+    if (decision === "Count as extra workout") await program.selectOption("rolling_recovered");
+    await click("Preview rotation");
+    await click("Start rotation workout");
+    for (const exercise of (await workout()).exercises) for (const set of exercise.sets) await click("Record set");
+    await click("Finish workout");
+    await click(decision);
+  }
+  await page.reload();
+  await expect(coach).toContainText("Next visit · 1");
+  const [after] = await stored(page);
+  expect(after.entries[1].rotation.decision).toBe("hold");
+  expect(after.entries[1].rotation.accepted).toBeUndefined();
+  expect(after.entries[1].completion).toBeDefined();
+  expect(after.planning).toEqual(original.planning);
+  expect(after.lanes).toEqual(original.lanes);
+  await program.selectOption(first);
+  await expect(coach).toContainText("Next visit · 2");
+  await click("Preview rotation");
+  await click("Start rotation workout");
+  expect((await stored(page))[0].training.rotation.before).toEqual(after.entries[0].rotation.next);
 });
 
 test("edited targets, actual work and accepted progression remain distinct across reloads", async ({ page }) => {
@@ -140,18 +194,24 @@ test("edited targets, actual work and accepted progression remain distinct acros
   await reps.fill(String(prescribed - 1));
   const active = await workout();
   for (const exercise of active.exercises) for (const set of exercise.sets) await click("Record set");
+  await expect(coach.getByLabel("Performance", { exact: true })).toHaveCount(0);
+  await expect(coach.getByLabel("Conditions", { exact: true })).toHaveCount(0);
+  await coach.getByText("Optional chest training feedback").click();
+  await coach.getByLabel("Chest effort").selectOption("low");
+  await coach.getByLabel("An interruption affected my workout").check();
   await click("Finish & review");
   await page.reload();
-  await expect(coach).toContainText("Proposed progression");
+  await expect(coach).toContainText("Targets for the next time you train these lifts");
   const [review] = await stored(page);
   expect(review.planning).toEqual(before.planning);
   expect(review.lanes).toEqual({});
   expect(review.pending.evaluation.ok).toBe(true);
+  expect(review.pending).toMatchObject({ attribution: "interrupted", stimulus: "low", performanceSource: "bench" });
   const proposals = review.pending.evaluation.progressionStateProposals;
   expect(proposals.length).toBeGreaterThan(0);
-  await click("Accept progression & advance");
+  await click("Save workout");
   await page.goto("./#program");
-  await expect(coach).toContainText("Accepted progression");
+  await expect(coach).toContainText("Accepted guided targets");
   const [after] = await stored(page);
   expect(after.lanes).toEqual(Object.fromEntries(proposals.map(p => [p.stateId, p.state])));
   expect(after.planning.state.revision).toBe(1);
@@ -209,7 +269,7 @@ test("pause, reorder, swap, skip and correct a prescribed workout", async ({ pag
   expect((await workout()).exercises[0].sets.slice(1).every(s => s.status === "skipped")).toBe(true);
   for (const set of press.sets) await click("Record set");
   await click("Finish & review");
-  await click("Keep previous loads & advance");
+  await click("Save and keep targets");
   const [after] = await stored(page);
   expect(after.entries[0].completion.exercises[0]).toMatchObject({ exerciseId: other });
   expect(after.entries[0].prescription).toEqual(prescription);
@@ -433,7 +493,9 @@ test("all prescribed exercises can be removed and replaced without losing the or
   await coach.getByLabel("Duration (s)").fill("42");
   await click("Record set");
   await click("Finish & review");
-  await click("Keep previous loads & advance");
+  await expect(coach).toContainText("Saving keeps your current targets");
+  await expect(coach.getByRole("button", { name: "Save and keep targets" })).toHaveCount(0);
+  await click("Save workout");
   const [after] = await stored(page);
   const [entry] = after.entries;
   expect(entry.prescription).toEqual(preview.result.recommendation);
@@ -475,7 +537,7 @@ test("edited kilogram loads stay in history and can be evaluated in the program 
     code: "load", value: { amount: "45", unit: "kg" },
   });
   expect(pending.evaluation.ok).toBe(true);
-  await click("Accept progression & advance");
+  await click("Save workout");
   expect(Object.keys((await stored(page))[0].lanes)).toContain("bench");
 });
 
@@ -508,7 +570,8 @@ test("swap just the remaining work and save without consuming the program occurr
   page.once("dialog", dialog => dialog.accept());
   await click("Skip all remaining sets");
   await click("Finish & review");
-  await click("Save without advancing");
+  await page.reload();
+  await click("Save as extra workout");
   const [after] = await stored(page);
   expect(after.planning).toEqual(before.planning);
   expect(after.lanes).toEqual(before.lanes);
@@ -516,7 +579,13 @@ test("swap just the remaining work and save without consuming the program occurr
   expect(after.entries[0].completion.exercises[index + 1].sets[0].actualMetrics).toContainEqual({
     code: "repetitions", value: { amount: "4", unit: "count" },
   });
-  expect(after.entries[0].advanced).toBe(false);
+  expect(after.entries[0]).toMatchObject({ advanced: false, attribution: "substituted", performance: "unknown" });
+  await page.reload();
+  await click("Generate workout");
+  const [next] = await stored(page);
+  expect(next.pending.volume.inputs.exposures).toHaveLength(1);
+  expect(next.pending.volume.inputs.exposures[0]).toMatchObject({ attribution: "substituted", performance: "unknown" });
+  expect(next.pending.context.intent.roleId).toBe(before.preview.context.intent.roleId);
 });
 
 test("manual working sets inform the next load while warm-ups stay distinct", async ({ page }) => {
@@ -598,7 +667,7 @@ test("adding extra work preserves actuals and limits evaluation to prescribed li
   const evaluation = review.log.findLast(event => event.operation === "evaluateProgram");
   expect(evaluation.input.completedWorkout.exercises.map(e => e.exerciseId))
     .toEqual(plan.exercises.map(e => e.exerciseId));
-  await click("Accept progression & advance");
+  await click("Save workout");
   const [after] = await stored(page);
   expect(after.lanes.bench).toBeDefined();
   expect(after.lanes.squat).toBeUndefined();

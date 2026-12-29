@@ -206,6 +206,31 @@ try {
       removed.volume.prescribed_credit !== 2_000_000 || removed.volume.completed_credit !== 0) {
     throw new Error("Adaptive history did not distinguish the original prescription from actual work.");
   }
+  for (const [outcome, attribution, superseded, expected] of [
+    ["advanced", "comparable", false, "exceeded"],
+    ["decreased", "comparable", false, "declined"],
+    ["held", "comparable", false, "unknown"],
+    ["advanced", "interrupted", false, "unknown"],
+    ["advanced", "substituted", false, "unknown"],
+    ["advanced", "comparable", true, "unknown"],
+    [null, "comparable", false, "unknown"],
+  ]) {
+    const guided = {
+      completion: { ...entry("guided", []).completion, exercises: [{ exerciseId: "bench", sets: [logged] }] },
+      prescription: { exercises: [bench] }, attribution, superseded, performanceSource: "bench",
+      // A conflicting manual rating must never override or duplicate the evaluation.
+      performance: "missed", stimulus: "low",
+      evaluation: outcome ? { ok: true, evaluation: { exercises: [{ exerciseId: "bench", outcome }] } } : { ok: false },
+    };
+    const review = await reviewVolume((operation, request) => engine[operation](request), {
+      entries: [guided], instanceId: "adaptive", asOf: "2026-08-02T12:00:00Z",
+    });
+    const evidence = review.inputs.exposures;
+    if (evidence.length !== 1 || evidence[0].performance !== expected ||
+        evidence[0].attribution !== attribution || evidence[0].feedback.length !== 1) {
+      throw new Error("Adaptive evidence did not isolate one comparable bench evaluation: " + JSON.stringify(evidence));
+    }
+  }
   const revised = entry("revised", [logged]);
   revised.extras[0].muscleContributions[0].role = "secondary";
   const mixed = await reviewVolume((operation, request) => engine[operation](request), {

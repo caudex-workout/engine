@@ -7,7 +7,6 @@ import { records } from "@caudex-workout/exercise-catalog";
 import { exerciseById } from "./library.js";
 import { loadIncrement } from "./equipment.js";
 import { capturedExercise, prescribedCompletion } from "./history-input.js";
-import { chestCatalog } from "./volume-coach.js";
 
 const catalogRecords = new Map(records.map(item => [item.id, item]));
 export const exerciseNames = Object.fromEntries(records.map(item => [item.id, item.name]));
@@ -682,7 +681,7 @@ export function forEvaluation(completion, tracked) {
 }
 
 function finish(parent, ui) {
-  const { athlete, add, field, metrics, names, button, row, active, save, call, catalog } = ui;
+  const { athlete, add, field, metrics, names, button, active, save, call, catalog } = ui;
   const { preview } = athlete;
   const panel = add(parent, "article", null, "workout-summary");
   const recap = ui.details(panel, "Workout summary");
@@ -692,18 +691,26 @@ function finish(parent, ui) {
   }
   const list = parent.querySelector(".set-list");
   list?.before(panel);
-  const fields = row(panel);
-  const chestExercises = chestCatalog(athlete.training);
-  const chest = active.workout.exercises.some(e => chestExercises.has(e.exerciseId) && e.sets.some(logged));
-  const stimulus = chest &&
-    field(fields, "Chest stimulus", "", { "": "Unreported", low: "Low", moderate: "Moderate", high: "High" });
-  const performance = (preview || chest) && field(fields, "Performance", "unknown", {
-    unknown: "Unreported", met: "Met", exceeded: "Exceeded", missed: "Missed", declined: "Declined",
-  });
-  const swapped = active.workout.exercises.some(e => e.substitutedFrom) || preview?.context.excludedIds;
-  const attribution = (preview || chest) && field(fields, "Conditions", swapped ? "substituted" : preview ? "comparable" : "unknown",
-    { comparable: "Comparable", interrupted: "Interrupted", substituted: "Substituted", unknown: "Unknown" });
-  if (athlete.training.rotation) add(panel, "p", "Save your actual sets, then review progression and advancement on Program.");
+  const { exercises, prescription } = active.workout;
+  const adaptive = preview && !preview.context.intent.program.exercises.length;
+  const swapped = exercises.some(e => e.substitutedFrom) || preview?.context.excludedIds?.length;
+  const removed = preview && prescription.some(p => !exercises.some(e =>
+    p.membershipId === e.id && p.exerciseId === e.exerciseId));
+  const comparable = adaptive && !swapped && !removed &&
+    exercises.some(e => e.exerciseId === "bench" && e.sets.some(logged));
+  let stimulus, interrupted;
+  if (comparable) {
+    const feedback = ui.details(panel, "Optional chest training feedback");
+    add(feedback, "p", "How much did you feel your chest working? This helps choose how many sets to suggest next time. Your recorded sets determine your bench result.");
+    stimulus = field(feedback, "Chest effort", "", {
+      "": "Unreported", low: "Very little", moderate: "Moderately", high: "A lot",
+    });
+    const label = add(feedback, "label", "An interruption affected my workout");
+    interrupted = add(label, "input");
+    interrupted.type = "checkbox";
+    add(feedback, "p", "If checked, your sets still count but this workout won’t be used to judge bench performance for chest volume.");
+  }
+  if (athlete.training.rotation) add(panel, "p", "Finish to save your sets and review the next rotation workout on Program.");
   else if (!preview && athlete.planning) add(panel, "p", "Compatible sets can inform future targets. This workout goes into history without advancing your program.");
   if (preview && active.workout.exercises.some(e => !active.workout.prescription.some(p =>
     p.membershipId === e.id && p.exerciseId === e.exerciseId))) {
@@ -715,8 +722,9 @@ function finish(parent, ui) {
       completion, tracked: active.workout, extras: athlete.training.extras,
       dynamic: athlete.training.dynamic, independent: athlete.training.independent,
       templateName: athlete.training.templateName, rotation: athlete.training.rotation,
-      stimulus: stimulus?.value, performance: performance?.value ?? "unknown",
-      attribution: attribution?.value ?? "unknown",
+      stimulus: stimulus?.value, performance: "unknown",
+      attribution: swapped ? "substituted" : interrupted?.checked ? "interrupted" : comparable ? "comparable" : "unknown",
+      ...(comparable && { performanceSource: "bench" }),
     };
     if (preview) {
       const { context: { intent }, result } = preview;
@@ -766,6 +774,7 @@ function finish(parent, ui) {
     delete athlete.training;
     delete athlete.workoutId;
     await save();
+    if (recorded.rotation) location.hash = "program";
   });
 }
 

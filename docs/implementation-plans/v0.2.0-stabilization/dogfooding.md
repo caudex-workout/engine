@@ -5,9 +5,9 @@
 Make the offline PWA reliable enough to be someone's only everyday workout
 tracker. Keep decisions reproducible from explicit inputs and explainable
 across hosts. **W01 complete at `4a08ef6`. W02 complete at `e98c995`.
-W03 complete at `e159991`. W04 verified locally on 2026-12-29.
-Next is W05, workout lifecycle and program advancement semantics.**
-W05–W15 remain open.
+W03 complete at `e159991`. W04 complete at `022c3c7`. W05 verified locally on 2026-12-29.
+Next is W06, temporal modeling and workout duration.**
+W06–W15 remain open.
 Preserve the original probes below for W15.
 
 Use this sequence for dogfooding. Reuse the [stabilization roadmap](roadmap.md)
@@ -315,50 +315,104 @@ whole-session recomposition.
 
 ### W05 — Workout lifecycle and program advancement semantics
 
-A program defines roles and progression. A guided occurrence resolves a role
-from saved state. A library rotation has its own instance and ordered visits.
-A visit number identifies a position, not a date. Logging, consuming a position
-and adopting proposed targets are separate decisions. See
-[programs](../../programs.md) and `tests/program_planning_test.ts`.
+**Resolved locally on 2026-12-29.** The [browser guide](../../../examples/browser/README.md#finishing-a-guided-session)
+describes the actions. The engine still proposes and the host still decides.
+See [programs](../../programs.md), [library](../../contracts/program-library.md)
+and `tests/program_planning_test.ts`. No change to engine or wire semantics.
 
-- **DF20 · legitimate feedback, overbroad prompt.** `training.js` finish asks
-  on guided preview or logged chest work. Performance defaults unknown.
-  Conditions describe attribution (substituted after swaps, otherwise
-  comparable for guided and unknown for manual). `volume-coach.js` feeds
-  `src/adaptation.zig` where comparable adherent met/exceeded supports
-  favorable evidence and comparable missed/declined can signal poor results.
-  This differs from evaluating actual sets. `src/adaptive_workflow.zig`
-  supports evaluation or explicit performance. → Derive where valid, explain
-  optional context only when consequential. Test interrupted, substituted,
-  unknown and contradictory reports without double counting (`journal`,
-  `adaptive-journey`, adaptation tests).
-- **DF23 · unclear decision.** `athlete.js` review can save and accept targets
-  plus advance, advance alone, or retain actuals without moving or accepting.
-  `rotations.js` hold reuses before, advance selects next. → Show current and
-  resulting role and load for each choice, including no proposal or evaluation
-  failure. Reload and retry without duplicate credit (`training`, `athlete-storage`).
-- **DF25 · parallel workflows.** `views.js` setup selects guided plans or
-  manual. `athlete.js` uses defineProgram. Program also exposes independent
-  `rotations.js` adaptVolume/program_library recipes. → Explain enrollment,
-  separate positions and how to resume each before selection. Verify switching
-  leaves the other cursor and targets intact (`athlete`, `training`).
-- **DF29 · structural reset with ambiguous timing.** `rotations.js` current
-  consults the latest rotation. Changed ID, kit, minutes or completed state
-  means prepare makes a fresh instance at visit one for the proposed workout.
-  Preview alone does not overwrite history. Accepted lanes are instance-scoped.
-  `src/programs/library.zig` freeze/fingerprint/validate bind kit, catalog and
-  minutes. Guided Today constraints can vary separately. → Distinguish
-  temporary availability from intentional restart. Show the affected visit
-  before starting. Test edit/revert, cancel, advance, hold, changed kit/time
-  and returning to a prior program (`training`, library tests). Define safe
-  continuation or explicit migration in the engine before retaining state
-  across changed definitions. Never transplant an incompatible cursor.
-- **DF30 · ambiguous action and missing backfill.** `athlete.js` Missed session
-  proposes skipped. Accepting consumes the occurrence without a performed
-  completion or load gain. Returning discards the proposal. → Label “Mark
-  session as missed”, preview the next role and test cancel/accept/retry
-  (`journal`, planning tests). Route “Add previous session” to W09, require
-  explicit attribution before any progression effect.
+#### Schedule and prescription
+
+- **DF25.** Setup previously left the relationship between two program
+  selectors unclear. `views.js` and `athlete.js` identify the optional guided
+  program on Today. Settings changes that enrollment. Program → Program
+  library is available with or without it. A program defines roles and
+  progression. A rotation orders visits. A visit identifies one turn in
+  that schedule, independent of dates and reminder days. A prescription is
+  the work generated for that turn from constraints, evidence and targets.
+  Rolling recovery selects a role at preview, so repeating a position can
+  yield different work. Manual and template starts consume neither schedule.
+- **DF29.** The old latest-entry check silently started over on a different
+  program, kit or budget. `rotations.js` now resumes the latest instance for
+  this athlete, library program and kit. Returning restores its own position
+  and accepted role/slot targets. Inventory determines availability. Missing
+  equipment blocks an incompatible preview without discarding progress.
+  Recreate the frozen definition with its original version and
+  `definitionMinutes` (legacy fallback to `minutes`), verify the fingerprint,
+  and change only the prepared composition time limit. The last visit budget
+  pre-fills the next form. A new combination, completed rotation or explicit
+  restart proposes visit 1 with starting targets. Preview, dismissal and
+  abandonment leave the old position intact. Logging the first workout of
+  the new instance selects it even if the visit is held. Never copy a
+  cursor or targets into a different definition.
+- Guided equipment, minutes and temporary availability keep the schedule.
+  Confirming a change of guided program, build length, bench method or
+  estimate replaces the cycle and volume window at session 1. Stopping
+  removes the guided schedule. History, compatible saved exercise targets
+  and library rotations survive. Rejoining begins a new guided schedule.
+
+#### Finishing and missing
+
+| Action | Performed history | Schedule | Saved exercise targets |
+| --- | --- | --- | --- |
+| Save workout / Complete scheduled visit | Once | Consume current turn | Apply valid proposals |
+| Save and keep targets / Keep targets & complete visit | Once | Consume current turn | Unchanged |
+| Save as extra workout / Count as extra workout | Once | Repeat position | Unchanged |
+| Mark session as missed, then confirm | Miss only | Consume guided turn | Unchanged |
+| Return from miss review | None | Unchanged | Unchanged |
+
+- **DF23.** `athlete.js` and `rotations.js` show the current role, next
+  position or cycle end, and targets. The normal save also works without a
+  proposal or after evaluation failure. Library finish logs sets before
+  opening review. Resolving it updates that entry. Guided review holds the
+  completion pending until save. Reload resumes either decision.
+  The former “Save without advancing” is extra work in `history.js`. It
+  counts toward workout totals, trends and eligible volume, including
+  original prescribed credit for guided build work. It does not count
+  toward scheduled adherence or advanced plateau samples. No fatigue or
+  recovery counter is directly mutated. Actuals can influence later
+  composition, readiness, recovery and adaptive volume review. Reviewed
+  prescribed lifts are excluded from repeat load evaluation. Unreviewed
+  and independent work can still inform recommendations.
+- **DF30.** A confirmed guided skip affects adherence without a completed
+  workout, fatigue exposure, volume or load credit. Cancel discards the
+  proposal. Library `on_completion` requires performed work. Never apply it
+  to fabricate a miss. An unlogged workout that actually happened belongs
+  to **Add previous session** in W09, with explicit attribution before any
+  progression effect. No backfill or retrospective replay in W05.
+- **DF20.** Personal summaries previously asked for Performance and
+  Conditions even without comparable evidence. `training.js` now offers
+  optional chest effort and interruption context only on comparable guided
+  chest work. The former describes perceived stimulus. The latter excludes
+  the bench comparison from volume advice. Neither changes the recorded
+  sets or replaces evaluation. `volume-coach.js` passes one original bench
+  outcome to adaptive prepare. Increases and regressions can provide
+  positive and negative evidence. Holds, failed evaluations, substitutions,
+  interruptions and superseded results supply no inferred performance.
+  Legacy explicit reports remain readable. The developer sandbox retains
+  deliberate simulation inputs.
+
+#### Regression and handoff
+
+Packaged `training` covers the former time reset, edit/revert, dismissal,
+restart preview, kit and program switching, held visits, independent targets,
+no matching prescription, interrupted feedback and extra work after reload.
+`athlete` covers settings, missed-session cancel, confirmation, reload and
+stale-tab retry. `athlete-storage` checks concurrent completion. `journal`
+covers the deload boundary. `adaptive-journey` covers correction and replay.
+`tests/npm_examples_test.mjs` checks one exposure with contradictory,
+interrupted, substituted, unknown, failed and superseded evidence.
+
+**Verification on 2026-12-29.** `node tests/e2e/run.mjs pr` passed 175
+desktop and mobile Chromium tests with one expected mobile skip for the
+desktop profile test. `zig build check -j2 --summary failures` passed after
+freeing disk space for the clean consumer build. Physical devices and
+deployment remain W15 checks.
+
+W09–W13 must keep athlete identity, schedule position, prescription,
+performed history and accepted targets distinct. Changing equipment
+availability or showing an upcoming workout cannot consume a turn. New
+program definitions need explicit restart or validated migration. W06
+addresses time measurement separately from schedule position.
 
 ### W06 — Temporal modeling and workout duration
 

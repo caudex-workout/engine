@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Clarify [browser workout completion](examples/browser/README.md#finishing-a-guided-session).
+  Scheduled, extra and missed sessions have distinct effects. Guided chest
+  volume reviews use comparable bench evaluations. Library rotations resume
+  per program and kit across changes to the session time limit.
+
 - Accept alternative complete equipment setups and descriptive modalities in
   [exercise knowledge](docs/catalog/exercise-knowledge.md). Selection favors
   primary over secondary involvement. Catalog projections resolve duplicate

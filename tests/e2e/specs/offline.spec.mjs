@@ -171,7 +171,7 @@ test("train offline across restarts and use accepted performance in the next ses
     expect(completion.id).toBe(id);
     expect(completion.exercises.flatMap(exercise => exercise.sets)
       .every(set => set.status === "completed")).toBe(true);
-    await click("Accept progression & advance");
+    await click("Save workout");
     await page.goto("./#history");
     await page.reload();
     await coach.locator("summary").filter({ hasText: "Completed" }).click();
