@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add [browser history management](examples/browser/README.md#history-and-progress)
+  for previous sessions, workout edits and confirmed deletion. Reconcile
+  dependent targets and volume while preserving resolved turns and later
+  results. Settings can restore the journal before the last history change.
+
 - Track elapsed and active workout time across pauses, reloads and completion.
   New tracking snapshots include an optional [timing checkpoint](docs/contracts/tracking-v1.md#workout-time).
   Upgrade strict readers before exchanging these snapshots. SQLite migration

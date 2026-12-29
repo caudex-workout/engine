@@ -294,6 +294,27 @@ History shows the newest sessions first. Filter by exercise or template name,
 session type and inclusive local dates. Expand a session for its sets, targets,
 original prescription and decisions. Notes leave results unchanged.
 
+Use **Add previous session** for a workout you performed earlier. Enter its
+finish time and UTC offset, then add exercises and sets in the order performed.
+Elapsed, active, exercise and set durations are optional. Active time excludes
+explicit pauses. Exercise time is separate from the sum of set durations.
+
+Independent work leaves all schedules alone. Choose the current guided session
+to consume one turn, or select a specific missed turn to correct it without
+advancing again. The time must fit between surrounding guided turns. The
+current turn cannot predate the program start day. Library visits require
+a live rotation. **Mark session as missed** records no workout.
+
+**Edit workout** changes exercises, order, sets and times while retaining the
+original finish instant. Red **Delete workout** removes the performance from
+History and Progress. Resolved program turns stay resolved without completion
+credit. Later visits, original plans and current equipment settings stay in
+place. Check the impact on targets before confirming any history change.
+**Settings → Undo last history change** restores the entire previous journal,
+including its program state, replacing any intervening edits. Another history
+change or restore replaces this recovery copy. Export a backup for longer
+retention. Diagnostic logs and existing backups can still contain deleted data.
+
 Choose **Correct a set** to change measurements or outcome after finishing
 any active workout and resolving pending reviews. Check the impact before
 confirming. One journal save updates the result, tracked record and correction

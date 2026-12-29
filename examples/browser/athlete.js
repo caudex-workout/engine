@@ -4,7 +4,7 @@ import { capturedExercise, recommendWithHistory } from "./history-input.js";
 import { rotations } from "./rotations.js";
 import { historyPage } from "./history.js";
 import { progress } from "./progress.js";
-import { correctSet } from "./corrections.js";
+import { correctSet, changeWorkout } from "./corrections.js";
 import { library } from "./library.js";
 import { templates, addToTemplate } from "./templates.js";
 import { availableEquipment, configureMethod, equipmentSettings, progression } from "./equipment.js";
@@ -190,6 +190,10 @@ export async function mountAthlete(root, inspect, methods) {
       }
     }
     for (const entry of [...data.entries, data.pending]) {
+      if (entry?.historical && entry.completion) {
+        engine.calculateVolume({ schemaVersion: 1, catalog: workoutCatalog({ training: entry }, catalog),
+          history: { workouts: [entry.completion] } });
+      }
       if (!entry?.tracked) continue;
       const { outcome } = engine.completeForEvaluation({ schemaVersion: 1, workout: entry.tracked,
         catalog: workoutCatalog({ training: entry }, catalog) });
@@ -350,9 +354,16 @@ export async function mountAthlete(root, inspect, methods) {
       dataControls(details(root, "Restore from a backup"), journal, athlete, run, render);
     } else if (page === "program") programPage();
     else if (page === "templates") templates(root, ui, athlete, startTemplate);
-    else if (page === "history") historyPage(root, athlete, ui,
-      !athlete.workoutId && !athlete.pending && (previous => manual({ previous })),
-      (...args) => correctSet({ athlete, engine, catalog, save, metrics }, ...args));
+    else if (page === "history") {
+      const history = { athlete, engine, catalog, metrics, clock, save: async next => {
+        await journal.save(next, { history: true });
+        await render();
+      } };
+      historyPage(root, athlete, { ...ui, catalog },
+        !athlete.workoutId && !athlete.pending && (previous => manual({ previous })),
+        (...args) => correctSet(history, ...args),
+        (...args) => changeWorkout(history, ...args));
+    }
     else if (page === "progress") progress(root, athlete, ui, catalog);
     else return false;
     if (athlete && !athlete.workoutId && (page === "history" || page === "progress") &&
@@ -542,7 +553,7 @@ export async function mountAthlete(root, inspect, methods) {
       else train({ ...ui, names: { ...ui.names, ...Object.fromEntries((athlete.training?.extras ?? []).map(e => [e.id, e.name])) }, parent: work, athlete, active, engine, persistence, call, save, catalog, run });
     } else if (!planning) {
       manualActions(work);
-      const last = athlete.entries.at(-1);
+      const last = athlete.entries.findLast(e => !e.deleted);
       if (last?.completion) {
         add(work, "h3", "Last workout · " + new Date(last.date).toLocaleDateString());
         summary(details(work, "View sets"), last.completion, ui, last);
@@ -652,7 +663,7 @@ export async function mountAthlete(root, inspect, methods) {
     add(parent, "p", planning.definition.displayName + " · " + intent.roleId +
       " · " + (intent.program.exercises.length ? intent.program.exercises.map(e => names[e.exerciseId]).join(" and ") : "Bench and optional fly work"));
     if (!sandbox) {
-      const last = athlete.entries.at(-1);
+      const last = athlete.entries.findLast(e => !e.deleted);
       if (last?.completion) {
         const result = last.superseded ? "History corrected · prior decisions superseded"
           : last.rotation?.decision === "hold" || last.advanced === false ? "Extra workout"

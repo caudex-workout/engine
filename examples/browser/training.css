@@ -141,7 +141,6 @@
 #coach .training .set-notice { display: block; color: var(--acid); }
 #coach .training .set-actions .primary { grid-column: 1 / -1; grid-row: 1; }
 #coach .training .set-target { display: grid; gap: .25rem; }
-#coach .training .destructive { color: var(--error); border-color: currentColor; }
 #coach .training .cancel-edit { color: var(--error); border-color: transparent; }
 
 #coach .training .rest-source { flex-basis: 100%; grid-column: 1 / -1; }
@@ -161,3 +160,12 @@
   font-weight: 700;
   border-radius: .4rem;
 }
+
+#coach .history-editor details { padding: .65rem; }
+#coach .history-editor .set-numbers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr));
+  gap: .6rem;
+}
+#coach .history-editor :is(input, select) { min-width: 0; }
+#coach .destructive { color: var(--error); border-color: currentColor; }

@@ -106,3 +106,244 @@ test("editing an older manual session replaces its evidence once and preserves l
   await expect(root).toContainText("100 lb");
   await expect(root).not.toContainText("150 lb");
 });
+
+function journal(page) {
+  const root = page.locator("#coach");
+  const athlete = async () => (await stored(page))[0];
+  const field = name => root.getByLabel(name, { exact: true });
+  async function click(name) {
+    await root.getByRole("button", { name, exact: true }).click();
+    await expect(root).not.toHaveAttribute("inert", "");
+    await expect(root.getByRole("alert")).toHaveCount(0);
+  }
+  async function confirm(name, accept = true) {
+    let warning;
+    page.once("dialog", dialog => {
+      warning = dialog.message();
+      return accept ? dialog.accept() : dialog.dismiss();
+    });
+    await click(name);
+    expect(warning).toBeTruthy();
+    return warning;
+  }
+  async function previous(date, association = "independent") {
+    await page.goto("./#history");
+    await root.getByText("Add previous session", { exact: true }).click();
+    await field("Finished at").fill(date + "T08:00");
+    await field("UTC offset").fill("-05:00");
+    if (association !== "independent") await root.getByRole("combobox", { name: "Program association", exact: true }).selectOption(association);
+    await root.getByRole("combobox", { name: "Exercise to add", exact: true }).selectOption("bench");
+    await click("Add exercise");
+    await field("Load (lb)").fill("120");
+    await field("Reps").fill("8");
+  }
+  return { root, athlete, click, field, confirm, previous };
+}
+
+test("an earlier independent workout reconciles later accepted targets without rewriting performance", async ({ page }, info) => {
+  await page.clock.setFixedTime(new Date("2026-06-04T14:00:00Z"));
+  await page.goto("./");
+  const { root, athlete, click, field, confirm, previous } = journal(page);
+  await root.getByText("Schedule, exercises & progression").click();
+  await root.getByRole("combobox", { name: "Bench progression", exact: true }).selectOption("double");
+  await root.getByRole("combobox", { name: "Fly preference", exact: true }).selectOption("none");
+  await click("Create athlete");
+  await click("Generate workout");
+  await click("Accept & start");
+  for (let i = 0; i < 3; i++) await click("Record set");
+  await click("Finish & review");
+  await click("Save workout");
+  await click("Generate workout");
+  await click("Accept volume");
+  const before = await athlete();
+  expect(before.lanes["bench-double"]).toBeTruthy();
+  await previous("2026-06-01");
+  await field("Elapsed time minutes").fill("30");
+  await field("Active time minutes").fill("20");
+  await field("Exercise duration minutes").fill("10");
+  await field("Duration seconds").fill("42");
+  await confirm("Save previous session", false);
+  expect(await athlete()).toEqual(before);
+  await confirm("Save previous session");
+  await page.reload();
+  const inserted = await athlete();
+  expect(inserted.planning).toEqual(before.planning);
+  expect(inserted.lanes).toEqual({});
+  expect(inserted.volume).toBeUndefined();
+  expect(inserted.preview).toBeUndefined();
+  expect(inserted.entries).toHaveLength(2);
+  const [past, later] = inserted.entries;
+  expect(later.superseded).toBe(true);
+  expect(later.completion).toEqual(before.entries[0].completion);
+  expect(later.prescription).toEqual(before.entries[0].prescription);
+  expect(past.prescription).toBeUndefined();
+  expect(Date.parse(past.date)).toBe(Date.parse("2026-06-01T13:00:00Z"));
+  expect(past).toMatchObject({ elapsedMs: 1800000, activeMs: 1200000 });
+  expect(past.exerciseDurations[past.membershipIds[0]]).toEqual({ amount: "600", unit: "s" });
+  const set = past.completion.exercises[0].sets[0];
+  expect(set.actualMetrics).toContainEqual({ code: "duration", value: { amount: "42", unit: "s" } });
+  expect(past.durationSources[set.id]).toBe("manual");
+
+  await page.goto("./#settings");
+  const backup = info.outputPath("backfill.json");
+  const download = page.waitForEvent("download");
+  await click("Export backup");
+  await (await download).saveAs(backup);
+  await page.goto("./#history");
+  const older = root.locator("summary").filter({ hasText: "Jun 1," });
+  await older.click();
+  await root.getByText("Edit workout", { exact: true }).click();
+  const editor = root.locator(".history-editor[open]");
+  await editor.getByLabel("Reps", { exact: true }).fill("6");
+  await root.getByRole("combobox", { name: "Exercise to add", exact: true }).selectOption("squat");
+  await click("Add exercise");
+  await editor.getByLabel("Load (lb)", { exact: true }).last().fill("150");
+  await editor.getByLabel("Reps", { exact: true }).last().fill("5");
+  await editor.getByRole("button", { name: "Move exercise up", exact: true }).last().click();
+  await confirm("Save changes");
+  const edited = await athlete();
+  expect(edited.entries[0].completion.id).toBe(past.completion.id);
+  expect(edited.entries[0].date).toBe(past.date);
+  expect(edited.entries[0].completion.exercises.map(e => e.exerciseId)).toEqual(["squat", "bench"]);
+  expect(edited.entries[0].completion.exercises[1].sets[0].actualMetrics)
+    .toContainEqual({ code: "repetitions", value: { amount: "6", unit: "count" } });
+  expect(edited.entries[1].completion).toEqual(later.completion);
+  await page.goto("./#settings");
+  page.once("dialog", dialog => dialog.accept());
+  await field("Restore backup").setInputFiles(backup);
+  await expect.poll(async () => (await athlete()).entries).toEqual(inserted.entries);
+  await page.goto("./#today");
+  await click("Generate workout");
+  await click("Accept volume");
+  const next = await athlete();
+  expect(next.preview.result.ok).toBe(true);
+  const history = next.log.findLast(event => event.operation === "recommendProgram").input.history;
+  expect(history.workouts.map(w => w.id)).toEqual([past.completion.id, later.completion.id]);
+});
+
+test("a scheduled backfill advances once, filling a miss and deleting an earlier turn preserve later roles", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-06-01T09:00:00Z"));
+  await page.goto("./");
+  const { root, athlete, click, confirm, previous } = journal(page);
+  await root.getByRole("combobox", { name: "Program", exact: true }).selectOption("split");
+  await click("Create athlete");
+  await page.clock.setFixedTime(new Date("2026-06-02T14:00:00Z"));
+  await previous("2026-06-01", "current");
+  await confirm("Save previous session");
+  const first = await athlete();
+  expect(first.planning.state.revision).toBe(1);
+  expect(first.entries[0].intent.roleId).toBe("upper");
+  await page.goto("./#today");
+  await click("Mark session as missed");
+  await click("Confirm missed session");
+  const missed = await athlete();
+  expect(missed.entries[1].completion).toBeUndefined();
+  expect(missed.entries[1].intent.roleId).toBe("lower");
+  await page.clock.setFixedTime(new Date("2026-06-05T14:00:00Z"));
+  await previous("2026-06-04", "current");
+  await confirm("Save previous session");
+  const before = await athlete();
+  expect(before.planning.state.revision).toBe(3);
+  await previous("2026-06-02", "missed:1");
+  await confirm("Save previous session");
+  await page.reload();
+  const filled = await athlete();
+  expect(filled.planning).toEqual(before.planning);
+  expect(filled.entries).toHaveLength(3);
+  expect(filled.entries[1].intent.roleId).toBe("lower");
+  expect(filled.entries[1].completion).toBeTruthy();
+  expect(filled.entries[2].completion).toEqual(before.entries[2].completion);
+  await root.locator("summary").filter({ hasText: "Jun 1," }).click();
+  await confirm("Delete workout", false);
+  expect(await athlete()).toEqual(filled);
+  const warning = await confirm("Delete workout");
+  expect(warning).toMatch(/position|schedule|turn/i);
+  await page.reload();
+  await expect(root).not.toContainText("Jun 1,");
+  const deleted = await athlete();
+  expect(deleted.entries[0].deleted).toBe(true);
+  expect(deleted.entries[0].completion).toBeUndefined();
+  expect(deleted.planning).toEqual(before.planning);
+  expect(deleted.entries[2].completion).toEqual(before.entries[2].completion);
+  await page.goto("./#today");
+  await expect(root).toContainText("session 4");
+  await expect(root).toContainText("lower");
+});
+
+test("invalid backfills do not consume a turn and deleting an accepted workout removes its targets", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-06-02T13:00:00Z"));
+  await page.goto("./");
+  const { root, athlete, click, confirm, previous } = journal(page);
+  await root.getByText("Schedule, exercises & progression").click();
+  await root.getByLabel("Bench progression").selectOption("double");
+  await root.getByLabel("Fly preference").selectOption("none");
+  await click("Create athlete");
+  await click("Generate workout");
+  await click("Accept & start");
+  for (let i = 0; i < 3; i++) await click("Record set");
+  await click("Finish & review");
+  await click("Save workout");
+  const saved = await athlete();
+  expect(saved.lanes["bench-double"]).toBeTruthy();
+  await page.clock.setFixedTime(new Date("2026-06-05T14:00:00Z"));
+  for (const [date, problem] of [["2026-06-02", /already ends/], ["2026-06-01", /neighboring program turns/]]) {
+    await previous(date, "current");
+    await root.getByRole("button", { name: "Save previous session" }).click();
+    await expect(root.getByRole("alert")).toContainText(problem);
+    expect(await athlete()).toEqual(saved);
+    await page.reload();
+  }
+  await previous("2026-06-04", "current");
+  await confirm("Save previous session");
+  const later = await athlete();
+  expect(later.lanes).toEqual(saved.lanes);
+  await root.locator("summary").filter({ hasText: "Jun 2," }).click();
+  const warning = await confirm("Delete workout");
+  expect(warning).toContain("Bench press");
+  await page.reload();
+  const after = await athlete();
+  expect(after.lanes).toEqual({});
+  expect(after.planning).toEqual(later.planning);
+  expect(after.entries[0].completion).toBeUndefined();
+  expect(after.entries[0].prescription).toEqual(saved.entries[0].prescription);
+  expect(after.entries[1].completion).toEqual(later.entries[1].completion);
+});
+
+test("a backfilled build workout informs volume without fabricating set times or a prescription", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-06-01T09:00:00Z"));
+  await page.goto("./");
+  const { root, athlete, click, confirm, previous } = journal(page);
+  await click("Create athlete");
+  await page.clock.setFixedTime(new Date("2026-06-02T14:00:00Z"));
+  await previous("2026-06-01", "current");
+  await confirm("Save previous session");
+  await page.reload();
+  const [entry] = (await athlete()).entries;
+  expect(entry.prescription).toBeUndefined();
+  expect(entry.completion.exercises[0].sets[0].completedAt).toBeUndefined();
+  await root.locator("summary").filter({ hasText: "Completed" }).click();
+  await expect(root).toContainText("Active unavailable · Elapsed unavailable");
+  await page.goto("./#today");
+  await click("Generate workout");
+  await click("Accept volume");
+  const next = await athlete();
+  expect(next.preview.result.ok).toBe(true);
+  expect(next.entries[0].volumeDecision).toBeTruthy();
+  expect(next.entries[0].completion).toEqual(entry.completion);
+  expect(next.planning.state.revision).toBe(1);
+
+  for (const reps of ["6", "7"]) {
+    await page.goto("./#history");
+    await root.locator("summary").filter({ hasText: "Completed" }).click();
+    await root.getByText("Correct a set", { exact: true }).click();
+    await root.getByLabel("Reps", { exact: true }).fill(reps);
+    await confirm("Save correction");
+    await page.goto("./#today");
+    await click("Generate workout");
+    await click("Reject volume");
+  }
+  const [revised] = (await athlete()).entries;
+  expect(revised.originalVolumeDecision).toEqual(next.entries[0].volumeDecision);
+  expect(revised.supersededVolumeDecisions).toHaveLength(1);
+  expect(revised.volumeDecision).toBeTruthy();
+});

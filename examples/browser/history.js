@@ -1,3 +1,5 @@
+import { historyEditor } from "./history-editor.js";
+import { associations } from "./corrections.js";
 import { progressionChanges } from "./decisions.js";
 import { templateFromWorkout } from "./templates.js";
 import { measurementFields } from "./training.js";
@@ -14,32 +16,35 @@ function correctionEditor(panel, athlete, entry, ui, names, correct) {
   }
   const first = Object.keys(choices)[0];
   if (!first) return;
-  if (athlete.workoutId || athlete.pending) {
-    add(panel, "p", "Finish your current workout and review before correcting past sets.");
-    return;
-  }
   const editor = details(panel, "Correct a set");
-  const selected = field(editor, "Recorded set", first, choices);
-  const form = add(editor, "div");
-  selected.onchange = () => {
-    form.replaceChildren();
-    const [i, j] = selected.value.split(":").map(Number);
-    const exercise = entry.completion.exercises[i];
-    const set = exercise.sets[j];
-    const outcome = field(form, "Outcome", set.status === "skipped" ? "completed" : set.status, {
-      completed: "Completed", partial: "Partial", failed: "Failed",
-    });
-    const inputs = add(form, "div");
-    const { read } = measurementFields(inputs, {
-      ...ui, athlete: { ...athlete, training: { extras: entry.extras } },
-    }, set.actualMetrics, exercise.exerciseId);
-    inputs.querySelector(".set-numbers").classList.add("actions");
-    add(form, "p", "This changes recorded results and progress. Review any changes to programming before saving.");
-    button(form, "Save correction", () => correct(entry, i, j, {
-      status: outcome.value, actualMetrics: read(),
-    }));
+  editor.ontoggle = () => {
+    if (!editor.open) return;
+    editor.ontoggle = null;
+    renderCorrection();
   };
-  selected.onchange();
+  function renderCorrection() {
+    const selected = field(editor, "Recorded set", first, choices);
+    const form = add(editor, "div");
+    selected.onchange = () => {
+      form.replaceChildren();
+      const [i, j] = selected.value.split(":").map(Number);
+      const exercise = entry.completion.exercises[i];
+      const set = exercise.sets[j];
+      const outcome = field(form, "Outcome", set.status === "skipped" ? "completed" : set.status, {
+        completed: "Completed", partial: "Partial", failed: "Failed",
+      });
+      const inputs = add(form, "div");
+      const { read } = measurementFields(inputs, {
+        ...ui, athlete: { ...athlete, training: { extras: entry.extras } },
+      }, set.actualMetrics, exercise.exerciseId);
+      inputs.querySelector(".set-numbers").classList.add("actions");
+      add(form, "p", "This changes recorded results and progress. Review any changes to programming before saving.");
+      button(form, "Save correction", () => correct(entry, i, j, {
+        status: outcome.value, actualMetrics: read(),
+      }));
+    };
+    selected.onchange();
+  }
 }
 
 function notes(panel, entry, ui) {
@@ -59,6 +64,9 @@ function notes(panel, entry, ui) {
 
 function decisions(panel, entry, ui, names) {
   const { add, details } = ui;
+  if (entry.historical) add(panel, "p", entry.originalMissDate
+    ? "Recorded later · replaced a missed session without advancing again."
+    : entry.manual ? "Recorded later · independent workout." : "Recorded later · advanced one session.");
   if (entry.prescription) {
     const plan = details(panel, "Original prescription");
     for (const lift of entry.prescription.exercises) {
@@ -94,6 +102,7 @@ function decisions(panel, entry, ui, names) {
     add(parent, "p", "Volume · " + action + " · " + proposal.reason.replaceAll("_", " "));
   }
   if (entry.originalVolumeDecision) volume(original, entry.originalVolumeDecision);
+  for (const decision of entry.supersededVolumeDecisions ?? []) volume(original, decision);
   if (entry.volumeDecision) volume(panel, entry.volumeDecision);
 }
 
@@ -116,9 +125,13 @@ function session(entry, currentNames) {
   return { entry, date, day, type, search, heading };
 }
 
-export function historyPage(parent, athlete, ui, repeat, correct) {
+export function historyPage(parent, athlete, ui, repeat, correct, change) {
   const { add, row, field, details, button } = ui;
-  if (!athlete.entries.length) return add(parent, "p", "Your first finished session will appear here.");
+  const editable = repeat && !athlete.entries.some(e => e.rotation && !e.rotation.decision);
+  if (editable) historyEditor(parent, athlete, ui, null, associations(athlete), draft => change(null, draft));
+  else add(parent, "p", "Finish your workout and review any open program visit before changing history.");
+  const visible = athlete.entries.filter(e => !e.deleted);
+  if (!visible.length) return add(parent, "p", "Your first finished session will appear here.");
   const filters = row(parent);
   const query = field(filters, "Exercise or template", "");
   query.type = "search";
@@ -131,7 +144,7 @@ export function historyPage(parent, athlete, ui, repeat, correct) {
   const results = add(parent, "p");
   results.role = "status";
   const list = add(parent, "div");
-  const sessions = athlete.entries.toReversed().map(entry => session(entry, ui.names))
+  const sessions = visible.toReversed().map(entry => session(entry, ui.names))
     .sort((a, b) => b.date - a.date);
   for (const item of sessions) {
     const { entry } = item;
@@ -145,7 +158,11 @@ export function historyPage(parent, athlete, ui, repeat, correct) {
         if (repeat) button(panel, "Repeat workout", () => repeat(entry));
         templateFromWorkout(panel, athlete, entry, ui);
         summary(panel, entry.completion, ui, entry);
-        correctionEditor(panel, athlete, entry, ui, names, correct);
+        if (editable) {
+          correctionEditor(panel, athlete, entry, ui, names, correct);
+          historyEditor(panel, athlete, ui, entry, null, draft => change(entry, draft));
+          button(panel, "Delete workout", () => change(entry), "secondary destructive");
+        }
       }
       decisions(panel, entry, ui, names);
       notes(panel, entry, ui);

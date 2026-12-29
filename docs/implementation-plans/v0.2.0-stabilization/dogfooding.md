@@ -9,17 +9,18 @@ W03 complete at `e159991`. W04 complete at `022c3c7`. W05 verified locally on 20
 W06 verified locally on 2026-12-29.
 W07 verified locally on 2026-12-29.
 W08 verified locally on 2026-12-29.
-Next is W09, historical workout management and reconciliation.**
-W09–W15 remain open.
+W09 verified locally on 2026-12-29.
+Next is W10, athlete onboarding, switching, and settings.**
+W10–W15 remain open.
 Preserve the original probes below for W15.
 
 Use this sequence for dogfooding. Reuse the [stabilization roadmap](roadmap.md)
 for contracts and gates, [implementation notes](implementation.md) for prior
 work and [capabilities](capabilities.md) for original scope. The older handoff
 recommends correction first. This checkout already has browser set corrections
-and varied template editing. Shared correction semantics still gate history
-changes. Whole-workout deletion explicitly reopens deferred scope for design
-only. No automatic rewrite of accepted state is authorized.
+and varied template editing. W09 reopens the deferred browser journal scope.
+The journal requires confirmation for dependent state changes and never
+accepts replayed proposals.
 
 Keep the intake frozen. Update the audit by ID with decision, status, change
 reference, failing then passing regression and verification date. Split work
@@ -601,30 +602,73 @@ delivery or prevents the OS from locking the device.
 
 ### W09 — Historical workout management and reconciliation
 
-Follow [roadmap §§1–2](roadmap.md#1-correct-a-completed-set) and the
-[correction contract](../../tracking/history-and-corrections-cwe-133.md).
-`corrections.js` correctSet already revises tracked data, reprojects completion
-(with a legacy fallback), rolls back affected accepted evidence, supersedes
-dependent decisions and clears preview while keeping position and later
-actuals. `tracking/root.zig` validateCorrection checks revision decisions.
-`adapters/sqlite.zig` correctTrackedSet applies set changes. Neither gives
-the PWA whole-session deletion. Bring W14 atomic recovery and backup
-compatibility forward before any destructive or retroactive write.
+**DF30 · resolved.** History → **Add previous session** records actual work
+without opening a live workout. The finish time and explicit UTC offset
+determine the instant, independent of the journal write time. Optional elapsed
+time determines the start. When unknown, the canonical endpoints coincide
+and the journal displays elapsed and active as unavailable. Active excludes
+only explicit pauses and cannot exceed elapsed. Exercise durations are
+manual observations keyed by membership, independent of ordered set metrics.
+No intervals are inferred from set timestamps. The shared picker, measurement
+and duration fields support repeated lifts, reordering and individual outcomes.
 
-- **DF31 · missing shared operation and host action.** `history.js` exposes
-  correction, not workout deletion. → Decide tombstone vs purge, audit,
-  undo and cursor policy for manual, guided and rotation history. Preview
-  consequences behind a red confirmed action. Test cancel, stale revision,
-  failed write, retry and restore. Last performance, graphs, volume, targets
-  and next role must agree without orphaning later work. Extend `history`,
-  `athlete-storage` and `tests/zig/persistence/sqlite_tracking_test.zig`
-  where shared semantics apply.
-- **DF30 · backfill dependency from W05.** Live start/finish supplies current
-  timestamps. → Enter historical date, zone and actuals independently of
-  missed status. Validate chronology, duplicate submission and ordering.
-  Test older insert with later accepted decisions, reload and export in
-  `history`. Decide whether linking a past occurrence is allowed before
-  modifying any cursor.
+- Independent work is the default. It can inform recommendations, with no
+  scheduled credit. Work before the current program's UTC start day stays
+  outside its adaptive window. No former program or library kit is inferred.
+- Explicitly completing the current guided turn uses the installed
+  resolve/propose/accept path once. It requires a finish on or after the
+  program start day and after previous resolved turns. Replacing a specific
+  miss between neighboring turns keeps its occurrence, original skip receipt,
+  cycle and cursor. The corrected completion supplies adherence and training
+  evidence. **Mark session as missed** still records no performance.
+- Reject future times, duplicate completion instants and ambiguous ordering.
+  No backfill synthesizes an old prescription, evaluation or target acceptance.
+  A new library visit requires the live library workflow. Resolve active
+  sessions and outstanding reviews before changing history.
+
+**DF31 · resolved.** **Edit workout** retains identity and completion time.
+Tracked changes increment revision and use `completeForEvaluation`. Direct
+snapshots use canonical history validation. Both share reconciliation with
+**Correct a set**. Red **Delete workout** confirms effects before saving.
+Remove independent and extra records. For resolved guided turns and library
+visits retain a hidden schedule receipt without a completion or tracking
+snapshot. This preserves later roles, kit restarts and holds. A deleted turn
+earns no adherence credit and is never offered as a missed session. This is
+a journal removal, not secure erasure of diagnostic logs or previous backups.
+
+**Reconciliation decision.** Follow the
+[correction contract](../../tracking/history-and-corrections-cwe-133.md).
+The PWA owns direct snapshots and acceptance decisions. It shares the engine's
+projection, volume, analytics and scheduling operations. No new SQLite or
+tracking command is necessary. Keep one chronological journal. From the
+changed evidence onward, supersede dependent decisions, restore each affected
+lane and current-cycle volume to its preceding acceptance or starter state,
+ignore superseded rotation targets and clear the unstarted preview. Present
+these effects before committing. Never rewrite later actuals, prescriptions,
+target overrides or equipment snapshots. Preserve current settings and
+program changes. Full historical replay would require unavailable context
+and fresh user acceptance. Rebuild Last time, records, trends, plateau samples,
+fatigue and recovery inputs from surviving facts on demand. New suggestions
+use current equipment and policy, with the existing bounded history windows.
+Unprescribed sessions provide no invented plateau comparison or planned volume.
+
+**Recovery and regression.** Brought forward the W14 single recovery copy.
+Validate and commit the athlete, integrity seal and previous journal together
+under the existing revision and stamp checks. Settings → **Undo last history
+change** replaces the entire journal including intervening edits. A restore or
+another history mutation replaces the copy. Existing backups remain readable.
+The packed browser suites `history`, `athlete-storage`, `training` and
+`adaptive-journey` cover out-of-order insertion before accepted progression,
+earlier corrections and deletion after later completions, miss replacement,
+rotation continuation, preview invalidation, duplicate and chronology errors,
+cancel, stale tabs, aborted writes, retry, undo, reload, backup and regeneration.
+
+**Verification on 2026-12-29.** The four desktop Chromium suites passed
+41 tests during development. The final focused run passed 20 checks across
+desktop and mobile Chromium, including repeated corrections after a new
+volume review. Earlier accepted and declined volume decisions remain visible.
+`zig build check -j2 --summary failures` passed with package builds run
+separately from browser packaging. Physical devices remain a W15 gate.
 
 ### W10 — Athlete onboarding, switching, and settings
 

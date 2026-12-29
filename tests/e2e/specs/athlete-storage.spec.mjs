@@ -305,3 +305,115 @@ test("restore can be undone after restart and a corrupt record stays isolated", 
   await expect(action(page, "Export backup")).toBeVisible();
   expect((await stored(page))[0].preview).toEqual(active.preview);
 });
+
+test("deletion and its recovery copy commit together across failure, retry and stale tabs", async ({ page, context }) => {
+  await page.goto("./");
+  await action(page, "Track without a program").click();
+  await action(page, "Start empty workout").click();
+  await coach(page).getByLabel("Exercise to add").selectOption("squat");
+  await action(page, "Add exercise").click();
+  await coach(page).getByLabel("Load (lb)", { exact: true }).fill("100");
+  await coach(page).getByLabel("Reps", { exact: true }).fill("6");
+  await action(page, "Record set").click();
+  await action(page, "Finish workout").click();
+  await expect(action(page, "Repeat last workout")).toBeVisible();
+  const [original] = await stored(page);
+  const open = async tab => {
+    await coach(tab).locator("summary").filter({ hasText: "Completed" }).click();
+    await expect(action(tab, "Delete workout")).toBeVisible();
+  };
+  const remove = async (tab, confirm = true) => {
+    tab.once("dialog", dialog => confirm ? dialog.accept() : dialog.dismiss());
+    await action(tab, "Delete workout").click();
+    await expect(coach(tab)).not.toHaveAttribute("inert", "");
+  };
+  await page.goto("./#history");
+  await open(page);
+  await remove(page, false);
+  expect(await stored(page)).toEqual([original]);
+  // The recovery write succeeds before transaction abort. Neither write may survive.
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      const request = put.apply(this, args);
+      if (this.name === "recovery") {
+        IDBObjectStore.prototype.put = put;
+        request.addEventListener("success", () => this.transaction.abort());
+      }
+      return request;
+    };
+  });
+  await remove(page);
+  await expect(coach(page).getByRole("alert")).toContainText("not saved");
+  await page.reload();
+  expect(await stored(page)).toEqual([original]);
+  await page.goto("./#settings");
+  await expect(action(page, "Export backup")).toBeVisible();
+  await expect(action(page, "Undo last history change")).toHaveCount(0);
+  await page.goto("./#history");
+  await open(page);
+  const stale = await context.newPage();
+  await stale.goto("./#history");
+  await open(stale);
+  await remove(page);
+  const [deleted] = await stored(page);
+  expect(deleted.entries.filter(entry => entry.completion)).toHaveLength(0);
+  expect(deleted.revision).toBe(original.revision + 1);
+  await remove(stale);
+  await expect(coach(stale).getByRole("alert")).toContainText("another tab");
+  expect(await stored(page)).toEqual([deleted]);
+  await page.goto("./#settings");
+  await page.reload();
+  const download = page.waitForEvent("download");
+  await action(page, "Export backup").click();
+  const path = await (await download).path();
+  const exported = JSON.parse(await readFile(path, "utf8"));
+  expect(exported.athlete).toEqual(deleted);
+  page.once("dialog", dialog => dialog.accept());
+  await action(page, "Undo last history change").click();
+  await expect.poll(async () => (await stored(page))[0].entries).toEqual(original.entries);
+  page.once("dialog", dialog => dialog.accept());
+  await coach(page).getByLabel("Restore backup").setInputFiles(path);
+  await expect.poll(async () => (await stored(page))[0].entries).toEqual(deleted.entries);
+});
+
+test("restore rejects rechecksummed historical times and orphaned exercise durations", async ({ page }) => {
+  await page.goto("./");
+  await action(page, "Track without a program").click();
+  await expect(action(page, "Start empty workout")).toBeVisible();
+  await page.goto("./#history");
+  const input = name => coach(page).getByLabel(name, { exact: true });
+  await coach(page).getByText("Add previous session", { exact: true }).click();
+  await input("Finished at").fill("2024-01-02T12:30");
+  await input("Elapsed time minutes").fill("25");
+  await coach(page).getByRole("combobox", { name: "Exercise to add", exact: true }).selectOption("squat");
+  await action(page, "Add exercise").click();
+  await input("Reps").fill("6");
+  await input("Load (lb)").fill("100");
+  await input("Exercise duration minutes").fill("10");
+  page.once("dialog", dialog => dialog.accept());
+  await action(page, "Save previous session").click();
+  await expect.poll(async () => (await stored(page))[0].entries.length).toBe(1);
+  await page.goto("./#settings");
+  const download = page.waitForEvent("download");
+  await action(page, "Export backup").click();
+  const before = await stored(page);
+  const backup = JSON.parse(await readFile(await (await download).path(), "utf8"));
+  expect(backup.athlete).toEqual(before[0]);
+  for (const edit of [
+    entry => { entry.activeMs = entry.elapsedMs + 1; },
+    entry => { entry.elapsedMs--; },
+    entry => { entry.utcOffsetMinutes = 841; },
+    entry => { entry.exerciseDurations.orphan = { amount: "30", unit: "s" }; },
+  ]) {
+    const copy = structuredClone(backup);
+    edit(copy.athlete.entries[0]);
+    copy.sha256 = createHash("sha256").update(JSON.stringify(copy.athlete)).digest("hex");
+    await input("Restore backup").setInputFiles({
+      name: "bad-history.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(copy)),
+    });
+    await expect(coach(page)).not.toHaveAttribute("inert", "");
+    await expect(coach(page).getByRole("alert")).toContainText("backup");
+    expect(await stored(page)).toEqual(before);
+  }
+});

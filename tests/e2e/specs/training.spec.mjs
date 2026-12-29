@@ -932,3 +932,67 @@ test("an assisted set carries editable assistance and effort without converting 
   expect(recorded.actualMetrics).toContainEqual({ code: "assistance", value: { amount: "15", unit: "lb" } });
   expect(recorded.actualMetrics.some(metric => metric.code === "load")).toBe(false);
 });
+
+test("removing a rotation workout preserves the visit and discards its targets", async ({ page }) => {
+  const { coach, click, workout } = await training(page, "Track without a program");
+  await page.goto("./#program");
+  await coach.getByText("Program library", { exact: true }).click();
+  await coach.getByLabel("Equipment kit").selectOption("travel");
+  await click("Preview rotation");
+  await click("Start rotation workout");
+  for (const exercise of (await workout()).exercises) {
+    for (const set of exercise.sets) await click("Record set");
+  }
+  await click("Finish workout");
+  await page.goto("./#history");
+  await coach.locator("summary").filter({ hasText: "Completed" }).click();
+  await expect(coach.getByText("Delete workout")).toHaveCount(0);
+  await page.goto("./#program");
+  await click("Complete scheduled visit");
+  const [before] = (await stored(page))[0].entries;
+  await page.goto("./#history");
+  await coach.locator("summary").filter({ hasText: "Completed" }).click();
+  page.once("dialog", dialog => dialog.accept());
+  await click("Delete workout");
+  await page.reload();
+  await expect(coach).toContainText("Your first finished session");
+  const [deleted] = (await stored(page))[0].entries;
+  expect(deleted.completion).toBeUndefined();
+  expect(deleted.rotation.superseded).toBe(true);
+  expect(deleted.rotation.next).toEqual(before.rotation.next);
+  await page.goto("./#program");
+  await expect(coach).toContainText("Next visit · 2");
+  await click("Preview rotation");
+  await expect(coach).toContainText("Visit 2 · " + before.rotation.nextRole);
+});
+
+test("structural history edits reproject a tracked session without replacing its plan", async ({ page }) => {
+  const { coach, click, workout } = await training(page);
+  await click("Generate workout");
+  await click("Accept & start");
+  for (const exercise of (await workout()).exercises) {
+    for (const set of exercise.sets) await click("Record set");
+  }
+  await click("Finish & review");
+  await click("Save workout");
+  const [before] = (await stored(page))[0].entries;
+  await page.goto("./#history");
+  await coach.locator("summary").filter({ hasText: "Completed" }).click();
+  await coach.getByText("Edit workout", { exact: true }).click();
+  const editor = coach.locator(".history-editor[open]");
+  await editor.getByRole("button", { name: "Remove set", exact: true }).first().click();
+  await editor.getByRole("button", { name: "Add set", exact: true }).last().click();
+  await editor.getByLabel("Reps", { exact: true }).last().fill("9");
+  await editor.getByLabel("Load (lb)", { exact: true }).last().fill("100");
+  page.once("dialog", dialog => dialog.accept());
+  await click("Save changes");
+  await page.reload();
+  const [after] = (await stored(page))[0].entries;
+  expect(after.tracked.revision).toBe(before.tracked.revision + 1);
+  expect(after.completion.completedAt).toEqual(before.completion.completedAt);
+  expect(after.completion.exercises[0].sets[0].id).toEqual(before.completion.exercises[0].sets[1].id);
+  expect(after.completion.exercises.at(-1).sets.at(-1).actualMetrics)
+    .toContainEqual({ code: "repetitions", value: { amount: "9", unit: "count" } });
+  expect(after.prescription).toEqual(before.prescription);
+  expect(after.tracked.prescription).toEqual(before.tracked.prescription);
+});

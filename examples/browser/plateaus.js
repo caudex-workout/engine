@@ -54,7 +54,7 @@ export function plateauRequests(athlete, engine) {
       revision = entry.rotation?.next.revision ?? entry.proposal.occurrence.afterRevision;
       if (!entry.completion) continue;
       adherence.numerator++;
-      for (const lift of entry.prescription.exercises) {
+      for (const lift of entry.prescription?.exercises ?? []) {
         const projected = representative(entry, lift);
         if (!projected) continue;
         const id = lift.exerciseId;

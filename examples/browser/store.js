@@ -2,7 +2,7 @@ import { acceptedLoads } from "./corrections.js";
 import { validateLibrary, validCustomProjection } from "./library.js";
 import { validateEquipment } from "./equipment.js";
 import { validateTemplates } from "./templates.js";
-import { resolveNextSession, validateProgram, proposeProgramAdvancement } from "@caudex-workout/engine";
+import { resolveNextSession, validateProgram, proposeProgramAdvancement, seconds } from "@caudex-workout/engine";
 import { IndexedDbPersistenceAdapter } from "@caudex-workout/persistence-indexeddb";
 
 const changed = "This athlete changed in another tab. Reload and check the latest workout before retrying.";
@@ -47,7 +47,7 @@ export async function openStore(checkRuntime) {
 
   // A new stamp on every write also rejects stale tabs after deletion and
   // restoration of a backup containing the same numeric revision.
-  async function commit(id, expected, next, replacing = false) {
+  async function commit(id, expected, next, recoveryKind) {
     if (next && !Number.isSafeInteger(next.revision)) throw new Error("Revision limit reached. Changes not saved.");
     let digest;
     try {
@@ -68,8 +68,12 @@ export async function openStore(checkRuntime) {
               throw new Error(changed);
             }
             if (next) {
-              if (replacing && current.result && !damaged.has(id)) {
-                recovery.put({ athlete: current.result, digest: seal.result }, id);
+              if (recoveryKind && current.result && !damaged.has(id)) {
+                // The key identifies the action without loading a second full journal on every render.
+                // Existing restore copies use the athlete ID alone.
+                const history = recoveryKind === "history";
+                recovery.delete(history ? id : [id, "history"]);
+                recovery.put({ athlete: current.result, digest: seal.result }, history ? [id, "history"] : id);
               }
               store.put(next);
               seals.put(digest, id);
@@ -77,6 +81,7 @@ export async function openStore(checkRuntime) {
               store.delete(id);
               seals.delete(id);
               recovery.delete(id);
+              recovery.delete([id, "history"]);
             }
           } catch (error) {
             failure = error;
@@ -104,13 +109,15 @@ export async function openStore(checkRuntime) {
       seal, serialized: JSON.stringify(row) });
   }
 
-  async function replace(data) {
+  async function replace(data, undo = false) {
     const previous = known.get(data.id);
     if (!confirm(previous
-      ? "Replace all local data for " + (previous.name || data.id) + " with this backup, including any current workout?"
+      ? "Replace all local data for " + (previous.name || data.id) +
+        (undo ? " with the previous journal? This replaces all intervening edits and any current workout."
+          : " with this backup, including any current workout?")
       : "Restore " + data.config.name + " as a local athlete?")) return;
     const revision = Number.isSafeInteger(previous?.revision) ? previous.revision + 1 : 1;
-    await commit(data.id, previous, { ...data, stamp: crypto.randomUUID(), revision }, true);
+    await commit(data.id, previous, { ...data, stamp: crypto.randomUUID(), revision }, "restore");
     return data.id;
   }
 
@@ -184,28 +191,32 @@ export async function openStore(checkRuntime) {
         valid.push(row);
         if (row.tracking) staged.set(row.id, row.tracking);
       }
-      this.backups = backups;
+      this.backups = new Map(backups.map(key => [Array.isArray(key) ? key[0] : key, key]));
       return valid;
     },
     async undo(id) {
-      const copy = await read(db.transaction("recovery").objectStore("recovery").get(id));
+      const copy = await read(db.transaction("recovery").objectStore("recovery").get(this.backups.get(id)));
       check(copy?.athlete.id === id && copy.digest === await checksum(copy.athlete));
       validateAthlete(copy.athlete);
       checkRuntime(copy.athlete);
-      return replace(copy.athlete);
+      return replace(copy.athlete, true);
     },
     async export(id) {
       const row = await read(db.transaction("athletes").objectStore("athletes").get(id));
       if (!row || JSON.stringify(row) !== known.get(id)?.serialized) throw new Error(changed);
       return row;
     },
-    async save(athlete) {
+    async save(athlete, { history = false } = {}) {
       const tracking = staged.get(athlete.id);
       if (athlete.workoutId && tracking?.workoutId !== athlete.workoutId) throw new Error(changed);
       const next = { ...athlete, revision: (athlete.revision ?? 0) + 1, stamp: crypto.randomUUID() };
       if (athlete.workoutId) next.tracking = tracking;
       else delete next.tracking;
-      await commit(athlete.id, known.has(athlete.id) ? athlete : undefined, next);
+      if (history) {
+        validateAthlete(next);
+        checkRuntime(next);
+      }
+      await commit(athlete.id, known.has(athlete.id) ? athlete : undefined, next, history ? "history" : undefined);
       validated.set(next.id, known.get(next.id).seal);
       athlete.stamp = next.stamp;
       if (!athlete.workoutId) staged.delete(athlete.id);
@@ -335,6 +346,39 @@ function checkTiming(workout, record) {
   }
 }
 
+function checkHistoryDetails(entry, workout) {
+  const { historical, membershipIds, elapsedMs, activeMs, exerciseDurations, utcOffsetMinutes } = entry;
+  if (historical !== undefined) {
+    check(historical === true && !entry.tracked && !entry.acceptedProgression && membershipIds &&
+      Date.parse(entry.recordedAt) >= Date.parse(entry.date) &&
+      entry.date === workout.completedAt && (elapsedMs !== undefined || workout.startedAt === entry.date) &&
+      (entry.manual ? !entry.intent : entry.intent && entry.advanced) &&
+      workout.exercises.some(exercise => exercise.sets.some(set => set.status !== "skipped")));
+  }
+  if (historical || utcOffsetMinutes !== undefined) {
+    check(Number.isInteger(utcOffsetMinutes) && Math.abs(utcOffsetMinutes) <= 840);
+  }
+  if (elapsedMs !== undefined) {
+    check(Number.isSafeInteger(elapsedMs) && elapsedMs >= 0 &&
+      elapsedMs === Date.parse(workout.completedAt) - Date.parse(workout.startedAt));
+  }
+  if (activeMs !== undefined) {
+    check(Number.isSafeInteger(activeMs) && activeMs >= 0 && activeMs <= elapsedMs);
+    if (entry.tracked) check(activeMs === entry.tracked.timing?.activeMs);
+  }
+  if (membershipIds === undefined && exerciseDurations === undefined) return;
+  check(Array.isArray(membershipIds) && membershipIds.length === workout.exercises.length &&
+    membershipIds.every((id, i) => typeof id === "string" && id &&
+      (!entry.tracked || entry.tracked.exercises[i].id === id)));
+  const ids = new Set(membershipIds);
+  check(ids.size === membershipIds.length);
+  check(exerciseDurations && typeof exerciseDurations === "object" && !Array.isArray(exerciseDurations));
+  for (const [id, duration] of Object.entries(exerciseDurations)) {
+    check(ids.has(id) && duration.unit === "s" && typeof duration.amount === "string" &&
+      duration.amount.length <= 38 && Number(seconds(duration.amount).amount) > 0);
+  }
+}
+
 function checkIndependentTargets(record) {
   for (const proposal of Object.values(record?.independent ?? {})) check(typeof proposal.reason === "string");
   for (const set of Object.values(record?.dynamic ?? {})) {
@@ -384,9 +428,17 @@ function validateAthlete(athlete) {
     if (entry.prescription) checkPrescription(entry.prescription);
     if (entry.rotation) {
       checkRotation(entry.rotation, customIds);
-      check(entry.manual && entry.completion && JSON.stringify(entry.prescription) === JSON.stringify(entry.rotation.prescription));
+      check(entry.manual && (entry.completion || entry.deleted) &&
+        JSON.stringify(entry.prescription) === JSON.stringify(entry.rotation.prescription));
     }
     const workout = entry.completion;
+    if (entry.deleted !== undefined) {
+      check(entry.deleted === true && entry.superseded && Number.isFinite(Date.parse(entry.deletedAt)) &&
+        !workout && !entry.tracked && !entry.acceptedProgression && !entry.volumeDecision &&
+        (entry.rotation ? entry.rotation.decision && entry.rotation.superseded
+          : !entry.manual && entry.advanced !== false && (entry.intent || entry.seeded)));
+      continue;
+    }
     if (!workout) {
       check(!entry.tracked && !entry.manual && !entry.acceptedProgression && entry.intent);
       continue;
@@ -394,6 +446,7 @@ function validateAthlete(athlete) {
     check(workout.id && !ids.has(workout.id) && Number.isFinite(Date.parse(workout.completedAt)));
     ids.add(workout.id);
     checkExercises(workout.exercises);
+    checkHistoryDetails(entry, workout);
     checkCatalog(entry.extras, workout.exercises, customIds);
     if (entry.tracked) {
       const tracked = entry.tracked;
@@ -512,15 +565,18 @@ export function dataControls(parent, store, athlete, run, render) {
   for (const key of store.damaged) {
     element("p", "Save a private copy for troubleshooting before replacing isolated data. This copy cannot be restored as a backup.");
     action("Download isolated record · " + key, () => download(key, true));
-    if (store.backups.includes(key)) action("Recover previous journal · " + key, async () => {
+    if (store.backups.has(key)) action("Recover previous journal · " + key, async () => {
       const id = await store.undo(key);
       if (id) await render(id);
     });
   }
-  if (athlete && store.backups.includes(athlete.id)) action("Undo last restore", async () => {
-    const id = await store.undo(athlete.id);
-    if (id) await render(id);
-  });
+  if (athlete && store.backups.has(athlete.id)) {
+    const history = Array.isArray(store.backups.get(athlete.id));
+    action(history ? "Undo last history change" : "Undo last restore", async () => {
+      const id = await store.undo(athlete.id);
+      if (id) await render(id);
+    });
+  }
   const label = element("label", "Restore backup");
   const file = document.createElement("input");
   file.type = "file";
