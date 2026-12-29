@@ -83,6 +83,7 @@ test("a first-party rotation uses the chosen kit and waits for explicit advancem
   const [saved] = await stored(page);
   const [entry] = saved.entries;
   expect(entry.rotation.decision).toBeUndefined();
+  expect(entry.rotation.selection.version).toBe(2);
   expect(entry.prescription.exercises.map(e => e.exerciseId)).toEqual(active.exercises.map(e => e.exerciseId));
   await page.goto("./#program");
   await expect(coach).toContainText("Proposed progression");

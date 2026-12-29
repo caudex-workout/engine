@@ -241,6 +241,13 @@ pub fn session(
         _ = b.add(.{
             .stage = .realized,
             .code = "planning.duration",
+            .reason = for (input.durations) |estimate| {
+                if (estimate.activity != null) {
+                    const utilization = s.plan.utilization(cap) orelse break null;
+                    if (s.realization) |r| break @tagName(r.binding);
+                    break @tagName(utilization.reason);
+                }
+            } else null,
             .policy = planner,
             .before = b.number(cap),
             .after = if (s.plan.metrics.estimated_duration_minutes) |m| b.number(m) else null,

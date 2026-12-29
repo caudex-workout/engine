@@ -868,7 +868,18 @@ pub const CompositionConstraints = struct {
     unknownDurationPolicy: enum { allow, reject } = .allow,
 };
 
-pub const CompositionDurationEstimate = struct { slotId: []const u8, exerciseId: []const u8, minutes: u16 };
+pub const CompositionDurationEstimate = struct {
+    slotId: []const u8,
+    exerciseId: []const u8,
+    minutes: ?u16 = null,
+    activity: ?struct {
+        sets: u16,
+        activeSeconds: u16,
+        restSeconds: u16,
+        setupSeconds: u16,
+        transitionSeconds: u16,
+    } = null,
+};
 
 pub const VolumePolicy = struct {
     id: []const u8 = "caudex.contribution-sets",
@@ -1043,6 +1054,7 @@ pub const CompositionIntentOrigin = struct {
 };
 
 pub const CompositionPlan = struct {
+    utilization: ?@import("planning/problem.zig").Utilization = null,
     problemFingerprint: []const u8,
     exercises: []const ExerciseRecommendation,
     omittedSlotIds: []const []const u8 = &.{},

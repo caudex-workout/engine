@@ -143,7 +143,10 @@ export type CompositionSelection =
 export interface CompositionSlot<TConfig = JsonValue> { id: string; presence?: CompositionSlotPresence; selection: CompositionSelection; progression: ProgressionAssignment<TConfig>; priorityTier?: number; beforeSlotIds?: string[]; afterSlotIds?: string[] }
 export interface CompositionIntent { definitionId: string; definitionVersion: number; definitionFingerprint: string; instanceId: string; occurrenceId: string; blockId: string; roleId: string; planningStateRevision: number; strategy?: "fixed" | "adaptive_hypertrophy"; slots: CompositionSlot[] }
 export interface CompositionConstraints { availableEquipmentIds?: string[]; requiredExerciseIds?: string[]; excludedExerciseIds?: string[]; excludedFamilyIds?: string[]; excludedMovementPatternIds?: string[]; excludedRestrictionTagIds?: string[]; excludedEquipmentIds?: string[]; minimumExercises?: number; maximumExercises?: number; availableMinutes?: number; hardMaximumMinutes?: number; targetDurationMinutes?: number; unknownDurationPolicy?: "allow" | "reject" }
-export interface CompositionDurationEstimate { slotId: string; exerciseId: string; minutes: number }
+export type CompositionDurationEstimate = { slotId: string; exerciseId: string } & (
+  | { minutes: number; activity?: never }
+  | { minutes?: never; activity: { sets: number; activeSeconds: number; restSeconds: number; setupSeconds: number; transitionSeconds: number } }
+);
 export interface SessionRankingPolicy { id: string; version: number; config: number }
 export interface CompositionRequest { ranker?: SessionRankingPolicy; schemaVersion?: 1; asOf: string; intent: CompositionIntent; catalog: Exercise[]; constraints?: CompositionConstraints; durationEstimates?: CompositionDurationEstimate[]; history?: { workouts?: CompletedWorkout[]; summaries?: JsonValue }; preferences?: ExercisePreference[]; musclePriorities?: MusclePriority[]; volumeState?: MuscleVolumeState; volumePolicy?: VolumeCreditPolicy; candidateLimitPerSlot?: number; beamWidth?: number }
 export interface CompositionScore { program: number; training: number; preference: number }
@@ -152,7 +155,8 @@ export interface CompositionSelectionMetadata { slotId: string; exerciseId: stri
 export interface CompositionOmission { slotId: string; reason: "optimizer_tradeoff" | "no_eligible_candidate" }
 export interface CompositionDecisionReason { code: string; subjectKind: "session" | "slot" | "exercise" | "selection"; slotId?: string; exerciseId?: string; contribution: CompositionScore }
 export interface CompositionIntentOrigin { definitionId: string; definitionVersion: number; definitionFingerprint: string; instanceId: string; occurrenceId: string; blockId: string; roleId: string; planningStateRevision: number; strategy: "fixed" | "adaptive_hypertrophy" }
-export interface CompositionPlan { problemFingerprint: string; exercises: SessionRecommendation["exercises"]; omittedSlotIds?: string[]; estimatedDurationMinutes?: number; requiredSlotCount: number; targetSlotCount: number; optionalSlotCount: number; composedSlotCount: number; omittedOptionalSlotCount: number; selectionMetadata?: CompositionSelectionMetadata[]; omittedReasons?: CompositionOmission[]; decisionReasons?: CompositionDecisionReason[]; intentOrigin: CompositionIntentOrigin }
+export interface CompositionPlan {
+  utilization?: { remainingMinutes: number; reason: "program_complete" | "eligibility" | "assignment_tradeoff" | "mixed_constraints" }; problemFingerprint: string; exercises: SessionRecommendation["exercises"]; omittedSlotIds?: string[]; estimatedDurationMinutes?: number; requiredSlotCount: number; targetSlotCount: number; optionalSlotCount: number; composedSlotCount: number; omittedOptionalSlotCount: number; selectionMetadata?: CompositionSelectionMetadata[]; omittedReasons?: CompositionOmission[]; decisionReasons?: CompositionDecisionReason[]; intentOrigin: CompositionIntentOrigin }
 export interface CompositionMetadata { ranker?: SessionRankingPolicy; engineVersion: string; schemaVersion: number; composer: ResolvedComponent; inputFingerprint: string; resultFingerprint: string }
 export interface CompositionSuccess { plan: CompositionPlan; recommendation: SessionRecommendation; explanations?: Explanation[]; metadata: CompositionMetadata }
 export type CompositionResult =

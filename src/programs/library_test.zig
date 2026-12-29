@@ -53,6 +53,11 @@ fn compose(arena: *Arena, prepared: library.Prepared) !workflow.Session {
 }
 
 test "every listed preset and supported equipment variant completes a rotation" {
+    try verifyRotations(1);
+    try verifyRotations(2);
+}
+
+fn verifyRotations(version: u32) !void {
     var root = Arena.init(t.allocator);
     defer root.deinit();
     const entries = (try library.execute(root.allocator(), .list)).entries;
@@ -66,13 +71,14 @@ test "every listed preset and supported equipment variant completes a rotation" 
             defer arena.deinit();
             const selection = library.Selection{
                 .id = entry.id,
-                .version = entry.version,
+                .version = version,
                 .equipment = equipment,
             };
             const selected = (try library.execute(arena.allocator(), .{ .select = selection })).selected;
             try t.expectEqual(entry.id, selected.id);
+            try t.expectEqual(version, selected.version);
             var saved = try instantiate(&arena, try example(&arena, selection));
-            try t.expectEqual(entry.version, saved.program.version);
+            try t.expectEqual(version, saved.program.version);
             try t.expectEqual(entry.rotation_length, saved.program.blocks[0].roles.len);
             try t.expectEqual(0, saved.state.revision);
             for (0..entry.rotation_length) |cursor| {
@@ -137,9 +143,15 @@ test "library reports the specific prerequisite that prevented instantiation" {
 }
 
 test "specialization keeps the same primary lift through its scheduled deload" {
+    try verifyDeload(1);
+    try verifyDeload(2);
+}
+
+fn verifyDeload(version: u32) !void {
     var arena = Arena.init(t.allocator);
     defer arena.deinit();
-    var saved = try instantiate(&arena, try example(&arena, .{ .id = .hypertrophy_specialization }));
+    var saved = try instantiate(&arena, try example(&arena, .{ .id = .hypertrophy_specialization, .version = version }));
+    var normal_minutes: u32 = 0;
     const block = saved.program.blocks[0];
     try t.expectEqual(3, block.mesocycle.?.scheduled_at.?);
     const primary = block.roles[0].items[0];
@@ -153,6 +165,9 @@ test "specialization keeps the same primary lift through its scheduled deload" {
             const phase = session.plan.origin.phase orelse return error.TestExpectedNonNull;
             try t.expectEqual(deload, phase.phase == .deload);
             if (deload) try t.expectEqual(.scheduled, phase.source);
+            if (i == 0) normal_minutes = session.plan.metrics.estimated_duration_minutes.?;
+            if (deload and version == 2)
+                try t.expect(session.plan.metrics.estimated_duration_minutes.? < normal_minutes);
             for (session.plan.slots, session.prescription.exercises) |slot, exercise| {
                 if (!slot.slot_id.eql(primary.id)) continue;
                 try t.expectEqualStrings(primary.selection.fixed.bytes, exercise.exerciseId);
@@ -253,11 +268,17 @@ test "invalid typed input and modified snapshot policy cannot masquerade as a re
 }
 
 test "feedback preset uses host-accepted volume without changing its stored target" {
+    try verifyFeedback(1);
+    try verifyFeedback(2);
+}
+
+fn verifyFeedback(version: u32) !void {
     var arena = Arena.init(t.allocator);
     defer arena.deinit();
-    const saved = try instantiate(&arena, try example(&arena, .{ .id = .adaptive_hypertrophy }));
+    const saved = try instantiate(&arena, try example(&arena, .{ .id = .adaptive_hypertrophy, .version = version }));
     var prepared = try prepare(&arena, saved, &.{});
-    const baseline = (try compose(&arena, prepared)).realization orelse return error.TestExpectedNonNull;
+    const before = try compose(&arena, prepared);
+    const baseline = before.realization orelse return error.TestExpectedNonNull;
     const original = prepared.compose.snapshot.targets[0];
     const delta = @import("../volume.zig").units_per_set;
     var target = original;
@@ -278,8 +299,41 @@ test "feedback preset uses host-accepted volume without changing its stored targ
         .effective_window = 0,
         .expires_after_window = null,
     }};
-    const adjusted = (try compose(&arena, prepared)).realization orelse return error.TestExpectedNonNull;
+    const after = try compose(&arena, prepared);
+    const adjusted = after.realization orelse return error.TestExpectedNonNull;
+    try t.expectEqual(@as(u32, if (version == 1) 2 else 3), after.plan.metrics.estimated_duration_minutes.? - before.plan.metrics.estimated_duration_minutes.?);
     try t.expectEqual(baseline.actual_sets + 1, adjusted.actual_sets);
     const replay = try prepare(&arena, saved, &.{});
     try t.expectEqual(original.preferred_minimum, replay.compose.snapshot.targets[0].preferred_minimum);
+}
+
+test "v2 timing admits required work and the accessory at their respective thresholds" {
+    var arena = Arena.init(t.allocator);
+    defer arena.deinit();
+    var request = try example(&arena, .{ .id = .full_body_2, .version = 2 });
+    request.minutes = 26;
+    const missing = (try library.execute(arena.allocator(), .{ .instantiate = request })).missing;
+    try t.expectEqual(.minutes, missing.code);
+    try t.expectEqual(27, missing.minimum.?);
+    for ([_]u16{ 27, 28, 32, 33, 34, 45, 60 }) |minutes| {
+        request.minutes = minutes;
+        const saved = try instantiate(&arena, request);
+        const prepared = try prepare(&arena, saved, &.{});
+        const session = try compose(&arena, prepared);
+        const fits = minutes >= 33;
+        try t.expectEqual(@as(usize, if (fits) 4 else 3), session.prescription.exercises.len);
+        try t.expectEqual(@as(u32, if (fits) 33 else 27), session.plan.metrics.estimated_duration_minutes.?);
+        try t.expectEqualDeep(prepared.compose.durations, (try prepare(&arena, saved, &.{})).compose.durations);
+    }
+    request.accessory = .{
+        .role_id = try training.Id.parse("squat-day"),
+        .exercise_id = try training.Id.parse("barbell-lunge"),
+    };
+    const lunges = try compose(&arena, try prepare(&arena, try instantiate(&arena, request), &.{}));
+    try t.expectEqual(34, lunges.plan.metrics.estimated_duration_minutes.?);
+    request.accessory = null;
+    request.selection.equipment = .travel;
+    request.available_equipment_ids = &.{};
+    const travel = try compose(&arena, try prepare(&arena, try instantiate(&arena, request), &.{}));
+    try t.expect(travel.plan.metrics.estimated_duration_minutes.? < 33);
 }

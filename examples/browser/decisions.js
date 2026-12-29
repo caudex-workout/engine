@@ -47,7 +47,9 @@ export function explainPrescription(parent, exercise, athlete, { add, metrics, d
   const { context, realization } = athlete.preview;
   const top = exerciseId === "bench" && athlete.config.method !== "double";
   const reason = context.intent.phase === "deload" ? "Scheduled deload · two bench sets reduce work after the build."
-    : realization && exerciseId !== "bench" ? "Optional chest work selected within today’s time, equipment and volume limits."
+    : realization && ["fly", "db-fly"].includes(exerciseId) ? "Optional chest work selected within today’s time, equipment and volume limits."
+    : exerciseId !== "bench" && !context.intent.program.exercises.some(e => e.exerciseId === exerciseId)
+      ? "Optional support work fits after the main lifts."
     : "Required by the " + context.intent.roleId + " session.";
   add(parent, "p", reason + (top ? " Rate the hardest set out of 10, then use lighter backoff sets."
     : " Build reps at the same load before increasing weight."));

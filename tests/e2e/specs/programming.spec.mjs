@@ -58,5 +58,9 @@ for (const [stimulus, action, minutes, decision, reason, sets, requested, bindin
         binding, original_sets: 3, actual_sets: sets,
         requested_credit: requested * 1_000_000, achieved_credit: (sets + 3) * 1_000_000,
       });
+      // This developer fixture deliberately supplies legacy minute estimates.
+      // The athlete journal can opt into activity timing without repricing it.
+      expect(session.plan.metrics.estimated_duration_minutes).toBe(20 + 4 * sets);
+      expect(session.prescription.exercises.find(e => e.exerciseId === "fly").sets).toHaveLength(sets);
     });
 }

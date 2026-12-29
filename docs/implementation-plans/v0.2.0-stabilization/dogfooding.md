@@ -4,10 +4,9 @@
 
 Make the offline PWA reliable enough to be someone's only everyday workout
 tracker. Keep decisions reproducible from explicit inputs and explainable
-across hosts. **W01 complete at `4a08ef6` on 2026-12-28. W02–W15 pending.**
-This is an investigation baseline. No remediation shipped or started here.
-Next, run **W02** against the three 45-minute cases below. Agree on the
-utilization objective and estimate components before changing prescriptions.
+across hosts. **W01 complete at `4a08ef6`. W02 implemented and verified locally
+on 2026-12-28. Next is W03, exercise domain model and custom authoring.**
+W03–W15 remain open. Preserve the original probes below for W15.
 
 Use this sequence for dogfooding. Reuse the [stabilization roadmap](roadmap.md)
 for contracts and gates, [implementation notes](implementation.md) for prior
@@ -107,8 +106,7 @@ fresh pages at 360 × 720. Repeat with the accessible selectors in
 
 ## Sequential work and acceptance register
 
-Each heading owns its entries. **Every DF remains open for remediation or
-usability validation.** Findings below are source inspections unless measured
+Each heading owns its entries. **DF02 is resolved locally. All other IDs remain open.** Findings below are source inspections unless measured
 above or explicitly exercised by a named test. Spec names abbreviate
 `tests/e2e/specs/<name>.spec.mjs`. They identify existing adjacent coverage,
 not proof of the new checks after the arrow. Browser paths are relative to
@@ -126,27 +124,69 @@ or block that work explicitly. Do not simulate missing rules in JavaScript.
 
 ### W02 — Prescription quality and session utilization
 
-- **DF02 · confirmed shape, policy gap.** See probe 1. `athlete.js` cycle and
-  generation give lower two required 15-minute slots and full body three,
-  three sets apiece. `adaptive.json` and `volume-coach.js` budget bench at
-  20 minutes and one optional fly choice at 12, with adaptive accessory
-  bounds of 2–5 sets at four minutes each and a chest volume objective.
-  `src/session_composer.zig` constrains authored work. More minutes create
-  neither slots nor a reason to exceed volume. Library rotations separately
-  use finite recipes in `src/programs/library.zig` (`makeItem`, `prepare`),
-  12 minutes primary and eight for other slots. The header shows the limit.
-  → Decide how to balance desired volume, rest, transitions and spare time.
-  Show estimated use and why work stopped. Offer appropriate eligible work
-  when justified. Test below/at/above slot thresholds, 45 vs 60, exclusions,
-  no equipment, deload and repeatability in `athlete`, `programming`,
-  `src/programs/library_test.zig` and [composition](../../session-composition.md)
-  fixtures. Never infer actual duration from estimates.
+**DF02 · resolved locally on 2026-12-28.** Probe 1 reproduced the
+underfilled split and full-body roles. Fixed roles priced each lift at 15
+minutes and passed every authored slot back to recommendation regardless of
+selection. Upper days shared a chest-only target. Bench cost 20 minutes and
+fly work cost four per set. Library v1 used 12/8 minutes. More time alone
+could neither select missing movement patterns nor justify more chest sets.
+The old heading reported the budget alone.
 
-Before changing selection, settle W03 requirement semantics and W11 inventory
-identity for any new candidates. Define transient budget versus plan identity
-with W05. If richer duration inputs are needed, define W06 units here first.
-Keep the [roadmap §4](roadmap.md#4-expand-training-and-programming-after-the-invariants-are-stable)
-program configuration and catalog work as the shared scope.
+The objective is to preserve required work, realize the accepted muscle share
+within caps and recovery limits, then admit complementary work in program
+priority order. Stop when the role is complete. With default rest and full
+equipment, the packaged first visits now give the following estimates.
+
+| Guided program | Work at 45 minutes | Estimated minutes | At 60 minutes |
+| --- | --- | ---: | --- |
+| Adaptive chest | Bench 3, dumbbell fly 3 | 21 | Same volume target |
+| Upper / lower | Bench 3, dumbbell fly 3, row 2, shoulder press 2 | 34 | Same completed role |
+| Full body A | Squat 3, bench 3, row 3, Romanian deadlift 2 | 44 | Same completed role |
+
+For the focused block, six chest sets satisfy the initial share. Extra time
+does not authorize a higher target. Accepted history can change that share.
+Split lower can add calf raises and lunges. Full body B can add squats.
+Low readiness and novice status withhold support. The two-set deload stays
+short. Support uses its own exercise lanes, sharing accepted progression
+when that exercise becomes required. Fly substitutions and volume evidence
+remain chest-specific.
+
+Implementation references are [composition and diagnostics](../../session-composition.md),
+[library v2](../../contracts/program-library.md), `src/duration.zig`,
+`src/session_composer.zig`, `athlete.js`, `volume-coach.js` and `rotations.js`.
+The host authors finite slots and per-lift assumptions. Zig charges setup,
+ramp-up, execution, between-set rest and incoming transitions, reprices
+volume trials, and returns omissions and unused-time reasons. The preview
+shows the original estimate and limiting reason. A shorter eligible plan
+is distinct from infeasible required work.
+
+- **W03/W11 prerequisite.** Reuse stable exercise IDs and explicit equipment
+  requirements. Every listed requirement must be available in today's
+  inventory. Alternative implements remain separate candidates. New guided
+  support uses only single-implement definitions. No inference from a name,
+  kit label or custom category, and no new persisted exercise shape.
+- **W05/W06 boundary.** Today's guided minutes are transient. New library
+  rotations opt into definition v2. Existing rotations keep their version
+  and frozen time identity. Integer seconds are planning inputs, rounded up
+  per slot to minutes. Never write these estimates as performed duration.
+- **Regression.** The old previews lacked estimates, support and omission
+  explanations. `tests/e2e/specs/athlete.spec.mjs` checks all three probes,
+  repeat generation, 44-minute inclusion ±1, 150-second rest, unavailable
+  dumbbells, exclusions, readiness, novice, progression and deload.
+  `journal`, `programming` and `training` cover lower, seeded evidence, legacy
+  timings and rotation replay. Zig composer tests cover 29/30/31 minutes,
+  indirect caps and fatigue. `src/programs/library_test.zig` covers both
+  versions, no equipment, unilateral cost and 27/33-minute boundaries.
+  `tests/typescript_loader_test.ts` compares public aliases and stop reasons.
+  `node tests/e2e/run.mjs local` passed 76/76 packaged Chromium tests.
+  After clearing stale local build outputs for disk space,
+  `zig build check --cache-dir .zig-cache/w02-verify --summary all`
+  passed 133/133 steps and 492/492 tests.
+- **Limits.** Assumptions are uncalibrated. No elapsed-time measurement,
+  post-edit recalculation, general custom timing editor or automatic search
+  outside the authored role. Library timing uses program rest assumptions.
+  W15 still needs device validation. W03 owns richer requirements, muscle
+  attribution and custom authoring.
 
 ### W03 — Exercise domain model and custom exercise authoring
 

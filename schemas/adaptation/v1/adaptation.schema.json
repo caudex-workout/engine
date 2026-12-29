@@ -4175,6 +4175,56 @@
       "required": [],
       "additionalProperties": false
     },
+    "AdaptiveDurationWorkTiming": {
+      "type": "object",
+      "properties": {
+        "active_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "rest_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "setup_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "transition_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "active_seconds",
+        "rest_seconds",
+        "setup_seconds",
+        "transition_seconds"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveDurationActivityEstimate": {
+      "type": "object",
+      "properties": {
+        "sets": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "timing": {
+          "$ref": "#/$defs/AdaptiveDurationWorkTiming"
+        }
+      },
+      "required": [
+        "sets",
+        "timing"
+      ],
+      "additionalProperties": false
+    },
     "AdaptiveProgramsHypertrophyCandidateDurationEstimate": {
       "type": "object",
       "properties": {
@@ -4188,6 +4238,16 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 65535
+        },
+        "activity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveDurationActivityEstimate"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

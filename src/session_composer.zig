@@ -785,6 +785,11 @@ const Trials = struct {
         for (self.session_policy.duration_estimates, 0..) |estimate, i| {
             self.estimates[i] = estimate;
             if (!estimate.slot_id.eql(budget.slot_id)) continue;
+            if (self.estimates[i].activity) |*activity| {
+                if (activity.sets != self.original) return error.InvalidBudgetDuration;
+                activity.sets = count;
+                continue;
+            }
             const delta = @as(i32, count) - self.original;
             const minutes = @as(i32, estimate.minutes) + delta * budget.minutes_per_set;
             if (minutes <= 0 or minutes > std.math.maxInt(u16)) return error.InvalidBudgetDuration;
@@ -843,7 +848,16 @@ fn explainLimit(allocator: std.mem.Allocator, session: *OwnedSession, context: p
     } else {
         const limit = @min(context.constraints.hard_maximum_minutes orelse std.math.maxInt(u16), policy.hard_maximum_minutes orelse std.math.maxInt(u16));
         if (session.plan.metrics.estimated_duration_minutes) |minutes| {
-            if ((policy.hard_maximum_minutes != null or context.constraints.hard_maximum_minutes != null) and minutes + budget.minutes_per_set > limit) {
+            var increment = budget.minutes_per_set;
+            for (session.plan.slots) |slot| {
+                if (!slot.slot_id.eql(budget.slot_id)) continue;
+                for (policy.duration_estimates) |estimate| {
+                    if (!estimate.slot_id.eql(slot.slot_id) or !estimate.exercise_id.eql(slot.exercise_id)) continue;
+                    const timing = (estimate.activity orelse continue).timing;
+                    increment = try timing.minutes(result.actual_sets + 1) - try timing.minutes(result.actual_sets);
+                }
+            }
+            if ((policy.hard_maximum_minutes != null or context.constraints.hard_maximum_minutes != null) and minutes + increment > limit) {
                 result.binding = .time_limit;
                 return;
             }
@@ -1175,6 +1189,7 @@ test "composer realizes mixed prescriptions under time, indirect caps and tempor
         sets: u8,
         binding: Binding,
         fatigued: bool = false,
+        timed: bool = false,
         exposures: u16 = 1,
     };
     for ([_]Case{
@@ -1186,6 +1201,10 @@ test "composer realizes mixed prescriptions under time, indirect caps and tempor
         .{ .sets = 3, .cap = 2_500_000, .binding = .hard_cap },
         .{ .sets = 3, .minutes = 30, .binding = .time_limit },
         .{ .sets = 2, .fatigued = true, .binding = .recovery_limit },
+        .{ .sets = 3, .timed = true, .minutes = 29, .binding = .time_limit },
+        .{ .sets = 4, .timed = true, .minutes = 30, .binding = .exact },
+        .{ .sets = 4, .timed = true, .minutes = 31, .binding = .exact },
+        .{ .sets = 2, .timed = true, .minutes = 60, .fatigued = true, .binding = .recovery_limit },
     }) |case| {
         const source = volume.TargetSource{ .kind = .program_strategy, .id = intent.definition_id };
         const targets = [_]volume.Target{
@@ -1207,7 +1226,20 @@ test "composer realizes mixed prescriptions under time, indirect caps and tempor
         }
         const policy = hypertrophy.SessionPolicy{ .volume_targets = &targets, .hard_maximum_minutes = case.minutes, .duration_estimates = &.{
             .{ .slot_id = slots[0].id, .exercise_id = bench.id, .minutes = 20 },
-            .{ .slot_id = slots[1].id, .exercise_id = press.id, .minutes = 10 },
+            .{
+                .slot_id = slots[1].id,
+                .exercise_id = press.id,
+                .minutes = if (case.timed) 0 else 10,
+                .activity = if (case.timed) .{
+                    .sets = 3,
+                    .timing = .{
+                        .active_seconds = 45,
+                        .rest_seconds = 90,
+                        .setup_seconds = 60,
+                        .transition_seconds = 60,
+                    },
+                } else null,
+            },
         } };
         var result = try composeWithEvidence(allocator, intent, context, policy, .{}, .{}, .{
             .current_volume = current.state,
@@ -1231,6 +1263,15 @@ test "composer realizes mixed prescriptions under time, indirect caps and tempor
             try std.testing.expect(realized.achieved_credit < realized.requested_credit);
         }
         try std.testing.expectEqual(case.sets, realized.actual_sets);
+        if (case.timed) {
+            const expected: u32 = switch (case.sets) {
+                2 => 25,
+                3 => 28,
+                4 => 30,
+                else => unreachable,
+            };
+            try std.testing.expectEqual(expected, session.plan.metrics.estimated_duration_minutes.?);
+        }
         try std.testing.expectEqual((@as(u64, case.sets) + 2) * volume.units_per_set, realized.achieved_credit);
         try std.testing.expectEqual(case.goal * volume.units_per_set / case.exposures, realized.requested_credit);
         try std.testing.expectEqual(case.exposures > 1, realized.can_defer);

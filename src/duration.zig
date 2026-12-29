@@ -366,3 +366,39 @@ pub const Timeline = struct {
         return start - arrival;
     }
 };
+
+/// Charge an incoming transition only when the slot needs one. Round once
+/// per candidate so summing whole-minute solver costs never understates work.
+pub const WorkTiming = struct {
+    active_seconds: u16,
+    rest_seconds: u16,
+    setup_seconds: u16,
+    transition_seconds: u16,
+
+    pub fn minutes(self: WorkTiming, count: u16) error{ InvalidWork, Overflow }!u16 {
+        if (count == 0 or self.active_seconds == 0) return error.InvalidWork;
+        const sets: u64 = count;
+        const seconds = sets * self.active_seconds + (sets - 1) * self.rest_seconds +
+            self.setup_seconds + self.transition_seconds;
+        return std.math.cast(u16, (seconds + 59) / 60) orelse error.Overflow;
+    }
+};
+
+pub const ActivityEstimate = struct {
+    sets: u16,
+    timing: WorkTiming,
+
+    pub fn minutes(self: ActivityEstimate) !u16 {
+        return self.timing.minutes(self.sets);
+    }
+};
+
+test "candidate timing counts between-set rests, setup and incoming transition once" {
+    var timing = WorkTiming{ .active_seconds = 60, .rest_seconds = 90, .setup_seconds = 120, .transition_seconds = 60 };
+    try std.testing.expectEqual(4, try timing.minutes(1));
+    try std.testing.expectEqual(9, try timing.minutes(3));
+    timing.active_seconds += 1;
+    try std.testing.expectEqual(10, try timing.minutes(3));
+    try std.testing.expectError(error.InvalidWork, timing.minutes(0));
+    try std.testing.expectError(error.Overflow, timing.minutes(65535));
+}

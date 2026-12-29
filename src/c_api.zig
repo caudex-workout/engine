@@ -641,11 +641,23 @@ fn executeComposeSession(runtime: *Runtime, input: []const u8, out: *OwnedBuffer
             constraints.hardMaximumMinutes,
         .unknown_duration_policy = @enumFromInt(@intFromEnum(constraints.unknownDurationPolicy)),
     };
+    if (source.durationEstimates.len > planning.solver.max_duration_estimates) return error.InvalidRequest;
+    var timed = false;
     const estimates = allocator.alloc(planning_model.DurationEstimate, source.durationEstimates.len) catch return error.OutOfMemory;
     for (source.durationEstimates, estimates) |input_estimate, *estimate| estimate.* = .{
         .slot_id = primitives.Id.parse(input_estimate.slotId) catch return error.InvalidRequest,
         .exercise_id = primitives.Id.parse(input_estimate.exerciseId) catch return error.InvalidRequest,
-        .minutes = input_estimate.minutes,
+        .minutes = if (input_estimate.activity) |work| blk: {
+            if (input_estimate.minutes != null) return error.InvalidRequest;
+            timed = true;
+            const timing = caudex.duration.WorkTiming{
+                .active_seconds = work.activeSeconds,
+                .rest_seconds = work.restSeconds,
+                .setup_seconds = work.setupSeconds,
+                .transition_seconds = work.transitionSeconds,
+            };
+            break :blk timing.minutes(work.sets) catch return error.InvalidRequest;
+        } else input_estimate.minutes orelse return error.InvalidRequest,
     };
     const intent_domain = program_intent.PlannedSessionIntent{
         .definition_id = primitives.Id.parse(intent.definitionId) catch return error.InvalidRequest,
@@ -829,6 +841,7 @@ fn executeComposeSession(runtime: *Runtime, input: []const u8, out: *OwnedBuffer
                 .strategy = @enumFromInt(@intFromEnum(source_origin.strategy)),
             };
             const plan = canonical.CompositionPlan{
+                .utilization = if (timed) session.plan.utilization(planning_constraints.hard_maximum_minutes) else null,
                 .problemFingerprint = session.plan.problem_fingerprint,
                 .exercises = session.prescription.recommendation.exercises,
                 .omittedSlotIds = omitted,

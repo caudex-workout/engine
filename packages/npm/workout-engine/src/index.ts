@@ -402,7 +402,10 @@ export interface CompositionConstraints {
   targetDurationMinutes?: number;
   unknownDurationPolicy?: "allow" | "reject";
 }
-export interface CompositionDurationEstimate { slotId: string; exerciseId: string; minutes: number }
+export type CompositionDurationEstimate = { slotId: string; exerciseId: string } & (
+  | { minutes: number; activity?: never }
+  | { minutes?: never; activity: { sets: number; activeSeconds: number; restSeconds: number; setupSeconds: number; transitionSeconds: number } }
+);
 export interface SessionRankingPolicy { id: string; version: number; config: number }
 export interface CompositionRequest {
   ranker?: SessionRankingPolicy;
@@ -427,6 +430,7 @@ export interface CompositionOmission { slotId: string; reason: "optimizer_tradeo
 export interface CompositionDecisionReason { code: string; subjectKind: "session" | "slot" | "exercise" | "selection"; slotId?: string; exerciseId?: string; contribution: CompositionScore }
 export interface CompositionIntentOrigin { definitionId: string; definitionVersion: number; definitionFingerprint: string; instanceId: string; occurrenceId: string; blockId: string; roleId: string; planningStateRevision: number; strategy: "fixed" | "adaptive_hypertrophy" }
 export interface CompositionPlan {
+  utilization?: { remainingMinutes: number; reason: "program_complete" | "eligibility" | "assignment_tradeoff" | "mixed_constraints" };
   problemFingerprint: string;
   exercises: SessionRecommendation["exercises"];
   omittedSlotIds?: string[];

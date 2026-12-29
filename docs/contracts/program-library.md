@@ -1,4 +1,4 @@
-# First-party program library v1
+# First-party program library
 
 Use `caudex.programs.library.execute(arena.allocator(), request)` in Zig.
 C and WASM callers use the existing `adaptVolume` operation with the
@@ -26,6 +26,13 @@ frequency, rotation length, default minutes and permitted overrides.
 | `novice_linear` | 3 | 2 | Alternate two sessions across week boundaries |
 | `intermediate_strength_hypertrophy` | 4 | 4 | Heavy primaries and higher-rep assistance |
 | `powerlifting` | 3 | 3 | Fixed squat, bench press and deadlift practice |
+
+Discovery lists the original v1 recipes. To opt into activity-based time
+estimates, explicitly pass `"version":2` in the **selection**, for example
+`{"example":{"id":"full_body_2","version":2,"equipment":"barbell"}}`
+inside the same `program_library` operation. The envelope stays at version 1.
+This creates a distinct definition and fingerprint. Start a new instance to
+switch timing policies. Existing v1 snapshots retain their costs and behavior.
 
 Every selection accepts a version (default 1) and an equipment profile
 (default `barbell`). The barbell kit requires a barbell, plates, rack and
@@ -89,10 +96,29 @@ if (result != .session) return error.CompositionFailed;
 To replace the accessory on the first barbell full-body day, supply
 `"accessory":{"role_id":{"bytes":"squat-day"},"exercise_id":{"bytes":"barbell-calf-raise"}}`
 at instantiation. The exercise must exist in the selected catalog and cannot
-duplicate required work. Each role has one optional accessory. The hard
+duplicate required work. Each role has one optional accessory. The v1 hard
 `minutes` budget charges 12 minutes for the primary and 8 for each other
 slot before volume adjustments. A 28-minute full-body session drops the
 accessory. A budget below the required work returns the minimum.
+
+Version 2 keeps the same finite roles, progression and set targets. Prepared
+candidates carry `activity` with `minutes: 0` so composition can recalculate
+time when the set budget changes. Read the estimate from the composed plan.
+The policy charges
+three seconds per rep (six for lunges and single-leg calf raises), 180 seconds
+between sets at five reps or fewer, otherwise 150 for the primary, 105 for
+support and 75 for the accessory. Setup costs 30 seconds unloaded, 120 with
+a barbell and 60 otherwise. Loaded primary work includes another 180 seconds
+for warm-up. Each subsequent exercise adds a 60-second transition. Round up
+each slot to whole minutes after summing its costs. Scheduled set ceilings
+reduce the estimate. Feedback adjustments change it by three minutes per
+primary set. These are planning assumptions based on configured targets,
+not measured times or predictions of individual rep speed.
+
+Instantiation requires enough minutes for the most expensive required role
+in a normal rotation. For example, v2 barbell `full_body_2` requires 27 minutes
+and includes the first accessory at 33. At 45 or 60 minutes that day still
+ends after the four authored lifts. No extra volume is authorized by spare time.
 
 Rolling selection uses the shared recovery model with prior workouts and
 current observations. Unknown readiness scores 500,000 out of 1,000,000.
@@ -109,7 +135,7 @@ in `compose.prior_history` so each contributes once. The host decides
 whether to retain proposed adjustments.
 
 Persist the full snapshot and replay with the same state, history, timestamp
-and evidence. Preparation reads the frozen v1 definition and exercise facts
+and evidence. Preparation reads the frozen definition and exercise facts
 without consulting current catalog defaults. Its fingerprint covers program
 configuration, exercise facts, equipment, focus, time and selection behavior.
 History and accepted state can evolve separately. Instantiate a new snapshot

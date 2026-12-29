@@ -42,6 +42,7 @@ pub const CandidateDurationEstimate = struct {
     slot_id: primitives.Id,
     exercise_id: primitives.Id,
     minutes: u16,
+    activity: ?@import("../duration.zig").ActivityEstimate = null,
 };
 
 /// Explicit facts the host knows at planning time.  `available_equipment_ids`

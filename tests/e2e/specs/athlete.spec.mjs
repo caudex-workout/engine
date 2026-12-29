@@ -78,7 +78,7 @@ test("full body sessions advance through distinct engine roles and preserve shar
   await click("Generate workout");
   const [initial] = await stored(page);
   const lifts = initial.preview.result.recommendation.exercises;
-  expect(lifts.map(l => l.exerciseId)).toEqual(["squat", "bench", "row"]);
+  expect(lifts.map(l => l.exerciseId)).toEqual(["squat", "bench", "row", "hinge"]);
   await click("Accept & start");
   for (const lift of lifts) for (const set of lift.sets) await click("Record set");
   await click("Finish & review");
@@ -92,10 +92,86 @@ test("full body sessions advance through distinct engine roles and preserve shar
   await click("Generate workout");
   const [next] = await stored(page);
   expect(next.entries[0].corrections[0].text).toBe("Last row was 7 reps");
-  expect(next.preview.result.recommendation.exercises.map(l => l.exerciseId)).toEqual(["hinge", "press", "row"]);
+  expect(next.preview.result.recommendation.exercises.map(l => l.exerciseId)).toEqual(["hinge", "press", "row", "squat"]);
   const request = next.log.findLast(e => e.operation === "recommendProgram").input;
   expect(request.program.exercises[2].progression.state).toEqual(next.lanes.row);
   expect(next.lanes.row).toBeTruthy();
+  expect(next.lanes.hinge).toBeTruthy();
+  expect(request.program.exercises[0].progression.state).toEqual(next.lanes.hinge);
+});
+
+for (const program of ["upper", "split", "full-body"]) {
+  test(`guided ${program} uses today's budget without advancing or padding the program`, async ({ page }) => {
+    await page.goto("./");
+    const root = page.locator("#coach");
+    async function click(name) {
+      await root.getByRole("button", { name, exact: true }).click();
+      await expect(root).not.toHaveAttribute("inert", "");
+      await expect(root.getByRole("alert")).toHaveCount(0);
+    }
+    await root.getByRole("combobox", { name: "Program", exact: true }).selectOption(program);
+    await root.getByText("Schedule, exercises & progression").click();
+    await root.getByLabel("Build sessions per role").fill("1");
+    await click("Create athlete");
+    const [original] = await stored(page);
+    async function generate(minutes, { unavailable, readiness } = {}) {
+      await root.getByLabel("Minutes", { exact: true }).fill(String(minutes));
+      if (unavailable) await root.getByLabel("Unavailable today").selectOption(unavailable);
+      if (readiness) await root.getByLabel("Readiness").selectOption(readiness);
+      await click("Generate workout");
+      const estimate = root.getByText(new RegExp(`Estimated (\\d+) of ${minutes} min`));
+      await expect(estimate).toBeVisible();
+      if (readiness === "low") await expect(estimate).toContainText("recovery");
+      if (unavailable) await expect(estimate).toContainText("equipment");
+      if (program === "upper" && minutes === 45) await expect(estimate).toContainText("volume");
+      const used = Number((await estimate.textContent()).match(/Estimated (\d+)/)[1]);
+      expect(used).toBeGreaterThan(0);
+      expect(used).toBeLessThanOrEqual(minutes);
+      const [athlete] = await stored(page);
+      expect(athlete.planning).toEqual(original.planning);
+      expect(athlete.lanes).toEqual({});
+      const exercises = athlete.preview.result.recommendation.exercises;
+      await click("Change constraints");
+      return { used, work: Object.fromEntries(exercises.map(e => [e.exerciseId, e.sets.length])) };
+    }
+    const normal = await generate(45);
+    expect(normal.used).toBe({ upper: 21, split: 34, "full-body": 44 }[program]);
+    expect(await generate(60)).toEqual(normal);
+    if (program === "full-body") {
+      expect(Object.keys(normal.work)).toEqual(["squat", "bench", "row", "hinge"]);
+      expect(Object.keys((await generate(normal.used - 1)).work)).toEqual(["squat", "bench", "row"]);
+      expect(await generate(normal.used)).toEqual(normal);
+      expect(await generate(normal.used + 1)).toEqual(normal);
+    } else if (program === "split") {
+      expect(Object.keys(normal.work).sort()).toEqual(["bench", "db-fly", "press", "row"]);
+      expect((await generate(45, { unavailable: "dumbbell" })).work).toEqual({ bench: 3, fly: 3 });
+      const reduced = await generate(45, { readiness: "low" });
+      expect(reduced.used).toBeLessThan(normal.used);
+      expect(Object.keys(reduced.work).sort()).toEqual(["bench", "db-fly"]);
+    } else {
+      expect(normal.work).toEqual({ bench: 3, "db-fly": 3 });
+      await click("Missed session");
+      await click("Accept missed session");
+      await click("Generate workout");
+      await expect(root).toContainText(/deload/i);
+      const [deload] = await stored(page);
+      expect(deload.preview.result.recommendation.exercises.map(e => [e.exerciseId, e.sets.length]))
+        .toEqual([["bench", 2]]);
+    }
+  });
+}
+
+test("longer rest reserves time for the required lifts before adding support", async ({ page }) => {
+  await page.goto("./");
+  const root = page.locator("#coach");
+  await root.getByRole("combobox", { name: "Program", exact: true }).selectOption("full-body");
+  await root.getByText("Schedule, exercises & progression").click();
+  await root.getByLabel("Rest seconds").fill("150");
+  await root.getByRole("button", { name: "Create athlete" }).click();
+  await root.getByRole("button", { name: "Generate workout" }).click();
+  await expect(root).toContainText("Estimated 43 of 45 min · Optional work limited by time");
+  const [athlete] = await stored(page);
+  expect(athlete.preview.result.recommendation.exercises.map(e => e.exerciseId)).toEqual(["squat", "bench", "row"]);
 });
 
 test("exercise exclusions, abandonment and retry preserve the same program position", async ({ page }) => {

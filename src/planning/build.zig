@@ -175,7 +175,10 @@ pub fn build(
         storage.duration_estimates[duration_count_written] = .{
             .slot_id = estimate.slot_id,
             .exercise_id = estimate.exercise_id,
-            .minutes = estimate.minutes,
+            .minutes = if (estimate.activity) |activity| blk: {
+                if (estimate.minutes != 0) return error.InvalidConstraints;
+                break :blk activity.minutes() catch return error.InvalidConstraints;
+            } else estimate.minutes,
         };
         duration_count_written += 1;
     }

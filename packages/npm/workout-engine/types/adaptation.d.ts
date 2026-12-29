@@ -896,10 +896,23 @@ export interface AdaptivePlanningProblemSessionConstraints {
   unknown_duration_policy?: AdaptivePlanningProblemUnknownDurationPolicy;
 }
 
+export interface AdaptiveDurationWorkTiming {
+  active_seconds: number;
+  rest_seconds: number;
+  setup_seconds: number;
+  transition_seconds: number;
+}
+
+export interface AdaptiveDurationActivityEstimate {
+  sets: number;
+  timing: AdaptiveDurationWorkTiming;
+}
+
 export interface AdaptiveProgramsHypertrophyCandidateDurationEstimate {
   slot_id: AdaptivePrimitivesId;
   exercise_id: AdaptivePrimitivesId;
   minutes: number;
+  activity?: AdaptiveDurationActivityEstimate | null;
 }
 
 export interface AdaptiveProgramsHypertrophyMusclePriority {

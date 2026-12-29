@@ -98,7 +98,9 @@ export function rotations(root, athlete, ui, call, clock, start) {
     refresh();
     function prepare() {
       const equipment = kit.value;
-      const selection = { id: item.id, version: item.version, equipment };
+      const state = current();
+      const version = state && !state.complete ? last.selection.version : 2;
+      const selection = { id: item.id, version, equipment };
       const available = availableEquipment(athlete);
       if (!Number.isInteger(+minutes.value) || +minutes.value < 1 || +minutes.value > 240) throw new Error("Enter 1–240 minutes.");
       if (equipment !== "travel" && [main, support, step].some(input => !/^\d+(\.\d{1,3})?$/.test(input.value) || +input.value <= 0)) {
@@ -110,7 +112,6 @@ export function rotations(root, athlete, ui, call, clock, start) {
         !(id === "rack" && available.includes("squat-rack")) &&
         !(id === "bench" && available.some(key => key.endsWith("-bench"))));
       if (missingGear.length) throw new Error("Update equipment in Settings or choose another kit. Missing " + missingGear.map(e => e.bytes).join(", "));
-      const state = current();
       const input = { selection, available_equipment_ids: example.available_equipment_ids,
         instance_id: state && !state.complete ? state.instance_id : bytes(crypto.randomUUID()),
         athlete_id: bytes(athlete.id), minutes: +minutes.value, history: { workouts: [] } };
@@ -152,6 +153,11 @@ export function rotations(root, athlete, ui, call, clock, start) {
         muscleContributions: e.muscle_contributions.map(m => ({ muscleId: m.muscle_id.bytes, role: m.role })) }));
       preview.replaceChildren();
       add(preview, "h3", role + " · " + (plan.origin.phase ?? prepared.selection));
+      const used = plan.metrics.estimated_duration_minutes;
+      const reason = session.realization?.binding?.replaceAll("_", " ") ??
+        (plan.omitted_slots.some(slot => slot.reason === "no_eligible_candidate") ? "Optional work unavailable"
+          : session.constrained ? "Optional work limited by constraints" : "Planned work complete");
+      add(preview, "p", `Estimated ${used} of ${saved.minutes} min · ${reason}`);
       if (plan.origin.phase === "deload") add(preview, "p", "Scheduled recovery week · one set per lift with five reps in reserve.");
       if (prepared.selection === "readiness") add(preview, "p", "The engine ranked muscle readiness using recent work and today’s check-in. Ties follow your rotation.");
       if (session.constrained) add(preview, "p", "Some optional work was left out to fit your constraints.");

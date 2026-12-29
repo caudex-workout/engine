@@ -336,6 +336,24 @@ if (!("session" in moreWork) || !("session" in originalWork) ||
       .map(set => set.kind).join(",") !== "top,backoff,backoff") {
   throw new Error("adaptive WASM acceptance did not change the prescription");
 }
+// Activity-priced trials must explain the accepted volume shortfall with
+// the same rounded increment they used to decide whether another set fits.
+const timedAdaptive = structuredClone(adaptive.compose);
+timedAdaptive.accepted = [acceptedVolume.accepted];
+timedAdaptive.constraints.hard_maximum_minutes = 29;
+for (const estimate of timedAdaptive.durations) {
+  if (estimate.slot_id.bytes !== "accessory") continue;
+  estimate.minutes = 0;
+  estimate.activity = { sets: 3, timing: {
+    active_seconds: 45, rest_seconds: 90, setup_seconds: 60, transition_seconds: 60,
+  } };
+}
+const explained = caudex.adaptVolume({ version: 1, detail: "detailed", operation: { compose: timedAdaptive } });
+if (!("session" in explained.result) || explained.result.session.realization?.actual_sets !== 3 ||
+    !explained.trace?.nodes.some(n => n.code === "planning.duration" && n.before === "29" &&
+      n.after === "28" && n.reason === "time_limit")) {
+  throw new Error("adaptive duration trace lost the marginal set constraint");
+}
 // The accessory asks for 48 lb. Its 5 lb quantum rounds it up to 50 lb.
 const rounded = structuredClone(adaptive.compose);
 const accessory = rounded.slots[1].progression.method.double_progression.config;
@@ -1304,6 +1322,31 @@ if (activeComposition.workout.exercises?.length !== 4) {
 }
 const replayedComposition = caudex.runtime.composeSession(structuredClone(compositionRequest));
 if (JSON.stringify(replayedComposition) !== JSON.stringify(composed)) throw new Error("composition was not deterministic across public aliases");
+const timedRequest: CompositionRequest = {
+  ...compositionRequest,
+  durationEstimates: compositionRequest.durationEstimates!.map(({ slotId, exerciseId }) => ({
+    slotId, exerciseId,
+    activity: { sets: 3, activeSeconds: 60, restSeconds: 90, setupSeconds: 60, transitionSeconds: slotId === "bench" ? 0 : 60 },
+  })),
+};
+for (const [budget, excluded, used, reason] of [
+  [30, [], 23, "assignment_tradeoff"],
+  [31, [], 31, undefined],
+  [32, [], 31, "program_complete"],
+  [45, ["cable-lateral-raise", "dumbbell-lateral-raise"], 23, "eligibility"],
+  [60, [], 31, "program_complete"],
+] as const) {
+  const input = { ...timedRequest, constraints: { ...timedRequest.constraints,
+    hardMaximumMinutes: budget, excludedExerciseIds: [...excluded] } };
+  const result = caudex.composeSession(input);
+  const plan = "successful" in result ? result.successful.plan :
+    "constrained" in result ? result.constrained.plan : null;
+  if (plan?.estimatedDurationMinutes !== used || plan.utilization?.reason !== reason ||
+      (plan.utilization?.remainingMinutes ?? 0) !== budget - used ||
+      JSON.stringify(result) !== JSON.stringify(caudex.runtime.composeSession(input))) {
+    throw new Error("activity budget or deterministic stop reason lost at " + budget);
+  }
+}
 const shortComposition = caudex.composeSession({ ...compositionRequest, constraints: { ...compositionRequest.constraints, hardMaximumMinutes: 36 } });
 if (!("constrained" in shortComposition) || shortComposition.constrained.plan.omittedOptionalSlotCount !== 1) {
   throw new Error("short session did not explicitly reduce optional workload");

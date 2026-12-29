@@ -284,7 +284,7 @@ export async function decodeBackup(file) {
 
 function checkRotation(rotation, customIds) {
   const { before, next, selection, accepted, decision, evaluation, prescription, members } = rotation;
-  check(selection.version === 1 && typeof selection.equipment === "string" &&
+  check([1, 2].includes(selection.version) && selection.version === before.definition.version && typeof selection.equipment === "string" &&
     typeof selection.id === "string" && selection.id === before.definition.id.bytes &&
     before.instance_id.bytes && before.instance_id.bytes === next.instance_id.bytes &&
     before.definition.fingerprint === next.definition.fingerprint &&

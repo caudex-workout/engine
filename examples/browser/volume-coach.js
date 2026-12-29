@@ -169,10 +169,32 @@ export function decideVolume(call, { inputs, proposal }, action) {
   return adapt(call, { resolve: { inputs, proposal, choice: { action } } }, "accepted");
 }
 
+// Seconds per working set and one-time setup including ramp-up. Rows
+// include both sides. The engine charges rest only between working sets.
+const timing = {
+  "dumbbell-calf-raise": [45, 60], "dumbbell-lunge": [90, 90],
+  bench: [60, 420], squat: [60, 420], hinge: [60, 120], row: [90, 90],
+  press: [45, 90], fly: [45, 90], "db-fly": [45, 60],
+};
+export function activity(id, sets, restSeconds, transition) {
+  const [activeSeconds, setupSeconds] = timing[id];
+  return { sets, activeSeconds, restSeconds, setupSeconds, transitionSeconds: transition ? 60 : 0 };
+}
+
 export async function planVolume(call, {
+  rest,
   entries, instanceId, asOf, accepted, readiness, minutes, equipmentIds, intent, estimate, excludedIds = [], preferredIds = [],
 }) {
   const compose = await program(asOf, readiness);
+  for (const estimate of compose.durations) {
+    const id = estimate.exercise_id.bytes;
+    const work = activity(id, 3, rest, id !== "bench");
+    estimate.minutes = 0;
+    estimate.activity = { sets: work.sets, timing: {
+      active_seconds: work.activeSeconds, rest_seconds: work.restSeconds,
+      setup_seconds: work.setupSeconds, transition_seconds: work.transitionSeconds,
+    } };
+  }
   compose.window = entries.length + 1;
   compose.origin.instance_id = bytes(instanceId);
   compose.origin.occurrence_id = bytes(intent.occurrenceId);

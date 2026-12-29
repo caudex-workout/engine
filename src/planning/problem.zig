@@ -376,7 +376,30 @@ pub const WorkloadSummary = struct {
     omitted_optional_slot_count: u8,
 };
 
+pub const Utilization = struct {
+    remainingMinutes: u32,
+    reason: enum { program_complete, eligibility, assignment_tradeoff, mixed_constraints },
+};
+
 pub const ResolvedSessionPlan = struct {
+    pub fn utilization(self: ResolvedSessionPlan, limit: ?u16) ?Utilization {
+        const available = limit orelse return null;
+        const used = self.metrics.estimated_duration_minutes orelse return null;
+        if (used >= available) return null;
+        var ineligible = false;
+        var tradeoff = false;
+        for (self.omitted_slots) |slot| switch (slot.reason) {
+            .no_eligible_candidate => ineligible = true,
+            .optimizer_tradeoff => tradeoff = true,
+        };
+        return .{
+            .remainingMinutes = available - used,
+            .reason = if (ineligible and tradeoff) .mixed_constraints else if (ineligible)
+                .eligibility
+            else if (tradeoff) .assignment_tradeoff else .program_complete,
+        };
+    }
+
     schema_version: u32 = schema_version,
     origin: Origin,
     planner: PlannerProvenance,

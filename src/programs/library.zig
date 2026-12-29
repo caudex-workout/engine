@@ -11,6 +11,7 @@ const recovery = @import("../recovery.zig");
 const volume = @import("../volume.zig");
 const planner = @import("../planning/problem.zig");
 const Id = training.Id;
+const CandidateDurationEstimate = @import("hypertrophy.zig").CandidateDurationEstimate;
 
 pub const Selection = struct {
     id: catalog.Preset,
@@ -77,8 +78,12 @@ pub fn execute(arena: std.mem.Allocator, request: Request) !Response {
         .instantiate => |input| input.selection,
         .prepare => |input| return .{ .prepared = try prepare(arena, input) },
     };
-    const entry = catalog.lookup(selection.id);
-    if (entry.version != selection.version) return .{ .missing = .{ .code = .version } };
+    var entry = catalog.lookup(selection.id);
+    // Version 2 changes the timing policy only. Keep existing selections and
+    // snapshots on their original costs, including omitted-version requests.
+    if (selection.version != 1 and selection.version != 2)
+        return .{ .missing = .{ .code = .version } };
+    entry.version = selection.version;
     const mode = selection.equipment orelse entry.default_equipment;
     if (std.mem.indexOfScalar(catalog.Equipment, entry.equipment, mode) == null)
         return .{ .missing = .{ .code = .equipment_mode } };
@@ -130,14 +135,17 @@ fn instantiate(arena: std.mem.Allocator, input: Instantiate, entry: catalog.Entr
     const ids = try arena.alloc(Id, recipes.len);
     const focus = try arena.alloc(Id, recipes.len);
     var applied = false;
+    var minimum: u16 = 0;
     for (recipes, 0..) |recipe, i| {
-        const minimum: u16 = @intCast(12 + (recipe.movements.len - 2) * 8);
-        if (minutes < minimum) return .{ .missing = .{ .code = .minutes, .minimum = minimum } };
+        var required: u16 = 0;
         ids[i] = try Id.parse(recipe.id);
         focus[i] = try Id.parse(catalog.muscle(recipe.movements[0]));
         const items = try arena.alloc(definition.Item, recipe.movements.len);
         for (recipe.movements, 0..) |movement, j| {
             const optional = j + 1 == items.len;
+            // Preserve v1's minimum-budget failure before validating overrides.
+            if (optional and entry.version == 1 and minutes < required)
+                return .{ .missing = .{ .code = .minutes, .minimum = required } };
             var exercise = try Id.parse(catalog.exerciseId(mode, movement));
             if (input.accessory) |override| {
                 if (optional and override.role_id.eql(ids[i])) {
@@ -150,12 +158,64 @@ fn instantiate(arena: std.mem.Allocator, input: Instantiate, entry: catalog.Entr
                 }
             }
             items[j] = try makeItem(arena, entry, mode, recipe.id, exercise, j, optional);
+            if (!optional) {
+                const estimate = try slotEstimate(
+                    entry.version,
+                    exercises,
+                    items[j].id,
+                    exercise,
+                    items[j].progression.?.method.policy.config,
+                    j == 0,
+                    false,
+                );
+                const cost = if (estimate.activity) |a| try a.minutes() else estimate.minutes;
+                required = try std.math.add(u16, required, cost);
+            }
         }
+        minimum = @max(minimum, required);
         roles[i] = .{ .id = ids[i], .name = recipe.id, .items = items, .expected_duration_minutes = minutes };
     }
+    if (minutes < minimum) return .{ .missing = .{ .code = .minutes, .minimum = minimum } };
     if (input.accessory != null and !applied)
         return .{ .missing = .{ .code = .accessory, .id = input.accessory.?.role_id } };
     return .{ .saved = try freeze(arena, input, entry, roles, ids, focus, minutes, exercises, equipment) };
+}
+
+fn slotEstimate(
+    version: u32,
+    exercises: training.ExerciseCatalog,
+    slot: Id,
+    id: Id,
+    config: @import("../progression/policy.zig").Config,
+    primary: bool,
+    optional: bool,
+) !CandidateDurationEstimate {
+    if (version == 1) return .{
+        .slot_id = slot,
+        .exercise_id = id,
+        .minutes = if (primary) 12 else 8,
+    };
+    const exercise = exercises.find(id) orelse return error.InvalidSnapshot;
+    const barbell = contains(exercise.equipment_ids, try Id.parse("barbell"));
+    const unloaded = exercise.equipment_ids.len == 0;
+    const both_sides = contains(exercise.family_ids, try Id.parse("lunge")) or
+        id.eql(try Id.parse("single-leg-calf-raise"));
+    const setup: u16 = if (unloaded) 30 else if (barbell) 120 else 60;
+    const timing = @import("../duration.zig").WorkTiming{
+        .active_seconds = try std.math.mul(u16, config.target, if (both_sides) 6 else 3),
+        .rest_seconds = if (config.target <= 5) 180 else if (primary) 150 else if (optional) 75 else 105,
+        .setup_seconds = setup + @as(u16, if (primary and !unloaded) 180 else 0),
+        .transition_seconds = if (primary) 0 else 60,
+    };
+    return .{
+        .slot_id = slot,
+        .exercise_id = id,
+        .minutes = 0,
+        .activity = .{
+            .sets = @min(config.workingSets, config.setBudget orelse config.workingSets),
+            .timing = timing,
+        },
+    };
 }
 
 fn makeItem(arena: std.mem.Allocator, entry: catalog.Entry, mode: catalog.Equipment, role: []const u8, exercise: Id, index: usize, optional: bool) !definition.Item {
@@ -266,7 +326,7 @@ fn fingerprint(arena: std.mem.Allocator, program: definition.ProgramDefinition, 
 }
 
 fn checkSaved(arena: std.mem.Allocator, saved: Snapshot) !void {
-    if (saved.program.blocks.len != 1 or saved.program.version != 1 or
+    if (saved.program.blocks.len != 1 or (saved.program.version != 1 and saved.program.version != 2) or
         saved.catalog.exercises.len > 512 or saved.equipment_ids.len > 64 or
         saved.history.workouts.len > 256 or saved.minutes == 0) return error.InvalidSnapshot;
     const block = saved.program.blocks[0];
@@ -335,9 +395,17 @@ fn prepare(arena: std.mem.Allocator, input: Prepare) !Prepared {
         null,
     );
     const intent = planned.intent;
-    const durations = try arena.alloc(@import("hypertrophy.zig").CandidateDurationEstimate, intent.slots.len);
+    const durations = try arena.alloc(CandidateDurationEstimate, intent.slots.len);
     for (intent.slots, durations, 0..) |slot, *duration, i| {
-        duration.* = .{ .slot_id = slot.id, .exercise_id = slot.selection.fixed, .minutes = if (i == 0) 12 else 8 };
+        duration.* = try slotEstimate(
+            program.version,
+            saved.catalog,
+            slot.id,
+            slot.selection.fixed,
+            slot.progression.method.policy.config,
+            i == 0,
+            slot.presence == .optional,
+        );
     }
     var compose = workflow.ComposeRequest{
         .origin = .{
@@ -376,7 +444,15 @@ fn prepare(arena: std.mem.Allocator, input: Prepare) !Prepared {
             .source = .{ .kind = .program_strategy, .id = program.id, .version = program.version },
         };
         compose.snapshot.targets = targets;
-        compose.budget = .{ .slot_id = primary.id, .muscle_id = muscle, .minimum_sets = 1, .maximum_sets = count, .minutes_per_set = 2 };
+        // The v2 feedback primary has ten reps plus 150 seconds of recovery
+        // per additional set. Setup remains fixed across volume adjustments.
+        compose.budget = .{
+            .slot_id = primary.id,
+            .muscle_id = muscle,
+            .minimum_sets = 1,
+            .maximum_sets = count,
+            .minutes_per_set = if (program.version == 1) 2 else 3,
+        };
     }
     return .{
         .compose = compose,

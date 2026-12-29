@@ -84,8 +84,15 @@ converts a copy of your results. Recorded measurements retain their units.
 - **Adaptive chest** combines bench and optional fly work. Review recovery
   and decide on volume changes at the next build session.
 - **Upper / lower** alternates this with squats and Romanian deadlifts.
+  Upper days can add rows and shoulder presses. Lower days can add calf
+  raises and lunges.
 - **Full body A / B** alternates squat, bench and row with Romanian deadlift,
-  shoulder press and row. Allow 45 minutes for the three required slots.
+  shoulder press and row. A short hinge or squat can complement the main lifts.
+- Support work is optional and uses two sets. Low readiness and introductory
+  training keep the base plan. Estimates include working sets, the configured
+  rest between sets, setup, ramp-up and transitions. Changing today's time
+  does not reset the guided cycle. The estimate covers the original proposal,
+  before edits. It does not measure elapsed time.
 - All three end with a two-set bench deload. Preferred days and weekly
   frequency guide scheduling without blocking a session. The program
   preview assumes each upcoming occurrence is completed.
@@ -265,7 +272,7 @@ reload the page. It never writes back to the personal journal.
 Create a fresh athlete, select Mira for a short upper/lower rotation, or
 select Sam for two seeded low-stimulus sessions. With Sam, leave readiness
 and recovery as supplied, generate a session and accept the proposed change
-to see four fly sets. Use 32 minutes instead of 45 to exercise the time cap.
+to see four fly sets. Use 21 minutes instead of 45 to exercise the time cap at default rest.
 The seed dates are relative to creation. A scenario file contains the profile
 settings, name and seed choice. **Reset as fresh copy** and importing a
 scenario always create a new ID, even when the names match. Neither action

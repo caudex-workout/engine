@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add optional activity timing and utilization diagnostics to session
+  composition. Guided previews price complementary work against today's
+  budget. New browser rotations opt into library v2 timing. V1 remains
+  available for existing rotations and callers. See
+  [session composition](docs/session-composition.md).
+
 - Reject inconsistent tracking receipts, invalid program transitions,
   future workout evidence and incompatible exercise selections. Preserve
   held loads and repetition targets and handle full-precision RPE and RIR.

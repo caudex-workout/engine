@@ -67,16 +67,13 @@ export function preferences(parent, { field, row, add, details, button }, curren
     fly.parentElement.hidden = full;
     const plan = {
       upper: "Bench press with optional cable or dumbbell fly work. Report recovery to review changes in chest volume.",
-      split: "Alternate adaptive chest sessions with squats and dumbbell Romanian deadlifts. Allow 30 minutes for lower body.",
-      "full-body": "Alternate squat, bench and row with Romanian deadlift, shoulder press and row. Allow 45 minutes per workout.",
+      split: "Alternate chest work with squats and Romanian deadlifts. Optional rows and presses support upper days, calf raises and lunges support lower days.",
+      "full-body": "Alternate squat, bench and row with Romanian deadlift, shoulder press and row. Add a short complementary hinge or squat when time allows.",
     };
     const count = +sessions.value * (program.value === "upper" ? 1 : 2);
     const cycle = Number.isInteger(+sessions.value) && +sessions.value >= 1 && +sessions.value <= 12
       ? ` ${count} build workout${count === 1 ? "" : "s"}, then one bench deload.` : "";
-    const required = full ? 45 : program.value === "split" ? 30 : 20;
-    const fit = +minutes.value > 0 && +minutes.value < required
-      ? " Some sessions exceed your time limit. You can change it on Today." : "";
-    guidance.textContent = plan[program.value] + cycle + fit;
+    guidance.textContent = plan[program.value] + cycle + " Check estimated time on Today before starting.";
     methodGuide.textContent = (method.value === "rpe"
       ? "Bench for 5 reps at effort 8 out of 10, then do lighter sets at 90% of that load. Your starting max sets the first target. Record effort to update it."
       : "Build from 8 to 12 reps before adding weight and returning to 8. Bench starts at 45 lb. Each bench method keeps its own progress.")

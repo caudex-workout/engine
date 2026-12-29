@@ -58,6 +58,59 @@ the omission and reason retained. Estimated duration is explicitly an
 estimate; unknown estimates either remain unknown or make a candidate
 ineligible according to the request's unknown-duration policy.
 
+## Activity timing and unused time
+
+A hard limit bounds useful work. A larger budget can admit optional slots or
+an additional set toward an accepted volume goal. The solver never creates a
+new movement or raises a muscle target solely to use spare minutes.
+
+In a C/WASM or npm `composeSession` request, supply either the original
+`minutes` or an `activity` object for each entry in `durationEstimates`.
+For example, this unilateral row allowance includes both sides.
+
+```json
+{
+  "slotId": "pull",
+  "exerciseId": "row",
+  "activity": {
+    "sets": 3,
+    "activeSeconds": 90,
+    "restSeconds": 90,
+    "setupSeconds": 90,
+    "transitionSeconds": 60
+  }
+}
+```
+
+The result is ten minutes. Zig `duration.WorkTiming.minutes` sums active
+seconds for every set, rest for the gaps between sets, setup including any
+warm-up, and one incoming transition. It rounds up once per candidate.
+Use zero transition for the opening lift. Supply the projected set count
+and positive active seconds. Each input and the rounded minutes must fit
+a u16. The estimate is a host assumption and does not prescribe a timer.
+Zig consumers reading `canonical.CompositionDurationEstimate.minutes`
+must now unwrap the optional when handling both representations.
+
+For adaptive v1 `compose.durations`, supply `minutes: 0` with
+`activity: { sets, timing: { active_seconds, rest_seconds, setup_seconds,
+transition_seconds } }`. Use the original lane count for the budgeted slot.
+Each trial recomputes cost including the actual number of rest gaps. The
+required positive `minutes_per_set` remains the fallback for legacy entries.
+See the [library policy](contracts/program-library.md) for version selection.
+
+With activity timing and known spare minutes under a hard limit,
+`plan.utilization` in the canonical response reports `remainingMinutes`
+and a reason. `program_complete` means all authored slots fit. `eligibility`
+means an omitted slot had no eligible candidate. `assignment_tradeoff`
+means eligible work was left out of the chosen assignment, which can reflect
+time or other constraints. `mixed_constraints` covers both omission kinds.
+Inspect `omittedReasons` for individual slots. Zig callers can use
+`ResolvedSessionPlan.utilization(limit)`. In adaptive traces, the
+`planning.duration` node gives the limit, estimate and, for spare time,
+the volume binding when available or the assignment reason. Read
+`realization` for requested and achieved credit, recovery limits and caps.
+Legacy minute-only inputs retain their previous wire results.
+
 ## Selection, alternatives, and explanations
 
 The planner consumes the exercise catalog and selection requirements. It uses

@@ -99,7 +99,7 @@ test("upper/lower schedule survives reload and rejects unavailable equipment", a
   await journal.getByText("Generate workout").click();
   await expect(journal.getByRole("alert")).toContainText("equipment");
   await click(page, "Generate workout");
-  await expect(page.locator("#today h4")).toHaveText(["Barbell squat", "Dumbbell Romanian deadlift"]);
+  await expect(page.locator("#today h4")).toHaveText(["Barbell squat", "Dumbbell Romanian deadlift", "Dumbbell calf raise", "Dumbbell lunge"]);
 });
 
 test("lab compares changed constraints and round-trips an exact fixture", async ({ page }) => {
