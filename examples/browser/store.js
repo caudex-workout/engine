@@ -312,6 +312,15 @@ function checkPrescription(prescription) {
   }
 }
 
+function checkIndependentTargets(record) {
+  for (const proposal of Object.values(record?.independent ?? {})) check(typeof proposal.reason === "string");
+  for (const set of Object.values(record?.dynamic ?? {})) {
+    checkPrescription({ exercises: [{ exerciseId: "independent", sets: [set] }] });
+    const rest = set.restDuration;
+    if (rest) check(["s", "min"].includes(rest.unit) && Number.isFinite(Number(rest.amount)) && Number(rest.amount) >= 0);
+  }
+}
+
 function validateAthlete(athlete) {
   const { id, config, profile, planning, entries, lanes, log, workoutId, tracking, preview, pending } = athlete;
   check(Number.isSafeInteger(athlete.cycle) && athlete.cycle > 0 && Number.isSafeInteger(athlete.offset ?? 0));
@@ -347,6 +356,7 @@ function validateAthlete(athlete) {
     if (entry !== pending) check(Number.isFinite(Date.parse(entry.date)));
     check(Array.isArray(entry.corrections ?? []) && (entry.corrections ?? []).every(note =>
       Number.isFinite(Date.parse(note.date)) && typeof note.text === "string" && note.text.length <= 500));
+    checkIndependentTargets(entry);
     if (entry.prescription) checkPrescription(entry.prescription);
     if (entry.rotation) {
       checkRotation(entry.rotation, customIds);
@@ -386,6 +396,25 @@ function validateAthlete(athlete) {
       Number.isFinite(Date.parse(preview.context.asOf)) && preview.context.intent.instanceId === planning.instance.id);
     check(preview.context.intent.planningStateRevision === planning.state.revision);
     checkPrescription(preview.result.recommendation);
+    if (preview.changes !== undefined) {
+      const originals = preview.result.recommendation.exercises;
+      check(Array.isArray(preview.changes) && preview.changes.length >= originals.length && preview.changes.length <= 128);
+      for (const [index, row] of preview.changes.entries()) {
+        const original = originals[index];
+        const current = row.custom ?? original;
+        check(current && current.sets.length > 0 && current.sets.length <= 256);
+        if (row.custom) {
+          checkPrescription({ exercises: [current] });
+          check(current.exerciseId !== original?.exerciseId && typeof current.reason === "string" &&
+            (!current.exerciseId.startsWith("custom:") || customIds.has(current.exerciseId)));
+        }
+        for (const [exercise, targets] of [[current, row.overrides], [original, row.originalOverrides]]) {
+          if (targets === undefined) continue;
+          check(exercise && Array.isArray(targets) && targets.length === exercise.sets.length);
+          checkPrescription({ exercises: [{ exerciseId: exercise.exerciseId, sets: targets.map(targetMetrics => ({ targetMetrics })) }] });
+        }
+      }
+    }
   }
   if (pending?.volume) {
     check(!pending.completion && !preview && pending.volume.proposal && pending.volume.inputs &&
@@ -414,6 +443,7 @@ function validateAthlete(athlete) {
       workout.scope.hostScopeKey === id && (workout.scope.athleteId ?? id) === id && Number.isSafeInteger(workout.revision) && workout.revision >= 0);
     check(["active", "paused", "completed", "abandoned"].includes(workout.status));
     check(Array.isArray(athlete.training?.extras ?? []) && Number.isFinite(athlete.training?.restUntil ?? 0));
+    checkIndependentTargets(athlete.training);
     checkExercises(workout.exercises, true);
     checkCatalog(athlete.training?.extras, workout.exercises, customIds);
     if (athlete.training?.rotation) {

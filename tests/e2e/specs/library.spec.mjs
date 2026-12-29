@@ -82,7 +82,7 @@ test("custom identities survive edits, archived history keeps its original name 
   await page.goto("./#today");
   await click("Start empty workout");
   await search("hkp");
-  await click("Suggest for my equipment");
+  await click("Suggestions");
   await expect(coach.getByLabel("Exercise to add")).toHaveValue(exercise.id);
   await click("Add exercise");
   await coach.getByLabel("Reps", { exact: true }).fill("9");
@@ -138,18 +138,54 @@ test("custom identities survive edits, archived history keeps its original name 
   await expect.poll(() => page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test("a missing support filters out a lift until the complete catalog is restored", async ({ page }) => {
+  const { coach, click, open, search } = await setup(page);
+  await page.goto("./#settings");
+  await open("Equipment & load increments");
+  await coach.getByRole("checkbox", { name: "Adjustable bench", exact: true }).uncheck();
+  await click("Save equipment");
+  await page.goto("./#today");
+  await click("Start empty workout");
+  await search("Incline Dumbbell Press");
+  const match = coach.getByLabel("Exercise to add")
+    .locator('option[value="free-exercise-db:Incline_Dumbbell_Press"]');
+  await expect(match).toHaveCount(1);
+  await click("My equipment");
+  await expect(match).toHaveCount(0);
+  await click("Suggestions");
+  await expect(match).toHaveCount(0);
+  await click("All exercises");
+  await expect(match).toHaveCount(1);
+  await expect(coach.getByLabel("Search exercises")).toHaveValue("Incline Dumbbell Press");
+});
+
 test("rank available exercises and substitute through the packaged engine", async ({ page }) => {
   const { coach, click, open, athlete } = await setup(page);
   await page.goto("./#today");
   await click("Start empty workout");
-  await click("Suggest for my equipment");
+  await click("Suggestions");
   await expect(coach.getByLabel("Exercise to add")).toBeEnabled();
-  await expect(coach).toContainText("Suggested for your equipment");
+  await expect(coach).toContainText("compatible matches using your equipment");
   await coach.getByLabel("Search exercises", { exact: true }).fill("Bench press");
+  await expect(coach.getByRole("button", { name: "Suggestions" })).toHaveAttribute("aria-pressed", "true");
+  await click("All exercises");
   await coach.getByLabel("Exercise to add").selectOption("bench");
   await click("Add exercise");
   await open("Edit exercise & sets");
-  await click("Suggest replacements");
+  const group = coach.getByRole("group", { name: "Choose a replacement" });
+  const query = group.getByLabel("Search alternatives");
+  const choice = group.getByRole("combobox", { name: "Replacement", exact: true });
+  await expect(choice.locator('option[value="bench"]')).toHaveCount(0);
+  await query.fill("squat");
+  await choice.selectOption("squat");
+  await query.fill("no such exercise");
+  await expect(choice).toBeDisabled();
+  await expect(choice).toHaveValue("");
+  await expect(group.getByRole("status")).toContainText("No matches");
+  await group.getByRole("button", { name: "Clear filters" }).click();
+  await expect(query).toHaveValue("");
+  await expect(choice).toBeEnabled();
+  await click("Suggested alternatives");
   const replacement = await coach.getByRole("combobox", { name: "Replacement", exact: true }).inputValue();
   expect(replacement).toBeTruthy();
   expect(replacement).not.toBe("bench");

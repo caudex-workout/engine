@@ -1,9 +1,11 @@
+import { picker } from "./picker.js";
+import { exerciseTargets } from "./targets.js";
 import {
   kg, lb, metrics as measurements, minutes, proposeProgramAdvancement, seconds as durationSeconds,
 } from "@caudex-workout/engine";
 import { records } from "@caudex-workout/exercise-catalog";
-import { exerciseById, searchExercises } from "./library.js";
-import { availableEquipment, equipmentId, equipmentReferences, equipmentSatisfied, loadIncrement } from "./equipment.js";
+import { exerciseById } from "./library.js";
+import { loadIncrement } from "./equipment.js";
 import { capturedExercise, prescribedCompletion } from "./history-input.js";
 import { chestCatalog } from "./volume-coach.js";
 
@@ -37,14 +39,45 @@ export function includeExercise(athlete, catalog, exerciseId) {
   extras.push(structuredClone(item));
 }
 
-function newExercise(exerciseId, membershipId, sets, anchor = atEnd) {
+export function newExercise(exerciseId, membershipId, sets, anchor = atEnd, training) {
   return [
     ["addExercise", { membershipId, exerciseId, anchor }],
-    ...sets.map(({ kind = "working", targetMetrics, actualMetrics }) => ["addSet", {
-      membershipId, setId: id(), kind, anchor: atEnd,
-      targetMetrics: actualMetrics?.length ? actualMetrics : targetMetrics,
-    }]),
+    ...setChanges(membershipId, sets, training),
   ];
+}
+
+function setChanges(membershipId, sets, training, open = []) {
+  return sets.map((set, i) => {
+    const { kind = "working", targetMetrics, actualMetrics } = set;
+    const previous = open[i];
+    const setId = previous?.id ?? id();
+    if (training && targetMetrics?.length) (training.dynamic ??= {})[setId] = set;
+    else if (training?.dynamic) delete training.dynamic[setId];
+    const key = { membershipId, setId, kind };
+    if (previous) return ["reviseSet", { ...key, targetMetrics: targetMetrics ?? [], group: previous.group }];
+    return ["addSet", { ...key, anchor: atEnd,
+      targetMetrics: actualMetrics?.length ? actualMetrics : targetMetrics }];
+  });
+}
+
+export function rememberProposal(training, membershipId, { reason, programming }) {
+  (training.independent ??= {})[membershipId] = { reason, programming };
+}
+
+// Keep stable set identities where possible. A partially performed membership
+// stays on the original lift, with a new neighbor for the remaining work.
+export function swapChanges(exercise, exerciseId, sets, training) {
+  const open = exercise.sets.filter(isOpen);
+  const partial = open.length !== exercise.sets.length;
+  const membershipId = partial ? id() : exercise.id;
+  training.selected = membershipId;
+  delete training.setId;
+  const remove = open.slice(partial ? 0 : sets.length).map(set =>
+    ["removeSet", { membershipId: exercise.id, setId: set.id }]);
+  const swap = ["swapExercise", { membershipId, exerciseId }];
+  if (partial) return [...remove,
+    ...newExercise(exercise.exerciseId, membershipId, sets, { after: exercise.id }, training), swap];
+  return [swap, ...remove, ...setChanges(membershipId, sets, training, open)];
 }
 
 export async function startManual({ athlete, catalog, engine, persistence, save, previous, exerciseId, rotation }) {
@@ -90,7 +123,7 @@ export async function startManual({ athlete, catalog, engine, persistence, save,
 
 // Each batch returns intermediate workouts. Bound that memory and commit only the
 // final snapshot, even when repeating a large session or skipping many sets.
-function applyChanges(engine, athlete, snapshot, workoutId, changes) {
+export function applyChanges(engine, athlete, snapshot, workoutId, changes) {
   const batchSize = 16;
   for (let offset = 0; offset < changes.length; offset += batchSize) {
     const { scope, revision } = snapshot.workouts.find(workout => workout.id === workoutId);
@@ -250,72 +283,6 @@ function timer(parent, { athlete, add, button, field, save, run }, seconds) {
   return duration;
 }
 
-// Catalog providers use different namespaces for the same equipment. Supply
-// the engine with the exact IDs encountered in the candidate definitions.
-function suggestions(ui, omit, text) {
-  const { athlete, catalog, engine, active } = ui;
-  const equipment = new Set(availableEquipment(athlete));
-  const candidates = searchExercises(athlete, catalog, { text, omit, limit: 2047 })
-    .filter(item => equipmentSatisfied(item, equipment));
-  if (!candidates.length) return [];
-  if (omit) candidates.push(workoutCatalog(athlete, catalog).find(e => e.id === omit));
-  for (const item of candidates) {
-    for (const id of equipmentReferences(item)) {
-      if (equipment.has(equipmentId(id))) equipment.add(id);
-    }
-  }
-  const preferredExercises = Object.keys(athlete.preferences ?? {}).filter(id => athlete.preferences[id] === "preferred");
-  const request = {
-    catalog: candidates, role: {}, alternativeLimit: 7, rejectionLimit: 0,
-    context: {
-      availableEquipmentIds: [...equipment],
-      alreadySelectedExerciseIds: active.workout.exercises.map(e => e.exerciseId),
-      policy: { preferredExercises },
-    },
-  };
-  const result = omit ? engine.findSubstitutes({ ...request, exerciseId: omit }) : engine.rankExercises(request);
-  return [result.selected, ...result.alternatives].filter(Boolean)
-    .map(candidate => ({ id: candidate.exerciseId, name: ui.names[candidate.exerciseId] ?? candidate.exerciseId }));
-}
-
-function picker(parent, ui, omit) {
-  const { field, add, catalog, athlete, button } = ui;
-  const query = field(parent, omit ? "Search alternatives" : "Search exercises", "");
-  query.type = "search";
-  query.enterKeyHint = "search";
-  query.onkeydown = event => {
-    if (event.key === "Enter" && !event.isComposing) {
-      event.preventDefault();
-      if (!choice.disabled) choice.focus();
-    }
-  };
-  const choice = field(parent, omit ? "Replacement" : "Exercise to add", "", {});
-  const status = add(parent, "small");
-  status.role = "status";
-  const show = (matches, ranked = false) => {
-    choice.replaceChildren();
-    for (const item of matches) add(choice, "option", item.name).value = item.id;
-    choice.disabled = !matches.length;
-    status.textContent = ranked
-      ? matches.length ? "Suggested for your equipment and preferences" : "No eligible matches. Try another search."
-      : matches.length ? "" : "No matches. Try an alias or create an exercise in the library.";
-  };
-  query.oninput = () => show(searchExercises(athlete, catalog, { text: query.value.trim(), omit, limit: 60 }));
-  query.oninput();
-  button(parent, omit ? "Suggest replacements" : "Suggest for my equipment", () => {
-    show(suggestions(ui, omit, query.value.trim()), true);
-    if (!choice.disabled) choice.focus();
-  }, "secondary");
-  add(parent, "a", "Browse exercise library").href = "#exercises";
-  if (!omit) parent.querySelector("summary").addEventListener("click", () => {
-    if (!parent.open) requestAnimationFrame(() => query.focus());
-  });
-  return () => {
-    if (!choice.value) throw new Error("Search for an exercise and choose a match.");
-    return choice.value;
-  };
-}
-
 export function addCatalogExercise(ui, exerciseId) {
   const state = ui.athlete.training ??= {};
   includeExercise(ui.athlete, ui.catalog, exerciseId);
@@ -330,8 +297,8 @@ function addExercise(parent, ui) {
   panel.classList.add("add-exercise");
   panel.open = !active.workout.exercises.length;
   const choose = picker(panel, ui);
-  const submit = button(panel, "Add exercise", () => addCatalogExercise(ui, choose()));
-  panel.querySelector("select").parentElement.after(submit);
+  button(panel, "Add exercise", () => addCatalogExercise(ui, choose()));
+  ui.add(panel, "small", "Start with one blank set. Review suggested targets after adding.");
 }
 
 function exerciseControls(parent, ui, exercise, set) {
@@ -391,23 +358,26 @@ function exerciseControls(parent, ui, exercise, set) {
   if (open.length || !exercise.sets.length) {
     const partial = open.length !== exercise.sets.length;
     const choose = picker(panel, ui, exercise.exerciseId);
-    add(panel, "p", partial
-      ? "Recorded sets stay on this exercise. Open targets move to the replacement."
-      : "A swap keeps the original targets. Check the load before recording.");
+    add(panel, "p", "Recorded sets stay on the original exercise. Open sets get new targets when available, otherwise they start blank.");
     button(panel, partial ? "Swap remaining sets" : "Swap exercise", () => {
       const exerciseId = choose();
+      const state = athlete.training;
+      const draft = open.some(s => s.id === state.draft?.setId);
+      const original = active.workout.prescription?.find(p => p.membershipId === membershipId);
+      const changed = open.some(s => {
+        const prior = state.dynamic?.[s.id] ?? original?.sets.find(t => t.setId === s.id);
+        if (!prior) return Boolean(s.targetMetrics?.length || s.kind !== "working" || original);
+        return JSON.stringify(prior.targetMetrics) !== JSON.stringify(s.targetMetrics) ||
+          (prior.kind && prior.kind !== s.kind);
+      });
+      if ((draft || changed) && !confirm("Replace your edited open sets and their drafts with the new exercise?")) return;
+      const proposal = exerciseTargets(ui, exerciseId, membershipId);
       includeExercise(athlete, ui.catalog, exerciseId);
-      delete athlete.training.draft;
-      if (!partial) return edit(ui, [["swapExercise", { membershipId, exerciseId }]]);
-      // The engine only permits swapping a wholly unperformed exercise. Split
-      // remaining work so a substitution never relabels an actual performance.
-      athlete.training.selected = id();
-      delete athlete.training.setId;
-      return edit(ui, [
-        ...open.map(s => ["removeSet", { membershipId, setId: s.id }]),
-        ...newExercise(exercise.exerciseId, athlete.training.selected, open, { after: membershipId }),
-        ["swapExercise", { membershipId: athlete.training.selected, exerciseId }],
-      ]);
+      if (draft) delete state.draft;
+      const sets = proposal.sets.length ? proposal.sets : Array.from({ length: open.length || 1 }, () => ({}));
+      const changes = swapChanges(exercise, exerciseId, sets, state);
+      rememberProposal(state, state.selected, proposal);
+      return edit(ui, changes);
     }, "secondary");
   }
 }
@@ -422,21 +392,23 @@ function numberField(parent, field, label, value, integer = false) {
   return input;
 }
 
-export function measurementFields(parent, { add, athlete, field }, defaults, exerciseId) {
+export function measurementFields(parent, { add, athlete, field, catalog = [] }, defaults, exerciseId) {
   const value = code => defaults.find(m => m.code === code)?.value;
   const unit = athlete.config.unit ?? "lb";
-  const weight = value("load");
+  const snapshot = athlete.training?.extras?.find(item => item.id === exerciseId) ??
+    exerciseById(athlete, catalog, exerciseId) ?? catalogRecords.get(exerciseId);
+  const assisted = value("assistance") || (!value("load") && snapshot?.knowledge?.loadingMode === "assisted_bodyweight");
+  const weight = value(assisted ? "assistance" : "load");
   const amount = weight && weight.unit !== unit
     ? Number((Number(weight.amount) * (unit === "kg" ? 0.45359237 : 1 / 0.45359237)).toFixed(2))
     : weight?.amount;
-  const snapshot = athlete.training.extras?.find(item => item.id === exerciseId);
-  const dimensions = (snapshot ?? catalogRecords.get(exerciseId))?.knowledge?.trackingDimensions ?? [];
+  const dimensions = snapshot?.knowledge?.trackingDimensions ?? [];
   const hints = [];
   if (dimensions.some(d => d.metricCode === "load" && d.scope === "per_hand")) hints.push("Load per hand");
   if (dimensions.some(d => d.metricCode === "repetitions" && d.scope === "per_side")) hints.push("Reps per side");
   if (hints.length) add(parent, "small", hints.join(" · "));
   const inputs = add(parent, "div", null, "set-numbers");
-  const load = numberField(inputs, field, "Load (" + unit + ")", amount);
+  const load = numberField(inputs, field, (assisted ? "Assistance (" : "Load (") + unit + ")", amount);
   const reps = numberField(inputs, field, "Reps", value("repetitions")?.amount, true);
   const rpe = numberField(inputs, field, "RPE", value("rpe")?.amount);
   const rir = numberField(inputs, field, "RIR", value("rir")?.amount);
@@ -461,7 +433,7 @@ export function measurementFields(parent, { add, athlete, field }, defaults, exe
     // Preserve the engine's exact load when the rounded display value is untouched.
     const mass = load.value === "" ? undefined : weight && Number(load.value) === Number(amount)
       ? weight : (unit === "kg" ? kg : lb)(load.value);
-    const extra = [];
+    const extra = assisted && mass ? [{ code: "assistance", value: mass }] : [];
     if (duration.value) extra.push({
       code: "duration", value: time?.unit === "min" ? minutes(duration.value) : durationSeconds(duration.value),
     });
@@ -469,7 +441,7 @@ export function measurementFields(parent, { add, athlete, field }, defaults, exe
       code: "distance", value: { amount: distance.value, unit: length?.unit ?? "m" },
     });
     return measurements({
-      reps: reps.value === "" ? undefined : Number(reps.value), load: mass,
+      reps: reps.value === "" ? undefined : Number(reps.value), load: assisted ? undefined : mass,
       rpe: rpe.value || undefined, rir: rir.value || undefined, metrics: extra,
     });
   };
@@ -607,13 +579,34 @@ function currentExercise(parent, ui, exercise) {
   const prescription = ui.active.workout.prescription?.find(p => p.membershipId === exercise.id);
   const original = prescription?.sets?.findIndex(s => s.setId === set?.id);
   const plan = athlete.preview?.result.recommendation.exercises.find(e => e.exerciseId === prescription?.exerciseId);
-  const rest = plan?.sets[original]?.restDuration;
+  const dynamic = state.dynamic?.[set?.id];
+  const rest = dynamic?.restDuration ?? (prescription?.exerciseId === exercise.exerciseId ? plan?.sets[original]?.restDuration : undefined);
   const seconds = rest ? Math.ceil(Number(rest.amount) * (rest.unit === "min" ? 60 : 1))
     : athlete.config.rest ?? 90;
   const duration = timer(parent, ui, seconds);
   add(parent, "h3", title);
   if (exercise.substitutedFrom) {
     add(parent, "p", "Swapped from " + names[exercise.substitutedFrom] + ". Check the target before recording.");
+  }
+  const reason = state.independent?.[exercise.id]?.reason;
+  if (reason) add(parent, "small", reason);
+  const rotationMember = state.rotation?.members?.some(m => m.membershipId === exercise.id);
+  if (!prescription && !rotationMember && !reason && exercise.sets.length === 1 &&
+      set && isOpen(set) && !set.targetMetrics?.length) {
+    const offer = exerciseTargets(ui, exercise.exerciseId, exercise.id);
+    add(parent, "small", offer.reason);
+    if (offer.sets.length) {
+      const first = offer.sets[0];
+      const restHint = first.restDuration ? " · Rest " + first.restDuration.amount + " " + first.restDuration.unit : "";
+      add(parent, "p", "Suggested · " + offer.sets.length + " × " + metrics(first.targetMetrics) + restHint);
+      button(parent, "Apply suggested targets", () => {
+        if ((state.draft?.setId === set.id || set.kind !== "working") && !confirm("Replace your draft and set type with suggested targets?")) return;
+        if (state.draft?.setId === set.id) delete state.draft;
+        const changes = setChanges(exercise.id, offer.sets, state, [set]);
+        rememberProposal(state, exercise.id, offer);
+        return edit(ui, changes);
+      }, "secondary");
+    }
   }
   if (previous) {
     const describe = item => metrics(item.actualMetrics) + (item.status === "completed" ? "" : " · " + item.status);
@@ -625,7 +618,7 @@ function currentExercise(parent, ui, exercise) {
     }
   }
   if (set) {
-    const prescribed = prescription?.sets[original];
+    const prescribed = dynamic ?? (prescription?.exerciseId === exercise.exerciseId ? prescription?.sets[original] : undefined);
     if (prescribed && metrics(prescribed.targetMetrics) !== metrics(set.targetMetrics)) {
       add(parent, "small", "Originally prescribed · " + metrics(prescribed.targetMetrics));
     }
@@ -720,6 +713,7 @@ function finish(parent, ui) {
     const completion = await active.complete();
     const recorded = {
       completion, tracked: active.workout, extras: athlete.training.extras,
+      dynamic: athlete.training.dynamic, independent: athlete.training.independent,
       templateName: athlete.training.templateName, rotation: athlete.training.rotation,
       stimulus: stimulus?.value, performance: performance?.value ?? "unknown",
       attribution: attribution?.value ?? "unknown",

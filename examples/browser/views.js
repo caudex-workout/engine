@@ -114,6 +114,7 @@ export function profile(config, equipment) {
 export function displayMetrics(list, unit) {
   return list.map(({ code, value }) => {
     const amount = convert(value, unit);
+    if (code === "assistance") return amount + " " + unit + " assistance";
     if (code === "load") return amount + " " + unit;
     if (code === "repetitions") return amount + " reps";
     if (code === "duration" || code === "distance") return amount + " " + value.unit;
@@ -180,9 +181,13 @@ export function summary(parent, completion, { add, names: current, metrics }, en
     const member = tracked?.exercises[index];
     if (member?.substitutedFrom) add(parent, "small", "Replaced " + label(member.substitutedFrom, names));
     if (tracked?.origin === "recommendation" && !tracked.prescription?.some(p => p.membershipId === member?.id)) {
-      add(parent, "small", "Added during training");
+      add(parent, "small", "Extra exercise");
     }
-    for (const set of exercise.sets) {
+    for (const [i, set] of exercise.sets.entries()) {
+      const suggested = entry?.dynamic?.[member?.sets[i]?.id]?.targetMetrics;
+      if (suggested?.length && metrics(suggested) !== metrics(set.targetMetrics ?? [])) {
+        add(parent, "small", "Originally suggested · " + metrics(suggested));
+      }
       add(parent, "p", [set.kind, set.status, metrics(set.actualMetrics ?? [])].filter(Boolean).join(" · "));
       if (set.targetMetrics?.length) add(parent, "small", "Planned · " + metrics(set.targetMetrics));
     }

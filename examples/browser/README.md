@@ -49,8 +49,12 @@ equipment filter, that setup must include the chosen item. Exercises with
 unknown gear remain available for manual logging.
 Open a match for instructions where available, recent sets, preferences and
 actions to start training, add to the current workout or build a template.
-During training, type in the exercise picker for immediate matches. Use
-**Suggest for my equipment** or **Suggest replacements** for engine ranking.
+In a proposal or active workout, use **Add exercise** or **Swap exercise**.
+Search narrows the list in the selected mode. **All exercises** includes
+manual choices outside your setup. **My equipment** checks complete setups.
+**Suggestions** and **Suggested alternatives** rank compatible matches using
+your preferences and the workout. Use **Show more matches** to reach later
+results or **Clear filters** to return to the full list.
 Preferred exercises appear earlier. Exclusions prevent new selections and can
 be reversed under **Show → Excluded**. A required program lift must be
 available before that session can be generated.
@@ -119,10 +123,21 @@ converts a copy of your results. Recorded measurements retain their units.
   without consuming an occurrence or updating program loads.
 
 Generate a plan and review the reasons and any changes since the last
-prescription. Use **Edit targets** to change individual sets before
-**Accept & start**. Changes are tracking revisions, so evaluation still
-uses the original recommendation. You can
-change every exercise and set. History keeps the original prescription,
+prescription. Add or remove extras, swap a lift, restore the original or
+use **Edit targets** to change individual sets. Choose **Save preview edits**
+before leaving Today. **Accept & start** applies the changes once. **Change
+constraints** discards the proposal. The original recommendation remains
+available for evaluation.
+
+For new lifts, the engine suggests targets independently of the scheduled
+lift. In an active workout, **Apply suggested targets** is optional after
+adding an exercise. Swapping replaces open targets and preserves recorded
+work. The app explains when to enter targets yourself, for example when a
+loaded exercise has no compatible history or time is short. Reps and timed
+work can have starter targets. Enter distance manually. Assistance is shown
+separately from added weight. A suggestion never counts as a recorded set.
+
+History keeps the original prescription,
 the finished tracking record and the engine's completed-workout projection.
 Starting independently while previewing replaces the unaccepted preview.
 After **Finish & review**, accept progression, keep previous loads and

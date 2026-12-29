@@ -88,7 +88,9 @@ function referenced(athlete, id) {
   const includes = workout => workout?.exercises?.some(e => e.exerciseId === id || e.substitutedFrom === id);
   const saved = entry => includes(entry?.completion) || includes(entry?.tracked) ||
     includes(entry?.prescription) || entry?.extras?.some(e => e.id === id);
-  return includes(athlete.preview?.result?.recommendation) || athlete.training?.extras?.some(e => e.id === id) ||
+  return athlete.preview?.changes?.some(row => row.custom?.exerciseId === id) ||
+    includes(athlete.preview?.result?.recommendation) ||
+    athlete.training?.extras?.some(e => e.id === id) ||
     athlete.tracking?.snapshot.workouts.some(includes) || saved(athlete.pending) ||
     athlete.entries.some(saved) || athlete.templates?.some(includes) || Object.hasOwn(athlete.lanes, id);
 }

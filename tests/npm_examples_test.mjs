@@ -21,7 +21,11 @@ try {
     packDirectory,
     packageRoot,
   ]);
-  const [tarballName] = await readdir(packDirectory);
+  run("npm", [
+    "pack", "--json", "--ignore-scripts", "--pack-destination", packDirectory,
+    resolve("packages/exercise-catalog"),
+  ]);
+  const tarballs = await readdir(packDirectory);
   run(
     "npm",
     [
@@ -29,7 +33,7 @@ try {
       "--ignore-scripts",
       "--no-audit",
       "--no-fund",
-      join(packDirectory, tarballName),
+      ...tarballs.map(name => join(packDirectory, name)),
     ],
     project,
   );
@@ -90,6 +94,8 @@ try {
       !rotation.every(session => session.exercises.length >= 2)) {
     throw new Error("The custom program did not compose a complete four-day rotation");
   }
+  await cp(resolve("tests/browser_targets.mjs"), join(project, "browser_targets.mjs"));
+  run(process.execPath, ["browser_targets.mjs"], project);
   await bundleBrowser(project);
 
   await writeFile(

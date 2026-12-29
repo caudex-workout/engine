@@ -1419,6 +1419,7 @@ pub fn build(b: *std.Build) void {
         "tests/npm_examples_test.mjs",
     });
     npm_examples_test.step.dependOn(&npm_package_build.step);
+    npm_examples_test.step.dependOn(&exercise_catalog_package.step);
     const npm_examples_step = b.step(
         "test-npm-examples",
         "Compile and run the packed Node and browser examples",

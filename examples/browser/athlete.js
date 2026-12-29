@@ -1,4 +1,5 @@
-import { progressionChanges, editTargets, explainPrescription } from "./decisions.js";
+import { progressionChanges } from "./decisions.js";
+import { addToPreview, customize, startCustomized } from "./customization.js";
 import { capturedExercise, recommendWithHistory } from "./history-input.js";
 import { rotations } from "./rotations.js";
 import { historyPage } from "./history.js";
@@ -8,7 +9,7 @@ import { library } from "./library.js";
 import { templates, addToTemplate } from "./templates.js";
 import { availableEquipment, configureMethod, equipmentSettings, progression } from "./equipment.js";
 import { openStore, dataControls, decodeBackup } from "./store.js";
-import { track as train, reviseTargets, startManual, addCatalogExercise, includeExercise, forEvaluation, workoutCatalog, exerciseNames } from "./training.js";
+import { track as train, startManual, addCatalogExercise, includeExercise, forEvaluation, workoutCatalog, exerciseNames } from "./training.js";
 import { preferences, profile, excluded, displayMetrics, explanations, summary } from "./views.js";
 import {
   createCaudex, defineProgram, instantiateProgram, resolveNextSession,
@@ -199,7 +200,7 @@ export async function mountAthlete(root, inspect, methods) {
   }
   const selectedKey = sandbox ? "caudex-sandbox-selected" : "caudex-training-selected";
   const metrics = list => sandbox ? rawMetrics(list) : displayMetrics(list, athlete.config.unit ?? "lb");
-  const ui = { root, add, row, field, details, button, metrics, names, save, run, engine, forEvaluation, startSuggested };
+  const ui = { methods, root, add, row, field, details, button, metrics, names, save, run, engine, forEvaluation, startSuggested };
   function gear() {
     return sandbox ? equipment[athlete.config.equipment] : availableEquipment(athlete);
   }
@@ -320,8 +321,12 @@ export async function mountAthlete(root, inspect, methods) {
     if (page === "exercises") {
       const canAdd = athlete && !athlete.pending && athlete.tracking?.snapshot.workouts.find(w => w.id === athlete.workoutId)?.status !== "paused";
       const action = canAdd && {
-        label: athlete.workoutId ? "Add to workout" : "Start with this exercise",
+        label: athlete.workoutId ? "Add to workout" : athlete.preview ? "Add to preview" : "Start with this exercise",
         choose: async exerciseId => {
+          if (!athlete.workoutId && athlete.preview) {
+            selectToday();
+            return addToPreview({ ...ui, athlete, catalog }, exerciseId);
+          }
           if (!athlete.workoutId) return manual({ exerciseId });
           const current = await reloadWorkout();
           selectToday();
@@ -841,22 +846,20 @@ export async function mountAthlete(root, inspect, methods) {
     const date = sandbox ? context.asOf.slice(0, 10) : new Date(context.asOf).toLocaleDateString();
     add(parent, "h3", `${context.intent.phase} · ${context.minutes} min · ${date}`);
     const estimate = athlete.preview.estimate;
-    if (estimate) add(parent, "p", `Estimated ${estimate.estimatedDurationMinutes} of ${context.minutes} min · ${estimate.reason}`);
-    const readers = [];
-    if (!sandbox) add(parent, "p", "Proposed workout · Your program stays here until you review the results.");
-    for (const [index, exercise] of result.recommendation.exercises.entries()) {
+    const changed = athlete.preview.changes?.some(row => row.custom);
+    if (estimate) add(parent, "p", (changed ? "Original plan · " : "") + `Estimated ${estimate.estimatedDurationMinutes} of ${context.minutes} min · ${estimate.reason}`);
+    let collect;
+    if (!sandbox) {
+      add(parent, "p", "Proposed workout · Your program stays here until you review the results.");
+      collect = customize(parent, { ...ui, athlete, catalog });
+    } else for (const exercise of result.recommendation.exercises) {
       add(parent, "h4", names[exercise.exerciseId]);
-      if (!sandbox) explainPrescription(parent, exercise, athlete, ui);
-      for (const set of exercise.sets) {
-        const rest = !sandbox && set.restDuration;
-        add(parent, "p", metrics(set.targetMetrics) + (rest ? " · Rest " + rest.amount + " " + rest.unit : ""));
-      }
-      if (!sandbox) readers.push(editTargets(parent, exercise, index, ui, athlete.config.unit));
+      for (const set of exercise.sets) add(parent, "p", metrics(set.targetMetrics));
       if (realization && ["fly", "db-fly"].includes(exercise.exerciseId) && !context.excludedIds && !excluded(athlete.config.fly).length) {
         button(parent, "Substitute fly", () => generate({ ...context, excludedIds: [exercise.exerciseId] }), "secondary");
       }
     }
-    if (realization) add(parent, "p", `Accessory volume · ${sandbox ? realization.binding : realization.binding.replaceAll("_", " ")} · ${realization.actual_sets} sets`);
+    if (realization) add(parent, "p", (changed ? "Original plan · " : "") + `Accessory volume · ${sandbox ? realization.binding : realization.binding.replaceAll("_", " ")} · ${realization.actual_sets} sets`);
     if (sandbox) details(parent, "Prescription and explanation trace", result);
     else {
       add(parent, "p", "Default rest · " + (athlete.config.rest ?? 90) + " seconds");
@@ -865,15 +868,14 @@ export async function mountAthlete(root, inspect, methods) {
     }
     const actions = row(parent);
     button(actions, "Accept & start", async () => {
-      const edits = readers.flatMap(read => read());
-      const workout = await engine.startProgramWorkout(result, {
-        catalog, scope: { hostScopeKey: athlete.id, athleteId: athlete.id },
-      });
-      athlete.workoutId = workout.workout.id;
-      if (!sandbox) {
-        if (edits.length) await reviseTargets(engine, athlete, persistence, athlete.workoutId, edits);
-        athlete.training = {};
-        for (const exercise of result.recommendation.exercises) includeExercise(athlete, catalog, exercise.exerciseId);
+      if (sandbox) {
+        const workout = await engine.startProgramWorkout(result, {
+          catalog, scope: { hostScopeKey: athlete.id, athleteId: athlete.id },
+        });
+        athlete.workoutId = workout.workout.id;
+      } else {
+        collect();
+        await startCustomized({ athlete, engine, persistence, catalog });
         window.scrollTo(0, 0);
       }
       return save();

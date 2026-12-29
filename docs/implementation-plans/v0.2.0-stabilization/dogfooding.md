@@ -5,8 +5,9 @@
 Make the offline PWA reliable enough to be someone's only everyday workout
 tracker. Keep decisions reproducible from explicit inputs and explainable
 across hosts. **W01 complete at `4a08ef6`. W02 complete at `e98c995`.
-W03 verified locally on 2026-12-29. Next is W04, exercise selection,
-customization and dynamic targets.** W04–W15 remain open.
+W03 complete at `e159991`. W04 verified locally on 2026-12-29.
+Next is W05, workout lifecycle and program advancement semantics.**
+W05–W15 remain open.
 Preserve the original probes below for W15.
 
 Use this sequence for dogfooding. Reuse the [stabilization roadmap](roadmap.md)
@@ -261,34 +262,56 @@ requiring the union of two setups could reject both valid pairs.
 
 ### W04 — Exercise selection, customization, and dynamic targets
 
-Use W03 eligibility and establish W05 ownership of progression before attaching
-targets. Keep original prescription, revised intent and actuals distinct.
+**Resolved locally on 2026-12-29.** The scheduled proposal and active
+workout share selection. The existing laboratory fly example still demonstrates
+whole-session recomposition.
 
-- **DF04 · missing host path.** `athlete.js` prescription renders target edits
-  and conditional fly substitution. `startProgramWorkout` creates memberships
-  only on acceptance. Library start can instead create independent work.
-  → Add, edit and remove extras in preview, reload, cancel or accept exactly
-  once with original attribution intact. Test `training` preview isolation
-  and failed starts.
-- **DF06 · misleading filter.** Probe 3, `training.js` picker replaces results
-  and moves focus. Status exists, input silently exits ranking. → Show mode,
-  result count and explicit reset, distinguish capped results from full
-  library and allow reaching later matches. Exercise empty and zero-result
-  searches by touch and keyboard in `library` and `mobile-workout`.
-- **DF11 · unclear relationship.** Same picker with omitted current ID
-  separates query and Replacement select. → Group and label them, announce
-  counts and clear stale choices. Verify no self-swap, empty results, reset
-  and selected replacement in `training`.
-- **DF21 · deliberate attribution boundary, missing optional recommendation.**
-  `training.js` adds unplanned sets and can retain old targets on swap.
-  `history-input.js` prescribedCompletion matches membership and exercise.
-  Compatible history can inform later work. `composeSession`, `recommendProgram`
-  and `evaluateProgram` support configured slots and progression state,
-  not automatic equivalence. → Offer explained targets for eligible new
-  lifts using their own history, method, units and state ID. Explain manual
-  fallback. Decide independent progression vs explicit program amendment.
-  Test partial swaps, no history, incompatible metrics, reload and acceptance
-  without awarding the original lane credit (`training` extra and swap cases).
+- **DF04.** The proposal previously supported only set edits and one fly
+  alternative. `customization.js` keeps additions, replacements and overrides
+  beside the immutable recommendation. Save edits, remove extras, restore a
+  program lift, or cancel before starting. The library offers Add to preview.
+  Acceptance stages the original memberships and tracking changes in one
+  journal commit. An unchanged proposal retains its original backup shape.
+- **DF06 and DF11.** The old suggestion buttons silently replaced a separate
+  list and typing dropped the filter. `picker.js` groups search and results,
+  exposes the selected mode, counts, pagination and reset, and excludes the
+  current exercise on swaps. All exercises includes manual choices. My
+  equipment requires a complete W03 setup. Engine suggestions use today's
+  available gear, selected lifts, preferences and the exercise being replaced.
+  A new query retains the mode and clears stale matches.
+- **DF21.** Additions previously had no programming path and swaps copied
+  unrelated targets. `targets.js` requests one independent fixed slot through
+  `composeSession` with an exercise-specific state ID. The host supplies
+  methodology configuration, equipment, the latest matching working session
+  and the time left after reserving retained work. The engine checks the
+  budget and produces the prescription. Up to three sets are requested, fewer
+  on recovery days, partial swaps or tight budgets. The rest of the workout
+  stays fixed. Unloaded and timed starter policies can work without history.
+  Loaded and assisted work needs compatible evidence. Distance is manual.
+  The UI explains missing equipment, incompatible history, unsupported
+  dimensions and insufficient time.
+- **Ownership for W05.** A change applies to this occurrence. Independent
+  work can inform later history but cannot update a displaced program lane.
+  `training.js` retains the independent method and original set suggestions,
+  tracking revisions and actuals separately. Active additions offer opt-in
+  targets. Swaps protect edited sets and drafts, split off only open work
+  after logging, and leave blank targets when programming is unavailable.
+  Program evaluation still requires the prescribed membership and exercise.
+  No engine protocol, accepted progression or released migration changed.
+- **Regressions.** Packaged `customization` exercises preview isolation, edits,
+  removal, cancellation, reload, failed write and retry, and independent
+  targets through acceptance. `library` and `mobile-workout` cover complete
+  setups, search, paging, reset, empty results, keyboard and touch. `training`
+  replaces the old bench-to-squat target-copy expectation and checks timed
+  overrides, actuals, partial swaps and unchanged attribution. The existing
+  restore test caught empty customization rows on unchanged starts.
+  `tests/browser_targets.mjs` exercises packed WASM with built-in and custom
+  lifts, alternative setups, multiple modalities, time limits, readiness,
+  mixed loads, kg/lb increments, history, assistance and manual fallback.
+- **Verification on 2026-12-29.** `zig build check --summary failures` passed.
+  `node tests/e2e/run.mjs local` passed 85/85 in Chromium. The same build
+  passed 32/32 with `node tests/e2e/run.mjs local --reuse --project=mobile-chromium customization.spec training.spec library.spec mobile-workout.spec`.
+  Physical device and deployment checks remain with W15.
 
 ### W05 — Workout lifecycle and program advancement semantics
 

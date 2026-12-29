@@ -40,6 +40,34 @@ async function reachable(control) {
   })).toBe(true);
 }
 
+test("the picker pages through the catalog and keeps equipment filtering explicit", async ({ page }) => {
+  await openTraining(page);
+  const coach = page.locator("#coach");
+  const tap = name => coach.getByRole("button", { name, exact: true }).tap();
+  await tap("Track without a program");
+  await tap("Start empty workout");
+  const picker = coach.getByRole("group", { name: "Choose an exercise" });
+  const query = picker.getByLabel("Search exercises");
+  const choices = picker.getByLabel("Exercise to add");
+  const status = picker.getByRole("status");
+  await expect(status).toContainText("All exercises · Showing 60 of");
+  await tap("Show more matches");
+  await expect(choices.locator("option")).toHaveCount(120);
+  const later = await choices.locator("option").nth(87).getAttribute("value");
+  await choices.selectOption(later);
+  await tap("My equipment");
+  await query.fill("no matching exercise");
+  await query.press("Enter");
+  await expect(query).toBeFocused();
+  await expect(choices).toBeDisabled();
+  await expect(status).toContainText("My equipment · No matches");
+  await tap("Clear filters");
+  await expect(query).toHaveValue("");
+  await expect(status).toContainText("All exercises · Showing 60 of");
+  await expect(choices).not.toHaveValue(later);
+  await expect.poll(() => page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test("repeat a set by touch, keep the workout after canceling discard, then review history", async ({ page }) => {
   const { coach, button, tap } = await start(page);
   const load = coach.getByLabel("Load (lb)", { exact: true });

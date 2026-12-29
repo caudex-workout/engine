@@ -186,7 +186,7 @@ const timing = {
   press: [45, 90], fly: [45, 90], "db-fly": [45, 60],
 };
 export function activity(id, sets, restSeconds, transition) {
-  const [activeSeconds, setupSeconds] = timing[id];
+  const [activeSeconds, setupSeconds] = Object.hasOwn(timing, id) ? timing[id] : [60, 60];
   return { sets, activeSeconds, restSeconds, setupSeconds, transitionSeconds: transition ? 60 : 0 };
 }
 
