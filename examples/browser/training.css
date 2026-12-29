@@ -104,7 +104,7 @@
 #coach .training .actions > .add-exercise[open] { flex-basis: 100%; padding-bottom: .85rem; }
 #coach .training > h3 { scroll-margin-top: calc(7.75rem + env(safe-area-inset-top)); }
 @media (min-height: 38rem) {
-  #coach .training .rest-clock:has(button:last-child:not([hidden])) {
+  #coach .training .rest-clock:is(.rest-over, :has(> button:last-child:not([hidden]))) {
     position: sticky;
     top: env(safe-area-inset-top);
     z-index: 1;
@@ -121,7 +121,7 @@
   #coach .training .rest-duration { grid-column: span 4; display: flex; align-items: center; justify-content: end; gap: .5rem; }
   #coach .training .rest-duration select { width: 6.5rem; }
   #coach .training .rest-clock button { grid-column: span 2; }
-  #coach .training .rest-clock button:first-of-type { grid-column: 1 / -1; }
+  #coach .training .rest-clock > button:first-of-type { grid-column: 1 / -1; }
 
   #coach .training .set-numbers > label { overflow-wrap: anywhere; }
   #coach .training .set-actions button { padding-inline: .25rem; }
@@ -143,3 +143,21 @@
 #coach .training .set-target { display: grid; gap: .25rem; }
 #coach .training .destructive { color: var(--error); border-color: currentColor; }
 #coach .training .cancel-edit { color: var(--error); border-color: transparent; }
+
+#coach .training .rest-source { flex-basis: 100%; grid-column: 1 / -1; }
+#coach .training .rest-source button { margin-left: .75rem; }
+#coach .training .rest-over { border-color: var(--acid); background: var(--surface); }
+#coach .training .rest-over strong { white-space: normal; }
+@media (prefers-reduced-motion: no-preference) {
+  .training .rest-pulse { animation: rest-ready 1.8s ease-in-out 3; }
+}
+@keyframes rest-ready {
+  50% { box-shadow: inset 0 0 0 3px var(--acid); }
+}
+#coach .training .exercise-transition {
+  padding: .6rem .8rem;
+  background: var(--acid);
+  color: var(--canvas);
+  font-weight: 700;
+  border-radius: .4rem;
+}

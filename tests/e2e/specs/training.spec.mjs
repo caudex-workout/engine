@@ -222,6 +222,35 @@ test("edited targets, actual work and accepted progression remain distinct acros
   });
 });
 
+test("automatic rest uses the recorded prescription unless overridden", async ({ page }) => {
+  const { coach, click, workout } = await training(page, "Track without a program");
+  await click("Start empty workout");
+  await coach.getByLabel("Search exercises").fill("Plank");
+  await coach.getByLabel("Exercise to add").selectOption("free-exercise-db:Plank");
+  await click("Add exercise");
+  await click("Apply suggested targets");
+  const first = (await workout()).exercises[0].sets[0];
+  const rest = (await stored(page))[0].training.dynamic[first.id].restDuration;
+  const seconds = Math.ceil(Number(rest.amount) * (rest.unit === "min" ? 60 : 1));
+  const start = Date.now() + 60_000;
+  await page.clock.setFixedTime(start);
+  await expect(coach.locator(".rest-source")).toContainText("Prescribed");
+  await click("Record set");
+  expect((await stored(page))[0].training.restUntil).toBe(start + seconds * 1000);
+  await coach.getByRole("combobox", { name: "Auto rest" }).selectOption("custom");
+  await coach.getByLabel("Custom rest minutes").fill("0");
+  await coach.getByLabel("Custom rest seconds").fill("1");
+  await click("Apply rest");
+  expect((await stored(page))[0].training.restUntil).toBe(start + seconds * 1000);
+  await click("Record set");
+  expect((await stored(page))[0].training.restUntil).toBe(start + 1000);
+  await click("Pause");
+  await page.clock.setFixedTime(start + 2000);
+  await expect(coach.locator(".rest-over")).toHaveCSS("animation-name", "rest-ready");
+  await click("Resume workout");
+  await expect(coach.locator(".rest-over")).toHaveCSS("animation-name", "none");
+});
+
 test("pause, reorder, swap, skip and correct a prescribed workout", async ({ page }) => {
   const { coach, click, workout } = await training(page);
   await click("Generate workout");

@@ -8,8 +8,9 @@ across hosts. **W01 complete at `4a08ef6`. W02 complete at `e98c995`.
 W03 complete at `e159991`. W04 complete at `022c3c7`. W05 verified locally on 2026-12-29.
 W06 verified locally on 2026-12-29.
 W07 verified locally on 2026-12-29.
-Next is W08, rest timers, notifications and screen wake lock.**
-W08–W15 remain open.
+W08 verified locally on 2026-12-29.
+Next is W09, historical workout management and reconciliation.**
+W09–W15 remain open.
 Preserve the original probes below for W15.
 
 Use this sequence for dogfooding. Reuse the [stabilization roadmap](roadmap.md)
@@ -547,24 +548,56 @@ device checks remain with W15.
 
 ### W08 — Rest timers, notifications, and screen wake lock
 
-Host only, using W06 time definitions. Extend `mobile-workout` elapsed-rest
-and defaults cases with mocked capabilities and installed-device checks.
+Browser host only. W06 workout and effort time definitions are unchanged.
 
-- **DF12 · unclear state, physical lock unverified.** screenControl requests
-  a sentinel, changes to an inverse action and handles release. Pause releases
-  it. No durable intent to reacquire on return. → Show requested vs held,
-  denied, released and unavailable states. Test visibility return, pause,
-  finish and user opt-out without promising OS behavior.
-- **DF16 · constrained override.** timer offers Default, Off and 30/60/90/120/180.
-  Prescribed rest precedes athlete default (normally 90 s). → Support bounded
-  whole seconds alongside Default and Off, align with settings validation,
-  persist custom values and test invalid input, reload and reset.
-- **DF17 · partial signal.** restUntil survives suspension. Expiry shows
-  “Rest over” with status role and brief vibration only on a timely visible
-  tick. No notification path. → Give one accessible visual cue and opt-in
-  notification where supported. Test denied permission, reduced motion,
-  skip/restart and overdue return without duplicates. Document background
-  delivery limits on tested devices.
+**DF16 · resolved.** `rest.js` uses W06 duration fields for a workout override
+of 1–1,800 whole seconds. Previous numeric choices remain valid. Default
+uses the recorded set’s dynamic or original applicable prescription, then
+athlete settings, then 90 seconds. The source and next duration remain
+visible during countdown. Off cancels rest and preserves manual start.
+
+**DF18 · reinforced.** W07’s single recording status becomes a contrasting
+banner only when recording moves to another open exercise. Added and removed
+sets change which recording triggers the banner. Manual selection, corrections,
+skips and the final workout set do not announce an automatic transition.
+Recording starts rest only with work remaining. Pause freezes active time
+while the rest deadline continues, including on the paused screen.
+
+**DF17 · resolved in the host.** Refresh, visibility return and reload derive
+remaining time from the stored deadline. Expiry gives a persistent status
+and three slow border pulses unless reduced motion is enabled. A device-local
+receipt and per-rest notification tag suppress repeats. A new interval gets
+a new ID. Permission is requested only on opt-in. Without durable receipt
+storage the visual cue still works. Alerts and vibration are suppressed
+30 seconds after expiry to avoid stale reminders. The service worker displays
+notifications on request. It cannot ensure a sleeping page runs on time.
+
+**DF12 · resolved in the host.** `wake.js` separates the workout preference
+from the live sentinel, reports denial, failure, release and unsupported
+browsers, and retries on visibility return or resume. Opt-out, pause, leaving
+the workout and finishing release the lock. A late grant is released when
+its request has been superseded.
+
+**Regression coverage.** `mobile-workout` covers custom bounds and reset,
+pause, reload, overdue return, transition feedback, skip/restart, denial,
+reduced motion and duplicate suppression. `training` checks prescribed
+precedence, override, paused expiry and pulse replay. `wake` simulates denial,
+revocation, hide/show, pause/resume, opt-out, abandonment and missing support.
+
+**Verification on 2026-12-29.** `zig build check -j2 --summary failures`
+passed. In the two-profile Chromium run, 70 cases passed and two failed
+because the new precedence test assumed every generated set prescribed
+rest. The corrected test uses an explicit timed prescription. All 20 focused
+desktop and mobile cases passed on the rebuilt app, including the corrected
+test, rotation lookup and pause/resume.
+
+**W15 physical checks pending.** Compare browser tabs and installed PWAs on
+iOS and Android. Record OS/browser versions, permission prompts, blocked
+and revoked permission, lock-screen delivery, vibration and battery-saver
+revocation. Background, lock and force-close across expiry. Check the
+deadline on return, absence of repeated alerts, actual screen dimming,
+and release after finish. Neither installation nor a held wake lock guarantees
+delivery or prevents the OS from locking the device.
 
 ### W09 — Historical workout management and reconciliation
 

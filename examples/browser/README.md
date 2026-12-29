@@ -258,12 +258,29 @@ Use hours, minutes and fractional seconds for targets, results and corrections.
 Minutes and seconds must each be below 60.
 
 Use **Settings → Rest** to set a default from 1 to 1,800 seconds.
-During a workout, **Auto rest** overrides the default and any prescribed
-duration for subsequent sets in that workout. Choose **Off** to clear the
-countdown and start rests manually. Pause keeps the deadline. Reopening
-the workout shows time remaining or **Rest over** from the stored deadline.
-Background alerts are not guaranteed. Foreground vibration and screen
-wake locks depend on device support.
+With **Auto rest → Default**, the recorded set’s prescription takes priority
+over Settings (normally 1:30). **Custom** overrides both for this workout.
+Enter 1 to 1,800 whole seconds using the duration fields and choose **Apply
+rest**. The next rest and its source appear beside the countdown. Changing
+the duration leaves a running rest alone. **Off** clears it and leaves
+**Start rest** available.
+
+Recording starts rest when another set remains, including across exercises.
+A highlighted announcement names the next exercise. Corrections and manual
+navigation do not start a countdown. Pause keeps the rest deadline. After
+a reload or suspension the timer shows the remaining time or **Rest over**.
+Three slow pulses mark completion unless reduced motion is requested.
+
+**Enable rest notifications** opts this workout into browser alerts. Permission,
+a working service worker and local storage are required. The page must be
+running to request an alert. Backgrounding, closing the app or locking the
+device can delay or prevent it, even for an installed app. Returning 30 seconds
+or more after expiry shows the result silently.
+
+**Request screen wake lock** saves a preference for this workout. **Held**
+means the browser granted the request. Your device can still lock. Pausing or
+hiding the app releases the lock. Resuming or returning retries while enabled.
+If denied or released, you can also clear and recheck the preference.
 
 Tap **+** or **−** to change a measurement. Load uses the equipment increment
 when available, otherwise 5 lb or 2.5 kg. Enter advances between fields.

@@ -1,3 +1,5 @@
+import { releaseScreen, screenControl } from "./wake.js";
+import { timer, pausedRest, notificationControl } from "./rest.js";
 import { moveButton } from "./views.js";
 import { durationFields, effortTimer, formatDuration, stopEffort } from "./duration.js";
 import { picker } from "./picker.js";
@@ -174,6 +176,7 @@ async function edit({ athlete, active, engine, persistence, save }, changes) {
   const sets = next.workouts.find(workout => workout.id === workoutId).exercises.flatMap(exercise => exercise.sets);
   const retained = new Set(sets.filter(set => set.status !== "skipped").map(set => set.id));
   const state = athlete.training;
+  if (!sets.some(isOpen)) delete state.restUntil;
   if (state.draft && !retained.has(state.draft.setId)) delete state.draft;
   for (const map of [state.setDrafts, state.durationSources]) {
     for (const id of Object.keys(map ?? {})) if (!retained.has(id)) delete map[id];
@@ -196,45 +199,6 @@ function revealEditor() {
   }
 }
 
-let wakeLock;
-async function releaseScreen() {
-  const lock = wakeLock;
-  wakeLock = undefined;
-  await lock?.release().catch(() => {});
-}
-
-function screenControl(panel, ui) {
-  if (!navigator.wakeLock) return;
-  const control = ui.button(panel, "Keep screen on", async () => {
-    if (wakeLock) return releaseScreen();
-    try {
-      const lock = await navigator.wakeLock.request("screen");
-      if (!panel.isConnected) return lock.release();
-      wakeLock = lock;
-      control.textContent = "Allow screen lock";
-      lock.addEventListener("release", () => {
-        if (wakeLock === lock) wakeLock = undefined;
-        document.querySelector(".training .screen-lock")?.replaceChildren("Keep screen on");
-      }, { once: true });
-    } catch {
-      control.textContent = "Screen lock unavailable";
-    }
-  }, "secondary");
-  control.classList.add("screen-lock");
-  if (wakeLock) control.textContent = "Allow screen lock";
-}
-
-if (typeof window !== "undefined") {
-  window.addEventListener("pagehide", releaseScreen);
-  window.addEventListener("hashchange", releaseScreen);
-}
-
-function elapsed(seconds) {
-  return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
-}
-
-const restOptions = { "": "Default", 0: "Off", 30: "30s", 60: "60s", 90: "90s", 120: "120s", 180: "180s" };
-
 // The saved deadline is authoritative. A suspended tab may miss every tick.
 if (typeof window !== "undefined") {
   const refresh = () => {
@@ -244,57 +208,6 @@ if (typeof window !== "undefined") {
   };
   window.addEventListener("pageshow", refresh);
   document.addEventListener("visibilitychange", refresh);
-}
-
-function timer(parent, { athlete, add, button, field, save, run }, seconds) {
-  const state = athlete.training;
-  const panel = add(parent, "div", null, "rest-clock");
-  const display = add(panel, "strong");
-  display.role = "timer";
-  const choice = field(panel, "Auto rest", state.autoRest ?? "", restOptions);
-  choice.parentElement.classList.add("rest-duration");
-  choice.onchange = () => run(() => {
-    if (choice.value === "") delete state.autoRest;
-    else state.autoRest = Number(choice.value);
-    if (state.autoRest === 0) delete state.restUntil;
-    return save();
-  });
-  const duration = Object.hasOwn(restOptions, state.autoRest) && Number.isInteger(state.autoRest)
-    ? state.autoRest : seconds;
-  const start = button(panel, "Start rest", () => {
-    stopEffort(state);
-    state.restUntil = Date.now() + (duration || seconds) * 1000;
-    return save();
-  }, "secondary");
-  const adjust = delta => () => {
-    state.restUntil = Math.max(Date.now(), state.restUntil) + delta * 1000;
-    return save();
-  };
-  const running = [
-    button(panel, "−15s", adjust(-15), "secondary"),
-    button(panel, "+15s", adjust(15), "secondary"),
-    button(panel, "Skip rest", () => { delete state.restUntil; return save(); }, "secondary"),
-  ];
-  let tick;
-  const update = () => {
-    clearTimeout(tick);
-    if (!panel.isConnected) return;
-    const left = Math.ceil(((state.restUntil ?? 0) - Date.now()) / 1000);
-    start.hidden = left > 0;
-    for (const control of running) control.hidden = left <= 0;
-    const message = !state.restUntil ? "Rest · " + elapsed(duration || seconds)
-      : left > 0 ? "Rest · " + elapsed(left) : "Rest over";
-    display.role = message === "Rest over" ? "status" : "timer";
-    if (display.textContent !== message) display.textContent = message;
-    if (left > 0 && !document.hidden) tick = setTimeout(update, 500);
-    if (left <= 0 && state.restUntil) {
-      if (tick && Date.now() - state.restUntil < 500 && !document.hidden) navigator.vibrate?.(150);
-      tick = undefined;
-    }
-  };
-  panel.addEventListener("refresh", update);
-  update();
-  return duration;
 }
 
 export function addCatalogExercise(ui, exerciseId) {
@@ -667,8 +580,10 @@ function setEditor(parent, ui, exercise, set, previous, seconds) {
       ...key, actualMetrics, status: outcome.value, completedAt: set.recordedAt ?? now(athlete),
     }]);
     advance();
-    if (!editing && seconds) state.restUntil = Date.now() + seconds * 1000;
-    else if (!editing) delete state.restUntil;
+    if (!editing && seconds && (moreHere || nextExercise)) {
+      state.restId = id();
+      state.restUntil = Date.now() + seconds * 1000;
+    } else if (!editing) delete state.restUntil;
     await edit(ui, changes);
     const heading = ui.root.querySelector(".training > h3");
     if (!heading) return;
@@ -679,6 +594,7 @@ function setEditor(parent, ui, exercise, set, previous, seconds) {
       else if (!moreHere) message += " No sets left.";
     }
     const notice = add(heading, "small", "", "set-notice");
+    if (!editing && nextExercise) notice.classList.add("exercise-transition");
     notice.role = "status";
     // Guard the replacement button against the second tap of a double tap.
     const record = ui.root.querySelector(".training .set-actions .primary");
@@ -725,21 +641,25 @@ function currentExercise(parent, ui, exercise, heading) {
   const index = exercise.sets.slice(0, exercise.sets.indexOf(set)).filter(item => item.kind === set?.kind).length;
   const previous = sameKind?.[index] ?? sameKind?.at(-1) ?? last?.at(-1);
   const prescription = ui.active.workout.prescription?.find(p => p.membershipId === exercise.id);
-  const original = prescription?.sets?.findIndex(s => s.setId === set?.id);
-  const plan = athlete.preview?.result.recommendation.exercises.find(e => e.exerciseId === prescription?.exerciseId);
+  const rotationIndex = state.rotation?.members?.findIndex(m => m.membershipId === exercise.id) ?? -1;
+  const member = state.rotation?.members?.[rotationIndex];
+  const source = prescription ?? member;
+  const original = source?.sets?.findIndex(s => s.setId === set?.id);
+  const plan = prescription
+    ? athlete.preview?.result.recommendation.exercises.find(e => e.exerciseId === prescription.exerciseId)
+    : state.rotation?.prescription.exercises[rotationIndex];
   const dynamic = state.dynamic?.[set?.id];
-  const rest = dynamic?.restDuration ?? (prescription?.exerciseId === exercise.exerciseId ? plan?.sets[original]?.restDuration : undefined);
+  const rest = dynamic?.restDuration ?? (source?.exerciseId === exercise.exerciseId ? plan?.sets[original]?.restDuration : undefined);
   const seconds = rest ? Math.ceil(Number(rest.amount) * (rest.unit === "min" ? 60 : 1))
     : athlete.config.rest ?? 90;
-  const duration = timer(parent, ui, seconds);
+  const duration = timer(parent, ui, seconds, Boolean(rest));
   parent.append(heading);
   if (exercise.substitutedFrom) {
     add(parent, "p", "Swapped from " + names[exercise.substitutedFrom] + ". Check the target before recording.");
   }
   const reason = state.independent?.[exercise.id]?.reason;
   if (reason) add(parent, "small", reason);
-  const rotationMember = state.rotation?.members?.some(m => m.membershipId === exercise.id);
-  if (!prescription && !rotationMember && !reason && exercise.sets.length === 1 &&
+  if (!prescription && !member && !reason && exercise.sets.length === 1 &&
       set && isOpen(set) && !set.targetMetrics?.length) {
     const offer = exerciseTargets(ui, exercise.exerciseId, exercise.id);
     add(parent, "small", offer.reason);
@@ -984,7 +904,8 @@ export function track(ui) {
     await save();
     if (paused) focusExercise();
   }, paused ? "primary" : "secondary");
-  if (!paused) {
+  if (paused) pausedRest(panel, ui);
+  else {
     const exercise = workout.exercises.find(e => e.id === state.selected)
       ?? workout.exercises.find(e => e.sets.some(isOpen)) ?? workout.exercises.at(-1);
     if (exercise) {
@@ -1020,7 +941,8 @@ export function track(ui) {
   }
   const tools = row(panel);
   tools.classList.add("workout-tools");
-  if (!paused) screenControl(tools, ui);
+  screenControl(tools, ui);
+  notificationControl(tools, ui);
   button(tools, "Abandon workout", async () => {
     if (!confirm("Discard all sets in this workout? Your program will not advance.")) return;
     await active.abandon();

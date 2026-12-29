@@ -75,6 +75,8 @@ test("repeat a set by touch, keep the workout after canceling discard, then revi
   await load.fill("85");
   await reps.fill("8");
   await tap("Record set");
+  await expect(button("Skip rest")).toHaveCount(0);
+  await tap("Start rest");
   for (const name of ["Add set", "Finish workout", "−15s", "+15s", "Skip rest"]) {
     await reachable(button(name));
   }
@@ -109,21 +111,30 @@ test("rest uses elapsed wall time across app closures and can be switched off", 
   const { coach, tap } = await start(page);
   const rest = coach.getByRole("combobox", { name: "Auto rest", exact: true });
   await coach.getByLabel("Reps", { exact: true }).fill("8");
-  await rest.selectOption("60");
+  await tap("Add set");
+  await rest.selectOption("custom");
+  await coach.getByLabel("Custom rest minutes").fill("1");
+  await coach.getByLabel("Custom rest seconds").fill("7");
+  await tap("Apply rest");
   await expect(coach).not.toHaveAttribute("inert", "");
   const startTime = Date.now() + 60_000;
   await page.clock.setFixedTime(startTime);
   await tap("Record set");
   await tap("+15s");
   const timer = coach.locator(".rest-clock");
-  await expect(timer).toContainText("1:15");
+  await expect(timer).toContainText("1:22");
+  await tap("Pause");
+  await page.clock.setFixedTime(startTime + 12_000);
+  await page.reload();
+  await tap("Resume workout");
+  await expect(timer).toContainText("1:10");
   // Leave the app entirely so no interval or timeout can fire while away.
-  for (const [elapsed, expected] of [[45_000, "0:30"], [80_000, "Rest over"]]) {
+  for (const [elapsed, expected] of [[45_000, "0:37"], [85_000, "Rest over"]]) {
     await page.goto("about:blank");
     await page.clock.setFixedTime(startTime + elapsed);
     await page.goto("./");
     await expect(timer).toContainText(expected);
-    await expect(rest).toHaveValue("60");
+    await expect(rest).toHaveValue("custom");
   }
   await tap("Add set");
   await rest.selectOption("0");
@@ -133,6 +144,81 @@ test("rest uses elapsed wall time across app closures and can be switched off", 
   await expect(rest).toHaveValue("0");
   await expect(coach.getByRole("button", { name: "Skip rest" })).toHaveCount(0);
   expect((await stored(page))[0].training.restUntil).toBeUndefined();
+});
+
+test("custom rest rejects invalid durations and resets to the athlete default", async ({ page }) => {
+  const { coach, button, tap } = await start(page);
+  const rest = coach.getByRole("combobox", { name: "Auto rest", exact: true });
+  for (const [minutes, seconds] of [["", "0"], ["", "1.5"], ["30", "1"]]) {
+    await rest.selectOption("custom");
+    await coach.getByLabel("Custom rest minutes").fill(minutes);
+    await coach.getByLabel("Custom rest seconds").fill(seconds);
+    await button("Apply rest").tap();
+    await expect(coach.getByRole("alert")).toContainText(/rest/i);
+    expect((await stored(page))[0].training.autoRest).toBeUndefined();
+    await page.reload();
+  }
+  await rest.selectOption("custom");
+  await coach.getByLabel("Custom rest minutes").fill("30");
+  await coach.getByLabel("Custom rest seconds").fill("0");
+  await tap("Apply rest");
+  await expect(coach.locator(".rest-clock")).toContainText("30:00");
+  await rest.selectOption("");
+  await expect(coach).not.toHaveAttribute("inert", "");
+  await page.reload();
+  await expect(rest).toHaveValue("");
+  await expect(coach.locator(".rest-clock")).toContainText("1:30");
+});
+
+async function mockNotifications(page, decision) {
+  await page.addInitScript(result => {
+    Object.defineProperty(window, "Notification", { value: class {
+      static get permission() { return sessionStorage.permission ?? "default"; }
+      static async requestPermission() {
+        sessionStorage.permission = result;
+        return result;
+      }
+    } });
+    ServiceWorkerRegistration.prototype.showNotification = async () => {
+      sessionStorage.alerts = Number(sessionStorage.alerts ?? 0) + 1;
+    };
+  }, decision);
+}
+
+test("rest completion notifies once per interval and respects reduced motion", async ({ page }) => {
+  await mockNotifications(page, "granted");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const { coach, tap } = await start(page);
+  const alerts = () => page.evaluate(() => Number(sessionStorage.alerts ?? 0));
+  const time = Date.now() + 60_000;
+  await page.clock.setFixedTime(time);
+  await tap("Enable rest notifications");
+  await tap("Start rest");
+  await tap("Skip rest");
+  await page.clock.setFixedTime(time + 90_000);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  expect(await alerts()).toBe(0);
+  for (const count of [1, 2]) {
+    await tap("Start rest");
+    await page.clock.setFixedTime(time + (count + 1) * 90_000);
+    await expect(coach.locator(".rest-over")).toHaveCSS("animation-name", "none");
+    await expect.poll(alerts).toBe(count);
+    await page.reload();
+    await expect(coach.locator(".rest-clock")).toContainText("Rest over");
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    expect(await alerts()).toBe(count);
+  }
+});
+
+test("denied notifications leave the visual rest timer available", async ({ page }) => {
+  await mockNotifications(page, "denied");
+  const { coach, tap } = await start(page);
+  await tap("Enable rest notifications");
+  await expect(coach).toContainText(/denied|blocked/i);
+  await tap("Start rest");
+  await page.clock.setFixedTime(Date.now() + 95_000);
+  await expect(coach.locator(".rest-clock")).toContainText("Rest over");
+  expect(await page.evaluate(() => sessionStorage.alerts)).toBeUndefined();
 });
 
 test("manual tracking saves valid rest defaults and rejects out-of-range durations", async ({ page }) => {
@@ -265,18 +351,24 @@ test("touch logging preserves drafts across exercises and announces each transit
   await coach.getByLabel("Duration seconds", { exact: true }).fill("45");
   await selector.selectOption({ index: 0 });
   await expect(reps).toHaveValue("7");
+  await expect(coach.locator(".exercise-transition")).toHaveCount(0);
   await tap("Record set");
   // A second activation on the newly rendered button must not log the next draft.
   await record.evaluate(element => element.click());
   await expect(coach).toContainText("1 set logged · 2 sets left");
   await expect(reps).toHaveValue("9");
   await expect(coach.locator(".set-notice")).toContainText("Set 1 recorded");
+  await expect(coach.locator(".exercise-transition")).toHaveCount(0);
   await tap("Record set");
   await expect(coach.locator(".set-notice")).toContainText("Next exercise · Plank");
+  await expect(coach.locator(".exercise-transition")).toBeVisible();
+  await expect(button("Skip rest")).toBeVisible();
   await expect(coach.getByLabel("Duration seconds", { exact: true })).toHaveValue("45");
   await tap("Record set");
   await expect(coach.locator(".set-notice")).toContainText("No sets left");
   await expect(coach).toContainText("3 sets logged · 0 sets left");
+  await expect(coach.locator(".exercise-transition")).toHaveCount(0);
+  await expect(button("Skip rest")).toHaveCount(0);
   await page.setViewportSize({ width: 720, height: 360 });
   await page.evaluate(() => { document.documentElement.style.fontSize = "125%"; });
   await tap("Add set");
