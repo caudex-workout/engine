@@ -43,7 +43,7 @@ try {
     startedAt: "2026-07-25T12:00:00Z",
     completedAt: "2026-07-25T13:00:00Z",
     exercises: [],
-  });
+  }, { elapsedMs: 3600000, activeMs: 3000000 });
   await adapter.appendCompletedWorkout("athlete-1", {
     id: "earlier",
     startedAt: "2026-07-24T12:00:00Z",
@@ -202,7 +202,7 @@ try {
   }
   const revised = structuredClone(active);
   Object.assign(revised.snapshot.workouts[0], {
-    revision: 2, status: "paused", annotations: { notes: "finish later" },
+    revision: 2, status: "paused", timing: { elapsedMs: 1234, activeMs: 1100 }, annotations: { notes: "finish later" },
   });
   Object.assign(revised.snapshot.workouts[0].exercises[0].sets[0], {
     status: "partial", actualMetrics: [{ code: "repetitions", value: { amount: "4", unit: "count" } }],
@@ -313,7 +313,11 @@ try {
       throw new Error("portable import did not round trip exact IndexedDB records");
     }
     const restored = (await importedAdapter.loadActiveWorkout("athlete-1", "active-1"))?.snapshot.workouts?.[0];
-    if (restored?.status !== "paused" || restored.annotations?.notes !== "finish later" ||
+    const roundTrip = await importedAdapter.exportPortable({ hostScopeKey: "athlete-1", exportedAt: exported.exportedAt });
+    if (roundTrip.completedWorkouts?.find(row => row.workout.id === "later")?.timing?.activeMs !== 3000000 ||
+        roundTrip.completedWorkouts?.find(row => row.workout.id === "earlier")?.timing != null)
+      throw new Error("portable history lost measured or unknown duration");
+    if (restored?.timing?.activeMs !== 1100 || restored?.status !== "paused" || restored.annotations?.notes !== "finish later" ||
         restored.exercises?.[0]?.sets?.[0]?.effort?.side !== "left") {
       throw new Error("paused workout details were lost on import");
     }

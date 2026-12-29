@@ -1,6 +1,7 @@
 import type {
   AthleteProfile,
   CompletedWorkout,
+  TrackedWorkout,
   Exercise,
   JsonValue,
   MethodologyState,
@@ -153,6 +154,7 @@ export interface CompletedWorkoutSink {
   appendCompletedWorkout(
     hostScopeKey: string,
     workout: CompletedWorkout,
+    timing?: TrackedWorkout["timing"],
   ): Promise<void>;
 }
 

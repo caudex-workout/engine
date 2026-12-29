@@ -15,7 +15,7 @@ const c = @cImport({
 });
 
 pub const adapter_version = "0.1.0";
-pub const schema_version: u32 = 14;
+pub const schema_version: u32 = 15;
 pub const minimum_schema_version: u32 = 1;
 
 pub const Options = struct {
@@ -561,20 +561,37 @@ pub const Adapter = opaque {
         host_scope_key: []const u8,
         workout: persistence.canonical.CompletedWorkout,
     ) persistence.CapabilityError!void {
+        try self.appendCompletedRecord(allocator, .{ .hostScopeKey = host_scope_key, .workout = workout });
+    }
+
+    fn appendCompletedRecord(
+        self: *Adapter,
+        allocator: std.mem.Allocator,
+        record: portable.CompletedWorkoutRecord,
+    ) persistence.CapabilityError!void {
+        const workout = record.workout;
         const payload = try encodeAlloc(allocator, workout);
         defer allocator.free(payload);
         var statement = try self.prepare(
             \\INSERT INTO history
-            \\  (host_scope_key, completed_at, workout_id, payload)
-            \\VALUES (?1, ?2, ?3, ?4)
+            \\  (host_scope_key, completed_at, workout_id, payload, elapsed_ms, active_ms)
+            \\VALUES (?1, ?2, ?3, ?4, ?5, ?6)
             \\ON CONFLICT (host_scope_key, completed_at, workout_id)
-            \\DO UPDATE SET payload = excluded.payload
+            \\DO UPDATE SET payload = excluded.payload, elapsed_ms = excluded.elapsed_ms,
+            \\ active_ms = excluded.active_ms
         );
         defer statement.finalize();
-        try statement.bindText(1, host_scope_key);
+        try statement.bindText(1, record.hostScopeKey);
         try statement.bindText(2, workout.completedAt);
         try statement.bindText(3, workout.id);
         try statement.bindText(4, payload);
+        if (record.timing) |timing| {
+            try statement.bindInt(5, timing.elapsedMs);
+            try statement.bindInt(6, timing.activeMs);
+        } else {
+            try statement.bindNull(5);
+            try statement.bindNull(6);
+        }
         try statement.done();
     }
 
@@ -649,6 +666,10 @@ pub const Adapter = opaque {
         if (current < 14) try self.applyMigration(
             14,
             @embedFile("sqlite/migrations/014_workout_lifecycle.sql"),
+        );
+        if (current < 15) try self.applyMigration(
+            15,
+            @embedFile("sqlite/migrations/015_workout_timing.sql"),
         );
     }
 
@@ -1566,6 +1587,35 @@ fn readLifecycle(comptime T: type, allocator: std.mem.Allocator, statement: Stat
     return value;
 }
 
+fn readTiming(
+    statement: Statement,
+    index: c_int,
+    start: tracking.Timestamp,
+    end: ?tracking.Timestamp,
+) TrackingError!?tracking.WorkoutTiming {
+    const elapsed_type = c.sqlite3_column_type(statement.raw, index);
+    const active_type = c.sqlite3_column_type(statement.raw, index + 1);
+    if (elapsed_type == c.SQLITE_NULL and active_type == c.SQLITE_NULL) return null;
+    if (elapsed_type != c.SQLITE_INTEGER or active_type != c.SQLITE_INTEGER) return error.InvalidData;
+    const timing: tracking.WorkoutTiming = .{
+        .elapsed_ms = std.math.cast(u64, c.sqlite3_column_int64(statement.raw, index)) orelse return error.InvalidData,
+        .active_ms = std.math.cast(u64, c.sqlite3_column_int64(statement.raw, index + 1)) orelse return error.InvalidData,
+    };
+    if (!timing.valid(start, end)) return error.InvalidData;
+    return timing;
+}
+
+fn bindTiming(statement: Statement, index: c_int, workout: tracking.Workout) TrackingError!void {
+    if (workout.timing) |timing| {
+        if (!timing.valid(workout.started_at, workout.completed_at)) return error.InvalidData;
+        try statement.bindInt(index, timing.elapsed_ms);
+        try statement.bindInt(index + 1, timing.active_ms);
+    } else {
+        try statement.bindNull(index);
+        try statement.bindNull(index + 1);
+    }
+}
+
 fn persistWorkoutState(
     self: *Adapter,
     allocator: std.mem.Allocator,
@@ -1577,7 +1627,7 @@ fn persistWorkoutState(
     defer allocator.free(prescription);
     var update = try self.prepare(
         \\UPDATE tracking_workouts SET revision = ?1, status = ?2, completed_at = ?3,
-        \\ origin = ?7, provenance_json = ?8, prescription_json = ?9, annotations_json = ?10
+        \\ origin = ?7, provenance_json = ?8, prescription_json = ?9, annotations_json = ?10, elapsed_ms = ?11, active_ms = ?12
         \\WHERE host_scope_key = ?4 AND athlete_id = ?5 AND workout_id = ?6
     );
     defer update.finalize();
@@ -1593,6 +1643,7 @@ fn persistWorkoutState(
     const annotations = if (workout.annotations) |value| try encodeAlloc(allocator, value) else null;
     defer if (annotations) |value| allocator.free(value);
     if (annotations) |value| try update.bindText(10, value) else try update.bindNull(10);
+    try bindTiming(update, 11, workout);
     try update.done();
 
     var delete_sets = try self.prepare(
@@ -1694,7 +1745,7 @@ fn loadTrackedWorkout(
 ) TrackingError!?tracking.Workout {
     var statement = try self.prepare(
         \\SELECT revision, status, started_at, completed_at, origin,
-        \\ provenance_json, prescription_json, annotations_json
+        \\ provenance_json, prescription_json, annotations_json, elapsed_ms, active_ms
         \\FROM tracking_workouts
         \\WHERE host_scope_key = ?1 AND athlete_id = ?2 AND workout_id = ?3
     );
@@ -1737,6 +1788,7 @@ fn loadTrackedWorkout(
         .provenance = provenance,
         .prescription = prescription,
         .annotations = try readLifecycle(tracking.Annotations, allocator, statement, 7),
+        .timing = try readTiming(statement, 8, started_at, completed_at),
     };
 }
 
@@ -1848,7 +1900,7 @@ fn loadStartReceipt(
 ) TrackingError!?tracking.StartReceipt {
     var statement = try self.prepare(
         \\SELECT command_kind, occurred_at, workout_id, started_at,
-        \\       result_revision, result_status
+        \\       result_revision, result_status, timed_start
         \\FROM tracking_command_receipts
         \\WHERE host_scope_key = ?1 AND athlete_id = ?2 AND command_id = ?3
     );
@@ -1895,6 +1947,11 @@ fn loadStartReceipt(
                 .revision = @intCast(revision),
                 .status = status,
                 .started_at = started_at,
+                .timing = switch (c.sqlite3_column_int64(statement.raw, 6)) {
+                    0 => null,
+                    1 => .{ .elapsed_ms = 0, .active_ms = 0 },
+                    else => return error.InvalidData,
+                },
             },
         },
     };
@@ -1912,8 +1969,8 @@ fn insertTrackedWorkout(
     var statement = try self.prepare(
         \\INSERT INTO tracking_workouts
         \\  (host_scope_key, athlete_id, workout_id, revision, status,
-        \\   started_at, completed_at, origin, provenance_json, prescription_json)
-        \\VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7, ?8, ?9)
+        \\   started_at, completed_at, origin, provenance_json, prescription_json, elapsed_ms, active_ms)
+        \\VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7, ?8, ?9, ?10, ?11)
     );
     defer statement.finalize();
     try statement.bindText(1, workout.scope.host_scope_key.bytes);
@@ -1925,6 +1982,7 @@ fn insertTrackedWorkout(
     try statement.bindText(7, workoutOriginText(workout.origin));
     if (provenance) |value| try statement.bindText(8, value) else try statement.bindNull(8);
     try statement.bindText(9, prescription);
+    try bindTiming(statement, 10, workout);
     try statement.done();
 }
 
@@ -1936,8 +1994,8 @@ fn insertStartReceipt(
     var statement = try self.prepare(
         \\INSERT INTO tracking_command_receipts
         \\  (host_scope_key, athlete_id, command_id, command_kind, occurred_at,
-        \\   workout_id, started_at, result_revision, result_status)
-        \\VALUES (?1, ?2, ?3, 'start_workout', ?4, ?5, ?6, ?7, ?8)
+        \\   workout_id, started_at, result_revision, result_status, timed_start)
+        \\VALUES (?1, ?2, ?3, 'start_workout', ?4, ?5, ?6, ?7, ?8, ?9)
     );
     defer statement.finalize();
     try statement.bindText(1, command.scope.host_scope_key.bytes);
@@ -1948,6 +2006,10 @@ fn insertStartReceipt(
     try statement.bindText(6, command.started_at.bytes);
     try statement.bindInt(7, accepted.workout.revision);
     try statement.bindText(8, workoutStatusText(accepted.workout.status));
+    if (accepted.workout.timing) |timing| {
+        if (timing.elapsed_ms != 0 or timing.active_ms != 0) return error.InvalidData;
+    }
+    try statement.bindInt(9, @intFromBool(accepted.workout.timing != null));
     try statement.done();
 }
 
@@ -2756,13 +2818,18 @@ fn exportPortableCallback(context: *anyopaque, allocator: std.mem.Allocator, que
 
     var completed: std.ArrayList(portable.CompletedWorkoutRecord) = .empty;
     {
-        var statement = try self.prepare("SELECT payload FROM history WHERE host_scope_key = ?1 ORDER BY workout_id");
+        var statement = try self.prepare("SELECT payload, elapsed_ms, active_ms FROM history WHERE host_scope_key = ?1 ORDER BY workout_id");
         defer statement.finalize();
         try statement.bindText(1, query.host_scope_key);
-        while (try statement.row()) try completed.append(allocator, .{
-            .hostScopeKey = try allocator.dupe(u8, query.host_scope_key),
-            .workout = try parseColumn(persistence.canonical.CompletedWorkout, allocator, statement.raw, 0),
-        });
+        while (try statement.row()) {
+            const workout = try parseColumn(persistence.canonical.CompletedWorkout, allocator, statement.raw, 0);
+            const timing = try readTiming(statement, 1, .{ .bytes = workout.startedAt }, .{ .bytes = workout.completedAt });
+            try completed.append(allocator, .{
+                .hostScopeKey = try allocator.dupe(u8, query.host_scope_key),
+                .workout = workout,
+                .timing = if (timing) |t| .{ .elapsedMs = t.elapsed_ms, .activeMs = t.active_ms } else null,
+            });
+        }
     }
 
     var accepted: std.ArrayList(portable.AcceptedRecommendationRecord) = .empty;
@@ -3186,7 +3253,7 @@ fn importPortableCallback(context: *anyopaque, allocator: std.mem.Allocator, req
     for (request.document.completedWorkouts) |record| {
         const exists = try portableRecordExists(self, "SELECT 1 FROM history WHERE host_scope_key = ?1 AND workout_id = ?2", record.hostScopeKey, record.workout.id);
         if (exists and request.mode == .merge and request.conflictPolicy == .keepExisting) continue;
-        try self.appendCompletedWorkout(allocator, record.hostScopeKey, record.workout);
+        try self.appendCompletedRecord(allocator, record);
     }
     for (request.document.acceptedRecommendations) |record| {
         const exists = try portableRecordExists(self, "SELECT 1 FROM accepted_recommendations WHERE host_scope_key = ?1 AND accepted_recommendation_id = ?2", record.hostScopeKey, record.id);

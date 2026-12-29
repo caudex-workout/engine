@@ -408,6 +408,8 @@ export interface TrackedWorkout {
   scope: { hostScopeKey: string; athleteId?: string };
   revision: number;
   status: TrackingWorkoutStatus;
+  /** Measured through the last lifecycle transition. Absent on legacy snapshots. */
+  timing?: { elapsedMs: number; activeMs: number };
   startedAt: string;
   completedAt?: string;
   exercises?: ExerciseMembership[];
@@ -530,7 +532,7 @@ export interface OrchestrationPersistence {
   loadHistory(input: { hostScopeKey: string; through: string }): Promise<{ workouts: readonly CompletedWorkout[]; summaries?: JsonValue }>;
   loadState(input: { hostScopeKey: string; methodologyId: string }): Promise<{ state: MethodologyState; revision: string } | null>;
   appendAcceptedRecommendation(record: { id: string; hostScopeKey: string; acceptedAt: string; result: RecommendationResult | ProgramRecommendationResult }): Promise<void>;
-  appendCompletedWorkout(hostScopeKey: string, workout: CompletedWorkout): Promise<void>;
+  appendCompletedWorkout(hostScopeKey: string, workout: CompletedWorkout, timing?: TrackedWorkout["timing"]): Promise<void>;
   loadWorkflowRecovery(hostScopeKey: string, workflowId: string): Promise<WorkflowRecoveryRecord | null>;
   saveWorkflowRecovery(record: WorkflowRecoveryRecord): Promise<void>;
 }
@@ -550,7 +552,7 @@ export interface PortableAthleteProfileRecord { hostScopeKey: string; profile: A
 export interface PortableProgramDefinitionRecord { hostScopeKey: string; definition: ProgramDefinition }
 export interface PortableProgramInstanceRecord { hostScopeKey: string; instance: ProgramInstance; planningState?: ProgramState }
 export interface PortableProgramOccurrenceRecord { hostScopeKey: string; occurrence: ProgramOccurrenceRecord }
-export interface PortableCompletedWorkoutRecord { hostScopeKey: string; workout: CompletedWorkout }
+export interface PortableCompletedWorkoutRecord { hostScopeKey: string; workout: CompletedWorkout; timing?: TrackedWorkout["timing"] }
 export interface PortableAcceptedRecommendationRecord { id: string; hostScopeKey: string; acceptedAt: string; result: RecommendationResult }
 export interface PortableMethodologyStateRecord { hostScopeKey: string; methodologyId: string; methodologyVersion: string; state: MethodologyState; revision: string; updatedAt: string }
 export interface PortableAcceptedProgramRecommendationRecord { id: string; hostScopeKey: string; acceptedAt: string; result: ProgramRecommendationResult }

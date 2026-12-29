@@ -387,6 +387,13 @@ the returned handle. Use `swapExercise` before logging work on a membership.
 remains in `workout.workout.prescription`. An explicit `annotate` call replaces
 notes and namespaced extensions for the workout or a membership.
 
+Read `workout.workout.timing` after `await workout.complete()` for the final
+`elapsedMs` and `activeMs`. Keep this tracked snapshot alongside the returned
+evaluation input. During tracking, totals cover the last start, pause or
+resume. Add the interval since `Date.parse(startedAt) + timing.elapsedMs`
+to elapsed time and, while active, to active time. Rest counts. Missing
+timing means the pause history is unknown.
+
 The object form of `completeSet` accepts `effort.side` and ordered
 `effort.segments` with their own `actualMetrics`. Supply the aggregate
 performance in `actual` so the set is credited once. `abandon()` preserves a

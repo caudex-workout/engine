@@ -98,6 +98,30 @@ original expected revision so that they cannot apply twice. SQLite additionally
 replays matching persisted command receipts and rejects conflicting reuse of a
 command ID. Portable transfer preserves start receipts and current revisions.
 
+### Workout time
+
+New starts, including template and recommendation instantiation, initialize
+`timing: { elapsedMs: 0, activeMs: 0 }`. Zig exposes `Workout.timing` with
+`elapsed_ms` and `active_ms`. These are measured totals through the last
+lifecycle transition. The host supplies all instants. Each RFC 3339 instant
+is converted to UTC and floored to milliseconds before subtraction.
+
+At pause, resume or abandonment use `metadata.occurredAt`. Completion uses
+`completedAt` and cancellation uses `cancelledAt`. Set elapsed time to the
+interval from `startedAt` to that boundary. Add the increase in elapsed time
+to active time only if the previous status was active. Ordinary rest counts.
+An end before start or a boundary before the saved checkpoint is rejected
+with `tracking.invalid_timestamp_order`. Terminal totals are final. Set edits,
+annotations, corrections and replay do not advance the checkpoint.
+
+During a session project the two totals with the same rule using the current
+host instant. Never save a display tick as another interval. Missing timing
+on an older workout stays unknown throughout its lifecycle. Endpoints still
+give elapsed time, but say nothing about pauses. Upgrade strict v1 readers
+before exchanging the additive field. Preserve the tracked workout or the
+[portable timing record](../persistence/portable-data.md) alongside the
+canonical evaluation input.
+
 ### Prescription and execution
 
 The immutable `prescription` holds the original membership IDs, exercises and

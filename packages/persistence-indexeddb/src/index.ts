@@ -39,6 +39,7 @@ import {
 } from "@caudex-workout/persistence";
 import type {
   CompletedWorkout,
+  TrackedWorkout,
   Exercise,
   PortableDocument,
   PortableImportPlan,
@@ -76,6 +77,7 @@ interface HistoryRow {
   completedAt: string;
   workoutId: string;
   workout: CompletedWorkout;
+  timing?: TrackedWorkout["timing"];
 }
 
 interface StateRow extends MethodologyStateRecord {
@@ -443,14 +445,18 @@ export class IndexedDbPersistenceAdapter
   async appendCompletedWorkout(
     hostScopeKey: string,
     workout: CompletedWorkout,
+    timing?: TrackedWorkout["timing"],
   ): Promise<void> {
+    if (!validTiming(timing, workout.startedAt, workout.completedAt)) {
+      throw new PersistenceAdapterError("invalid_data", "appendCompletedWorkout", "Invalid workout timing.");
+    }
     const database = await this.#open();
     const transaction = database.transaction(HISTORY_STORE, "readwrite");
     transaction.objectStore(HISTORY_STORE).put({
       hostScopeKey,
       completedAt: workout.completedAt,
       workoutId: workout.id,
-      workout,
+      workout, timing,
     } satisfies HistoryRow);
     await transactionDone(transaction, "appendCompletedWorkout");
   }
@@ -598,7 +604,7 @@ export class IndexedDbPersistenceAdapter
         }),
       completedWorkouts: history.filter((row) => row.hostScopeKey === scope)
         .sort((left, right) => portableCompare(left.workoutId, right.workoutId))
-        .map((row) => ({ hostScopeKey: scope, workout: structuredClone(row.workout) })),
+        .map((row) => ({ hostScopeKey: scope, workout: structuredClone(row.workout), ...(row.timing && { timing: structuredClone(row.timing) }) })),
       acceptedRecommendations: journal.filter((row) => row.hostScopeKey === scope)
         .sort((left, right) => portableCompare(left.id, right.id))
         .map((row) => structuredClone(row)),
@@ -672,7 +678,7 @@ export class IndexedDbPersistenceAdapter
         transaction.objectStore(ACTIVE_WORKOUT_STORE).put({ ...record, revision: workout.revision } satisfies ActiveWorkoutRow);
       }
       for (const record of input.document.completedWorkouts ?? []) if (shouldWrite(`history:${record.hostScopeKey}:${record.workout.id}`))
-        transaction.objectStore(HISTORY_STORE).put({ hostScopeKey: record.hostScopeKey, completedAt: record.workout.completedAt, workoutId: record.workout.id, workout: record.workout } satisfies HistoryRow);
+        transaction.objectStore(HISTORY_STORE).put({ hostScopeKey: record.hostScopeKey, completedAt: record.workout.completedAt, workoutId: record.workout.id, workout: record.workout, timing: record.timing } satisfies HistoryRow);
       for (const record of input.document.acceptedRecommendations ?? []) if (shouldWrite(`journal:${record.hostScopeKey}:${record.id}`))
         transaction.objectStore(JOURNAL_STORE).put(record satisfies JournalRow);
       for (const record of input.document.methodologyStates ?? []) if (shouldWrite(`state:${record.hostScopeKey}:${record.methodologyId}`))
@@ -810,6 +816,8 @@ function validatePortableRequest(input: PortableImportRequest): PortableImportPl
     if (workouts.length !== 1 || workout?.id !== record.workoutId || workout.scope.hostScopeKey !== record.hostScopeKey ||
         (workout.scope.athleteId ?? undefined) !== (record.athleteId ?? undefined) || (workout.status !== "active" && workout.status !== "paused"))
       add("portable.active_workout_inconsistent", "/document/activeWorkouts", "An active-workout record must contain exactly its matching active or paused workout and scope.");
+    for (const candidate of workouts) if (!validTiming(candidate.timing, candidate.startedAt))
+      add("portable.active_workout_inconsistent", "/document/activeWorkouts", "Invalid active workout timing.");
     for (const candidate of workouts) for (const exercise of candidate.exercises ?? [])
       if (!exerciseKeys.has(`${record.hostScopeKey}\0${exercise.exerciseId}`)) add("portable.catalog_reference_missing", "/document/activeWorkouts", "An active workout exercise has no catalog reference or embedded custom exercise.");
     for (const candidate of workouts) if (!isSafeRevision(candidate.revision)) add("portable.revision_invalid", "/document/activeWorkouts", "An active-workout revision must be a non-negative safe integer.");
@@ -827,6 +835,8 @@ function validatePortableRequest(input: PortableImportRequest): PortableImportPl
     for (const segment of set.effort?.segments ?? []) validateMetrics(segment.actualMetrics, "/document/activeWorkouts");
   }
   for (const record of collections.completedWorkouts) {
+    if (!validTiming(record.timing, record.workout.startedAt, record.workout.completedAt))
+      add("portable.workout_timing_invalid", "/document/completedWorkouts", "Invalid completed workout timing.");
     if (!validTimestamp(record.workout.startedAt) || !validTimestamp(record.workout.completedAt)) add("portable.timestamp_invalid", "/document/completedWorkouts", "A completed workout timestamp is invalid.");
     for (const exercise of record.workout.exercises) for (const set of exercise.sets) {
       validateMetrics(set.targetMetrics, "/document/completedWorkouts"); validateMetrics(set.actualMetrics, "/document/completedWorkouts");
@@ -863,6 +873,13 @@ function validRevision(value: string): boolean {
 }
 function portableCompare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
+}
+function validTiming(timing: TrackedWorkout["timing"], start: string, end?: string): boolean {
+  if (timing == null) return true;
+  const { elapsedMs, activeMs } = timing;
+  if (!Number.isSafeInteger(activeMs) || !Number.isSafeInteger(elapsedMs) || activeMs < 0 || activeMs > elapsedMs) return false;
+  const span = Date.parse(end ?? "9999-12-31T23:59:59.999-23:59") - Date.parse(start);
+  return end === undefined ? elapsedMs <= span : elapsedMs === span;
 }
 function validTimestamp(value: string): boolean {
   if (value.length > 64) return false;

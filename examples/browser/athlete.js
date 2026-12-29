@@ -184,7 +184,7 @@ export async function mountAthlete(root, inspect, methods) {
         const operation = workout.status === "active" ? "pauseWorkout" : "resumeWorkout";
         const result = engine.applyTrackingCommand({ schemaVersion: 1, snapshot, command: {
           [operation]: { scope: workout.scope, workoutId: workout.id, expectedRevision: workout.revision,
-            metadata: { commandId: crypto.randomUUID(), occurredAt: workout.startedAt } },
+            metadata: { commandId: crypto.randomUUID(), occurredAt: new Date(Date.parse(workout.startedAt) + (workout.timing?.elapsedMs ?? 0)).toISOString() } },
         } });
         if (result.outcome.rejected) throw new Error("Incompatible tracking snapshot.");
       }

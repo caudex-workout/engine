@@ -112,6 +112,14 @@ test("a complete athlete backup restores active tracking and rejects damaged inp
   const before = await stored(page);
   expect(copy.athlete).toEqual(before[0]);
   const restore = coach(page).getByLabel("Restore backup");
+  const invalidTime = structuredClone(copy);
+  const workout = invalidTime.athlete.tracking.snapshot.workouts[0];
+  expect(workout.timing).toEqual({ elapsedMs: 0, activeMs: 0 });
+  workout.timing.activeMs = 1;
+  invalidTime.sha256 = createHash("sha256").update(JSON.stringify(invalidTime.athlete)).digest("hex");
+  await restore.setInputFiles({ name: "invalid-time.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(invalidTime)) });
+  await expect(coach(page).getByRole("alert")).toContainText("backup");
+  expect(await stored(page)).toEqual(before);
   copy.athlete.tracking.snapshot.workouts = [];
   await restore.setInputFiles({ name: "broken.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(copy)) });
   await expect(coach(page).getByRole("alert")).toContainText("backup");
@@ -142,6 +150,7 @@ test("the original split-database journal migrates its active workout on upgrade
   await action(page, "Accept & start").click();
   await expect.poll(async () => (await stored(page))[0].workoutId).toBeTruthy();
   const [athlete] = await stored(page);
+  delete athlete.tracking.snapshot.workouts[0].timing;
   const old = await browser.newPage({ baseURL });
   try {
     await old.goto("./adaptive.json");
@@ -168,6 +177,12 @@ test("the original split-database journal migrates its active workout on upgrade
     const [resumed] = await stored(old);
     expect(resumed.tracking).toEqual(athlete.tracking);
     expect(resumed.preview).toEqual(athlete.preview);
+    await expect(coach(old).locator(".workout-clock")).toContainText("Active unavailable");
+    await action(old, "Pause").click();
+    await expect(action(old, "Resume workout")).toBeVisible();
+    await old.reload();
+    await action(old, "Resume workout").click();
+    await expect(coach(old).locator(".workout-clock")).toContainText("Active unavailable");
   } finally {
     await old.close();
   }

@@ -811,6 +811,7 @@ pub fn build(b: *std.Build) void {
                 .name = "caudex_persistence",
                 .module = persistence_module,
             },
+            .{ .name = "caudex_tracking", .module = tracking_module },
             .{ .name = "caudex_sqlite", .module = sqlite_module },
         },
     });
@@ -1062,7 +1063,7 @@ pub fn build(b: *std.Build) void {
     cli_version.addArg("version");
     cli_version.expectStdOutEqual(
         "caudex 0.1.0\nengine: 0.1.0 (schema 1)\npersistence contract: 5\n" ++
-            "tracking contract: 7\nsqlite adapter: 0.1.0 (schema 1-14)\n",
+            "tracking contract: 7\nsqlite adapter: 0.1.0 (schema 1-15)\n",
     );
 
     const cli_database_human = b.addRunArtifact(cli);
@@ -1072,8 +1073,8 @@ pub fn build(b: *std.Build) void {
         \\Database: :memory:
         \\Kind: memory
         \\Adapter version: 0.1.0
-        \\Schema version: 14
-        \\Supported schema: 1-14
+        \\Schema version: 15
+        \\Supported schema: 1-15
         \\Compatibility: current
         \\
     );
@@ -1091,8 +1092,8 @@ pub fn build(b: *std.Build) void {
     cli_database_json.expectStdOutEqual(
         "{\"schemaVersion\":1,\"kind\":\"caudex.database.info\",\"data\":{" ++
             "\"databasePath\":\":memory:\",\"databaseKind\":\"memory\"," ++
-            "\"adapterVersion\":\"0.1.0\",\"databaseSchemaVersion\":14," ++
-            "\"minimumSchemaVersion\":1,\"latestSchemaVersion\":14," ++
+            "\"adapterVersion\":\"0.1.0\",\"databaseSchemaVersion\":15," ++
+            "\"minimumSchemaVersion\":1,\"latestSchemaVersion\":15," ++
             "\"compatibility\":\"current\"}}\n",
     );
 
@@ -1140,8 +1141,8 @@ pub fn build(b: *std.Build) void {
         "{\"schemaVersion\":1,\"kind\":\"caudex.database.info\",\"data\":{" ++
             "\"databasePath\":\".zig-cache/cwe112-broken-pipe.sqlite\"," ++
             "\"databaseKind\":\"file\",\"adapterVersion\":\"0.1.0\"," ++
-            "\"databaseSchemaVersion\":14,\"minimumSchemaVersion\":1," ++
-            "\"latestSchemaVersion\":14,\"compatibility\":\"current\"}}\n",
+            "\"databaseSchemaVersion\":15,\"minimumSchemaVersion\":1," ++
+            "\"latestSchemaVersion\":15,\"compatibility\":\"current\"}}\n",
     );
 
     const cli_workout_start_test = namedSystemCommand(b, "CLI workout start", &.{

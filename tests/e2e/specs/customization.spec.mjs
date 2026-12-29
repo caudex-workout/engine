@@ -94,10 +94,10 @@ test("a timed preview addition keeps its own programming and never receives prog
   const extra = coach.locator("article").last();
   await expect(extra).toContainText("Starter targets");
   await extra.getByText("Edit targets", { exact: true }).click();
-  await extra.getByLabel("Duration (s)").first().fill("45");
+  await extra.getByLabel("Duration seconds").first().fill("45");
   await click("Save preview edits");
   await page.reload();
-  await expect(extra).toContainText("Your target · 45 s");
+  await expect(extra).toContainText("Your target · 0:45");
   await click("Accept & start");
   const [active] = await stored(page);
   const [workout] = active.tracking.snapshot.workouts;

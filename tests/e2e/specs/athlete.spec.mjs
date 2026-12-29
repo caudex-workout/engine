@@ -166,7 +166,8 @@ test("longer rest reserves time for the required lifts before adding support", a
   const root = page.locator("#coach");
   await root.getByRole("combobox", { name: "Program", exact: true }).selectOption("full-body");
   await root.getByText("Schedule, exercises & progression").click();
-  await root.getByLabel("Rest seconds").fill("150");
+  await root.getByLabel("Rest minutes").fill("2");
+  await root.getByLabel("Rest seconds").fill("30");
   await root.getByRole("button", { name: "Create athlete" }).click();
   await root.getByRole("button", { name: "Generate workout" }).click();
   await expect(root).toContainText("Estimated 43 of 45 min · Optional work limited by time");

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Track elapsed and active workout time across pauses, reloads and completion.
+  New tracking snapshots include an optional [timing checkpoint](docs/contracts/tracking-v1.md#workout-time).
+  Upgrade strict readers before exchanging these snapshots. SQLite migration
+  015 leaves prior totals unknown. Browser set timers and duration fields
+  support fractional seconds and manual corrections.
+
 - Clarify [browser workout completion](examples/browser/README.md#finishing-a-guided-session).
   Scheduled, extra and missed sessions have distinct effects. Guided chest
   volume reviews use comparable bench evaluations. Library rotations resume

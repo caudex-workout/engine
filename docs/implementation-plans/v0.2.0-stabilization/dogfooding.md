@@ -6,8 +6,9 @@ Make the offline PWA reliable enough to be someone's only everyday workout
 tracker. Keep decisions reproducible from explicit inputs and explainable
 across hosts. **W01 complete at `4a08ef6`. W02 complete at `e98c995`.
 W03 complete at `e159991`. W04 complete at `022c3c7`. W05 verified locally on 2026-12-29.
-Next is W06, temporal modeling and workout duration.**
-W06–W15 remain open.
+W06 verified locally on 2026-12-29.
+Next is W07, active workout interaction and ergonomics.**
+W07–W15 remain open.
 Preserve the original probes below for W15.
 
 Use this sequence for dogfooding. Reuse the [stabilization roadmap](roadmap.md)
@@ -416,25 +417,70 @@ addresses time measurement separately from schedule position.
 
 ### W06 — Temporal modeling and workout duration
 
-`tracking/root.zig` Workout start/completion timestamps allow wall span.
-Pause/resume change status with command times but the snapshot lacks accumulated
-pause time and ExerciseMembership intervals. TrackedSet recorded_at is an
-instant. Effort segments are not clock intervals. Planned restDuration,
-composition estimates, actual duration metrics and host rest deadlines differ.
+**DF36 · resolved · workout time.** Start and completion instants already gave wall
+span, but the previous snapshot lost pauses. New manual, recommendation and
+template starts initialize the [tracking checkpoint](../../contracts/tracking-v1.md#workout-time).
+Elapsed time runs from start through finish, including review before the
+finish command. Active time includes warm-ups, ordinary between-set rest
+and time away from the page. Only explicit pauses stop it. Abandonment
+freezes both totals without creating completed history.
 
-- **DF08 · missing effort timer.** `training.js` measurementFields accepts
-  numeric seconds or minutes inherited from the metric. → Start/stop a set
-  timer, review or enter minutes and seconds, preserve precision through
-  `completeSet`, edits and restore. Reject invalid boundaries and avoid
-  recording rest as effort (`training` timed-distance cases).
-- **DF36 · missing active time.** Endpoints cannot recover pauses or per-lift
-  attention. → Define whether rest counts, how backgrounding, clock changes
-  and overlapping exercise switches work. Persist intervals or elapsed state
-  across pause, reload, resume, finish and recovery. Show legacy unknowns,
-  never fabricated zeros. Test deterministic timestamp replay, multiple
-  pauses and no double counting (`tracking/root.zig`, `mobile-workout`,
-  `athlete-storage`). Host samples time. Version shared tracking and portable
-  data if elapsed totals must follow the athlete across clients.
+The existing `tracking/timer.zig` stopwatch counts only running time
+on a host timebase. Its elapsed value corresponds to active time here.
+The workout needs both totals, so its checkpoint uses the workout start as
+origin and the existing lifecycle status to determine which interval is open.
+No second timer status or platform timebase travels with the athlete.
+
+The engine subtracts explicit UTC instants at millisecond precision. Start,
+pause, resume and end save cumulative elapsed and active milliseconds.
+The PWA projects the open interval from start plus saved elapsed. Ticks,
+visibility events, reload and offline recovery only redraw. A forward device
+clock change counts like suspension. A time earlier than the checkpoint
+displays a warning and cannot advance the lifecycle until corrected. A legacy
+workout retains unknown active time even after another pause. History can
+still show elapsed time when both endpoints exist.
+
+**DF08 · resolved · timed effort.** A set's `recordedAt` is a single instant. Neither
+effort segments nor selection of an exercise establish an interval. People
+can alternate movements, browse or correct earlier sets. No exercise timer
+or inferred exercise total is recorded. A continuous activity can be logged
+as one timed set. Planned duration stays in target metrics, performed
+duration in actual metrics. Prescribed rest, the browser rest deadline and
+composition estimates never fill either timer.
+
+`examples/browser/duration.js` shares hours, minutes and fractional seconds
+across logging, corrections, templates and rest preferences. The earlier
+scalar draft is read in its original unit. An explicit stopwatch stores its
+start in the journal draft. Stop, pause, starting rest or switching sets or
+exercises captures one editable reading. Starting again replaces it. A
+nonpositive interval needs re-entry. Recording confirms the displayed value.
+The journal retains measured or manual source by set ID through history and
+backup. Manual changes replace measured provenance. Older actuals without
+a source remain unattributed. An absent actual means unavailable.
+
+**Persistence.** The journal atomically saves tracking state with athlete
+edits. A running effort survives suspension and reload. Typing alone remains
+an unsaved edit until a save action. Tracking and portable v1 gain optional
+timing, including a sibling of the canonical workout on portable completed
+records. Upgrade strict readers first. SQLite migration 015 leaves existing
+totals null. IndexedDB preserves the optional pair. Evaluation inputs retain
+their existing shape. Browser deadlines and drafts stay host-local.
+
+**Regression coverage.** Zig lifecycle and protocol tests cover repeated
+pauses, fractional timestamps, offsets, rollback, deterministic replay and
+legacy absence. SQLite, portable and IndexedDB tests check migration,
+validation and round trips. Browser `training`, `mobile-workout` and
+`athlete-storage` exercise timed distance, invalid boundaries, manual edits,
+offline reload, two pauses, ordinary rest, backup integrity and legacy
+restoration. Switching from a timed exercise to bench work stops the
+reading, and a later manual correction leaves workout totals intact.
+
+**Verification on 2026-12-29.** `node tests/e2e/run.mjs pr` passed 181 tests
+with one expected mobile skip for desktop profile recovery. The first run
+exposed a narrow-screen regression. Optional duration controls now follow
+the primary actions for untimed lifts. After clearing stale build artifacts,
+`zig build check -j2 --summary failures --cache-dir .zig-cache/w06-verify`
+passed. Physical devices remain a W15 check.
 
 ### W07 — Active workout interaction and ergonomics
 

@@ -67,6 +67,7 @@ pub const ActiveWorkoutRecord = struct {
 pub const CompletedWorkoutRecord = struct {
     hostScopeKey: []const u8,
     workout: caudex.canonical.CompletedWorkout,
+    timing: ?tracking_protocol.WorkoutTiming = null,
 };
 
 pub const AcceptedRecommendationRecord = struct {
@@ -331,6 +332,14 @@ fn validateDocument(document: Document, storage: []Issue, count: *usize) error{I
     for (document.completedWorkouts) |record| {
         if (tracking.Timestamp.parse(record.workout.startedAt)) |_| {} else |_| try appendIssue(storage, count, "portable.timestamp_invalid", "/completedWorkouts", "A completed workout start timestamp is invalid.");
         if (tracking.Timestamp.parse(record.workout.completedAt)) |_| {} else |_| try appendIssue(storage, count, "portable.timestamp_invalid", "/completedWorkouts", "A completed workout completion timestamp is invalid.");
+        if (record.timing) |timing| {
+            const measured: tracking.WorkoutTiming = .{
+                .elapsed_ms = timing.elapsedMs,
+                .active_ms = timing.activeMs,
+            };
+            if (!measured.valid(.{ .bytes = record.workout.startedAt }, .{ .bytes = record.workout.completedAt }))
+                try appendIssue(storage, count, "portable.workout_timing_invalid", "/completedWorkouts", "Elapsed time must match the workout endpoints and include all active time.");
+        }
         for (record.workout.exercises) |exercise| {
             if (!hasExercise(document, record.hostScopeKey, exercise.exerciseId)) try appendIssue(storage, count, "portable.catalog_reference_missing", "/completedWorkouts", "A completed workout exercise has no catalog reference or embedded custom exercise.");
             for (exercise.sets) |set| {

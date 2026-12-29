@@ -570,8 +570,11 @@ test "pause freezes edits, permits abandonment and never reopens terminal sessio
     edit.expected_revision = 2;
     try expectRejectedCode(try tracking.applyCommand(snapshot, .{ .pause_workout = edit }, &.{}, &.{}, &issues), tracking.issue_codes.workout_not_active);
     edit.metadata = metadata("abandon");
+    edit.metadata.occurred_at = try .parse("2026-07-26T12:05:00Z");
     const ended = (try tracking.applyCommand(snapshot, .{ .abandon_workout = edit }, &.{}, &.{}, &issues)).accepted.workout;
     try std.testing.expectEqual(.abandoned, ended.status);
+    try std.testing.expectEqual(60_000, ended.timing.?.active_ms);
+    try std.testing.expectEqual(300_000, ended.timing.?.elapsed_ms);
     try std.testing.expectEqual(3, ended.revision);
     try std.testing.expectEqualStrings(edit.metadata.occurred_at.bytes, ended.completed_at.?.bytes);
     edit.expected_revision = 3;
@@ -787,4 +790,64 @@ test "fractional lifecycle ordering survives offset changes and rejected edits" 
     edit.expected_revision = 2;
     edit.metadata.occurred_at = .{ .bytes = "2026-07-26T12:00:00Z" };
     try expectRejectedCode(try tracking.applyCommand(.{ .workouts = &.{paused} }, .{ .abandon_workout = edit }, &.{}, &.{}, &issues), tracking.issue_codes.invalid_timestamp_order);
+}
+
+test "measured timing survives repeated pauses, replay and clock rollback" {
+    var issues: [1]tracking.Issue = undefined;
+    var workout = (try tracking.startWorkout(.{}, command, &issues)).accepted.workout;
+    const boundaries = [_]struct { id: []const u8, at: []const u8, active: u64 }{
+        .{ .id = "pause-1", .at = "2026-07-26T12:00:10.125Z", .active = 10_125 },
+        .{ .id = "resume-1", .at = "2026-07-26T13:01:10.125+01:00", .active = 10_125 },
+        .{ .id = "pause-2", .at = "2026-07-26T12:01:11.5Z", .active = 11_500 },
+        .{ .id = "resume-2", .at = "2026-07-26T12:03:00.5Z", .active = 11_500 },
+    };
+    for (boundaries) |boundary| {
+        const edit: tracking.SessionCommand = .{
+            .metadata = .{ .command_id = .{ .bytes = boundary.id }, .occurred_at = try .parse(boundary.at) },
+            .scope = scope,
+            .workout_id = workout.id,
+            .expected_revision = workout.revision,
+        };
+        const action: tracking.Command = if (workout.status == .active)
+            .{ .pause_workout = edit }
+        else
+            .{ .resume_workout = edit };
+        const snapshot: tracking.LifecycleSnapshot = .{ .workouts = &.{workout} };
+        const first = try tracking.applyCommand(snapshot, action, &.{}, &.{}, &issues);
+        const replay = try tracking.applyCommand(snapshot, action, &.{}, &.{}, &issues);
+        try std.testing.expectEqual(first.accepted.workout.timing, replay.accepted.workout.timing);
+        workout = first.accepted.workout;
+        try std.testing.expectEqual(boundary.active, workout.timing.?.active_ms);
+    }
+    var finish: tracking.EndWorkoutCommand = .{ .complete = .{
+        .metadata = metadata("finish"),
+        .scope = scope,
+        .workout_id = workout.id,
+        .expected_revision = workout.revision,
+        .completed_at = try .parse("2026-07-26T12:03:00.499Z"),
+    } };
+    try expectRejectedCode(
+        try tracking.endWorkout(.{ .workouts = &.{workout} }, finish, &issues),
+        tracking.issue_codes.invalid_timestamp_order,
+    );
+    finish.complete.completed_at = try .parse("2026-07-26T12:04:00.500Z");
+    const result = try tracking.endWorkout(.{ .workouts = &.{workout} }, finish, &issues);
+    try std.testing.expectEqual(240_500, result.accepted.workout.timing.?.elapsed_ms);
+    try std.testing.expectEqual(71_500, result.accepted.workout.timing.?.active_ms);
+
+    workout.timing = null;
+    const legacy = try tracking.endWorkout(.{ .workouts = &.{workout} }, finish, &issues);
+    try std.testing.expect(legacy.accepted.workout.timing == null);
+}
+
+test "timing bounds cover the full timestamp range and reject overflowing checkpoints" {
+    const start: tracking.Timestamp = try .parse("0000-01-01T00:00:00+23:59");
+    const end: tracking.Timestamp = try .parse("9999-12-31T23:59:59.9999-23:59");
+    var timing: tracking.WorkoutTiming = .{ .elapsed_ms = 315_569_692_679_999, .active_ms = 1 };
+    try std.testing.expect(timing.valid(start, end));
+    try std.testing.expect(timing.valid(start, null));
+    timing.elapsed_ms += 1;
+    try std.testing.expect(!timing.valid(start, null));
+    timing.elapsed_ms = std.math.maxInt(u64);
+    try std.testing.expect(!timing.valid(start, null));
 }

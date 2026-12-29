@@ -143,7 +143,8 @@ test("manual tracking saves valid rest defaults and rejects out-of-range duratio
   await page.locator(".site-header .settings").tap();
   const input = coach.getByRole("spinbutton", { name: "Rest seconds" });
   for (const [seconds, saved] of [[0, 90], [1, 1], [1800, 1800], [1801, 1800]]) {
-    await input.fill(String(seconds));
+    await coach.getByRole("spinbutton", { name: "Rest minutes" }).fill(String(Math.floor(seconds / 60)));
+    await input.fill(String(seconds % 60));
     await coach.getByRole("button", { name: "Save preferences" }).tap();
     await expect(coach).not.toHaveAttribute("inert", "");
     if (seconds !== saved) {
@@ -152,7 +153,8 @@ test("manual tracking saves valid rest defaults and rejects out-of-range duratio
       await expect(coach.getByRole("alert")).toHaveCount(0);
     }
     await page.reload();
-    await expect(input).toHaveValue(String(saved));
+    await expect(input).toHaveValue(String(saved % 60));
+    await expect(coach.getByRole("spinbutton", { name: "Rest minutes" })).toHaveValue(String(Math.floor(saved / 60) || ""));
   }
 });
 
@@ -170,4 +172,35 @@ test("upcoming training and templates share a tab while diagnostics stay in Sett
   await coach.getByRole("link", { name: "Developer playground" }).tap();
   await expect(page.locator("#request-editor")).toBeVisible();
   await expect(page.locator("#training")).toBeHidden();
+});
+
+test("workout time includes rest and excludes multiple pauses across offline reloads", async ({ page, context }) => {
+  const startTime = Date.UTC(2026, 10, 22, 12);
+  const at = seconds => page.clock.setFixedTime(startTime + seconds * 1000);
+  await at(0);
+  const { coach, tap } = await start(page);
+  const timer = coach.locator(".workout-clock");
+  await coach.getByLabel("Reps", { exact: true }).fill("8");
+  await at(10);
+  await tap("Record set");
+  await at(70);
+  await tap("Pause");
+  await context.setOffline(true);
+  await at(130);
+  await page.reload();
+  await expect(timer).toHaveText("Active 1:10 · Elapsed 2:10");
+  await tap("Resume workout");
+  await at(155);
+  await tap("Pause");
+  await at(175);
+  await tap("Resume workout");
+  await at(3700);
+  await page.reload();
+  await expect(timer).toHaveText("Active 1:00:20 · Elapsed 1:01:40");
+  await tap("Finish workout");
+  const [athlete] = await stored(page);
+  expect(athlete.entries[0].tracked.timing).toEqual({ activeMs: 3620000, elapsedMs: 3700000 });
+  await page.goto("./#history");
+  await coach.locator("summary").filter({ hasText: "Completed" }).click();
+  await expect(coach).toContainText("Active 1:00:20 · Elapsed 1:01:40");
 });

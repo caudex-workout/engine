@@ -1,3 +1,4 @@
+import { durationFields, formatDuration } from "./duration.js";
 import { records } from "@caudex-workout/exercise-catalog";
 
 const recordById = new Map(records.map(record => [record.id, record]));
@@ -18,7 +19,8 @@ export function preferences(parent, { field, row, add, details, button }, curren
   const basic = row(parent);
   const name = field(basic, "Name", c.name ?? "Athlete");
   const unit = field(basic, "Display loads", c.unit ?? "lb", { lb: "Pounds", kg: "Kilograms" });
-  const rest = current ? field(basic, "Rest seconds", c.rest ?? 90) : null;
+  const restFields = parent => durationFields(parent, { field, add }, { amount: String(c.rest ?? 90), unit: "s" }, "Rest");
+  const rest = current ? restFields(basic) : null;
   if (!current) button(parent, "Track without a program", () => submit({
     name: name.value, unit: unit.value, program: "manual", rest: 90,
   }));
@@ -45,7 +47,7 @@ export function preferences(parent, { field, row, add, details, button }, curren
   const options = row(more);
   const fly = field(options, "Fly preference", c.fly ?? "either", flyOptions);
   const sessions = field(options, "Build sessions per role", c.sessions ?? 4);
-  const duration = rest ?? field(options, "Rest seconds", 90);
+  const duration = rest ?? restFields(options);
   add(more, "p", "Choose 1–12 rounds of the listed workouts before a two-set bench deload. Preferred days are reminders. You can train whenever you’re ready.");
   add(more, "p", "Mark preferred or excluded lifts in Exercises. Fine-tune your equipment and weight increments in Settings.");
   const days = row(more);
@@ -84,10 +86,11 @@ export function preferences(parent, { field, row, add, details, button }, curren
   describe();
   if (current && c.program !== "manual") add(parent, "p", "Equipment and session minutes keep your place. Changing the guided program, build length, bench method or starting estimate starts a new cycle at session 1 with a new volume window. History and accepted loads stay intact. Estimates apply before the first accepted progression.");
   button(parent, current ? "Save preferences" : "Create athlete", () => {
-    if (!Number.isInteger(+duration.value) || +duration.value < 1 || +duration.value > 1800) {
+    const restSeconds = Number(duration.read()?.amount);
+    if (!Number.isInteger(restSeconds) || restSeconds < 1 || restSeconds > 1800) {
       throw new Error("Enter 1–1800 whole seconds for rest.");
     }
-    if (program.value === "manual") return submit({ ...c, name: name.value, unit: unit.value, program: "manual", rest: +duration.value });
+    if (program.value === "manual") return submit({ ...c, name: name.value, unit: unit.value, program: "manual", rest: restSeconds });
     for (const [input, max] of [[frequency, 7], [minutes, 240]]) {
       if (!Number.isInteger(+input.value) || +input.value < 1 || +input.value > max) {
         throw new Error(`Enter 1–${max} for ${input.parentElement.textContent}.`);
@@ -96,7 +99,7 @@ export function preferences(parent, { field, row, add, details, button }, curren
     return submit({ name: name.value, program: program.value, goal: goal.value, equipment: gear.value,
       estimate: +estimate.value, minutes: +minutes.value, sessions: +sessions.value, unit: unit.value,
       frequency: +frequency.value, experience: experience.value, fly: fly.value, method: method.value,
-      days: boxes.filter(box => box.checked).map(box => box.value), rest: +duration.value });
+      days: boxes.filter(box => box.checked).map(box => box.value), rest: restSeconds });
   });
 }
 
@@ -117,7 +120,8 @@ export function displayMetrics(list, unit) {
     if (code === "assistance") return amount + " " + unit + " assistance";
     if (code === "load") return amount + " " + unit;
     if (code === "repetitions") return amount + " reps";
-    if (code === "duration" || code === "distance") return amount + " " + value.unit;
+    if (code === "duration") return formatDuration(value);
+    if (code === "distance") return amount + " " + value.unit;
     return code.toUpperCase() + " " + amount;
   }).join(" · ");
 }
@@ -174,8 +178,11 @@ export function summary(parent, completion, { add, names: current, metrics }, en
   const tracked = entry?.tracked;
   if (entry?.templateName) add(parent, "small", "Template · " + entry.templateName);
   const count = completion.exercises.reduce((n, e) => n + e.sets.filter(s => s.status !== "skipped").length, 0);
-  const minutes = Math.round((Date.parse(completion.completedAt) - Date.parse(completion.startedAt)) / 60000);
-  add(parent, "p", count + " sets logged · " + (minutes < 1 ? "Under a minute" : minutes + " min"));
+  const span = Date.parse(completion.completedAt) - Date.parse(completion.startedAt);
+  const time = ms => Number.isFinite(ms) && ms >= 0
+    ? formatDuration({ amount: String(Math.floor(ms / 1000)), unit: "s" }) : "unavailable";
+  add(parent, "p", count + " sets logged · Active " + time(tracked?.timing?.activeMs) +
+    " · Elapsed " + time(tracked?.timing?.elapsedMs ?? span));
   for (const [index, exercise] of completion.exercises.entries()) {
     add(parent, "h3", label(exercise.exerciseId, names));
     const member = tracked?.exercises[index];
@@ -189,6 +196,8 @@ export function summary(parent, completion, { add, names: current, metrics }, en
         add(parent, "small", "Originally suggested · " + metrics(suggested));
       }
       add(parent, "p", [set.kind, set.status, metrics(set.actualMetrics ?? [])].filter(Boolean).join(" · "));
+      const source = entry?.durationSources?.[set.id];
+      if (source) add(parent, "small", source === "measured" ? "Timed effort" : "Manually entered duration");
       if (set.targetMetrics?.length) add(parent, "small", "Planned · " + metrics(set.targetMetrics));
     }
   }

@@ -117,6 +117,13 @@ the edit again. A command ID belongs to one operation within its host and
 athlete scope. Portable v1 transfers start receipts only. After a transfer,
 the expected revision still protects the imported state against stale edits.
 
+Schema version 15 preserves the optional elapsed and active millisecond totals
+with every tracking revision. Existing rows and start receipts retain unknown
+timing. Replaying a timed start returns its original zero checkpoint even after
+a pause or completion. Active and paused portable snapshots carry the checkpoint
+unchanged. Completed tracking records expose both totals through `readWorkout`
+and `listHistory`.
+
 ## SQL and concurrency
 
 All production SQL is prepared with `sqlite3_prepare_v2`. Host values are bound

@@ -164,10 +164,57 @@ test "portable active workout preserves exact targets scope and start replay" {
     try std.testing.expect(imported.valid);
     const loaded = (try destination.readWorkout(allocator, .{ .scope = scope, .workout_id = start.workout_id })).found;
     try std.testing.expectEqual(@as(u64, 3), loaded.revision);
+    try std.testing.expectEqual(0, loaded.timing.?.active_ms);
     try std.testing.expectEqual(@as(i64, 18500), loaded.exercises[0].sets[0].target_metrics[0].value.value.mantissa);
     const replay = try destination.startWorkout(allocator, start);
     try std.testing.expectEqual(1, replay.accepted.workout.revision);
+    try std.testing.expectEqual(0, replay.accepted.workout.timing.?.active_ms);
     try std.testing.expectEqual(tracking.CommandDisposition.replayed, replay.accepted.disposition);
+}
+
+test "portable paused checkpoint resumes once and survives completion in tracking history" {
+    const source = try sqlite.openInMemory(.{});
+    defer source.close();
+    const destination = try sqlite.openInMemory(.{});
+    defer destination.close();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    _ = try source.startWorkout(allocator, start);
+    _ = try source.pauseWorkout(allocator, session("pause-before-transfer", 1));
+    const document = try source.portableStore().exportData(allocator, .{
+        .host_scope_key = scope.host_scope_key.bytes,
+        .exported_at = "2026-07-26T12:02:00Z",
+    });
+    const imported = try destination.portableStore().importData(allocator, .{
+        .schemaVersion = 1,
+        .mode = .replace,
+        .conflictPolicy = .overwrite,
+        .dryRun = false,
+        .document = document,
+    });
+    try std.testing.expect(imported.valid);
+    const loaded = (try destination.readWorkout(allocator, .{ .scope = scope, .workout_id = start.workout_id })).found;
+    try std.testing.expectEqual(.paused, loaded.status);
+    try std.testing.expectEqual(60_000, loaded.timing.?.active_ms);
+    try std.testing.expectEqual(60_000, loaded.timing.?.elapsed_ms);
+    var resume_command = session("resume-after-transfer", 2);
+    resume_command.metadata.occurred_at = .{ .bytes = "2026-07-26T12:03:00Z" };
+    _ = try destination.resumeWorkout(allocator, resume_command);
+    const resumed = try destination.resumeWorkout(allocator, resume_command);
+    try std.testing.expectEqual(.replayed, resumed.accepted.disposition);
+    try std.testing.expectEqual(180_000, resumed.accepted.workout.timing.?.elapsed_ms);
+    try std.testing.expectEqual(60_000, resumed.accepted.workout.timing.?.active_ms);
+    _ = try destination.completeWorkout(allocator, .{
+        .metadata = .{ .command_id = .{ .bytes = "finish" }, .occurred_at = .{ .bytes = "2026-07-26T12:05:00Z" } },
+        .scope = scope,
+        .workout_id = start.workout_id,
+        .expected_revision = 3,
+        .completed_at = .{ .bytes = "2026-07-26T12:05:00Z" },
+    });
+    const history = try destination.listHistory(allocator, .{ .scope = scope, .max_results = 1 });
+    try std.testing.expectEqual(300_000, history.workouts[0].timing.?.elapsed_ms);
+    try std.testing.expectEqual(180_000, history.workouts[0].timing.?.active_ms);
 }
 
 test "rejected duplicate rolls back without recording its command receipt" {
@@ -728,6 +775,7 @@ test "paused recommendation survives reopen, edits, replay and portable transfer
     try expectAccepted(try db.pauseWorkout(allocator, pause), .replayed, id.bytes);
     const selected = try db.listActiveWorkouts(allocator, .{ .scope = scope, .max_results = 1 });
     try std.testing.expectEqual(.paused, selected.one.status);
+    try std.testing.expectEqual(null, selected.one.timing);
     try expectAccepted(try db.resumeWorkout(allocator, session("resume", 2)), .applied, id.bytes);
     try expectAccepted(try db.swapExercise(allocator, .{
         .metadata = metadata("swap"),
@@ -823,6 +871,7 @@ test "paused recommendation survives reopen, edits, replay and portable transfer
     const loaded = (try target.readWorkout(allocator, .{ .scope = scope, .workout_id = id })).found;
     try std.testing.expectEqual(11, loaded.revision);
     try std.testing.expectEqual(.paused, loaded.status);
+    try std.testing.expectEqual(null, loaded.timing);
     try std.testing.expectEqualStrings("Workout note", loaded.annotations.?.notes.?);
     try std.testing.expectEqualStrings("result", loaded.provenance.?.recommendation.result_fingerprint);
     try std.testing.expect(loaded.prescription[0].exercise_id.eql(planned));

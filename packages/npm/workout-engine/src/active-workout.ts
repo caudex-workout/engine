@@ -125,7 +125,7 @@ export function createActiveWorkout(
           payload: completed as unknown as JsonValue, updatedAt: dependencies.clock.now(),
         };
         await dependencies.persistence.saveWorkflowRecovery?.(recovery);
-        await dependencies.persistence.appendCompletedWorkout?.(workout.scope.hostScopeKey, completed);
+        await dependencies.persistence.appendCompletedWorkout?.(workout.scope.hostScopeKey, completed, currentWorkout().timing);
         await dependencies.persistence.saveWorkflowRecovery?.({ ...recovery, status: "completed", updatedAt: dependencies.clock.now() });
       }
       return completed;

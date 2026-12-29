@@ -1,7 +1,8 @@
+import { durationFields, effortTimer, formatDuration, stopEffort } from "./duration.js";
 import { picker } from "./picker.js";
 import { exerciseTargets } from "./targets.js";
 import {
-  kg, lb, metrics as measurements, minutes, proposeProgramAdvancement, seconds as durationSeconds,
+  kg, lb, metrics as measurements, proposeProgramAdvancement,
 } from "@caudex-workout/engine";
 import { records } from "@caudex-workout/exercise-catalog";
 import { exerciseById } from "./library.js";
@@ -159,6 +160,7 @@ export async function reviseTargets(engine, athlete, persistence, workoutId, edi
 }
 
 async function edit({ athlete, active, engine, persistence, save }, changes) {
+  stopEffort(athlete.training);
   const { id: workoutId, revision } = active.workout;
   const snapshot = structuredClone(active.snapshot);
   for (const extra of athlete.training.extras ?? []) {
@@ -166,9 +168,15 @@ async function edit({ athlete, active, engine, persistence, save }, changes) {
       snapshot.exerciseCatalog.push({ exerciseId: extra.id, availability: "active" });
     }
   }
-  await persistence.saveActiveWorkout({
-    hostScopeKey: athlete.id, workoutId, snapshot: applyChanges(engine, athlete, snapshot, workoutId, changes),
-  }, revision);
+  const next = applyChanges(engine, athlete, snapshot, workoutId, changes);
+  const sets = next.workouts.find(workout => workout.id === workoutId).exercises.flatMap(exercise => exercise.sets);
+  const retained = new Set(sets.filter(set => set.status !== "skipped").map(set => set.id));
+  const state = athlete.training;
+  if (state.draft && !retained.has(state.draft.setId)) delete state.draft;
+  for (const map of [state.setDrafts, state.durationSources]) {
+    for (const id of Object.keys(map ?? {})) if (!retained.has(id)) delete map[id];
+  }
+  await persistence.saveActiveWorkout({ hostScopeKey: athlete.id, workoutId, snapshot: next }, revision);
   await save();
   if (changes.some(([operation]) => ["addExercise", "addSet", "duplicateSet", "swapExercise", "completeSet", "skipSet"].includes(operation))) {
     // The picker can be far below the keyboard on a long workout.
@@ -227,7 +235,11 @@ const restOptions = { "": "Default", 0: "Off", 30: "30s", 60: "60s", 90: "90s", 
 
 // The saved deadline is authoritative. A suspended tab may miss every tick.
 if (typeof window !== "undefined") {
-  const refresh = () => document.querySelector(".training .rest-clock")?.dispatchEvent(new Event("refresh"));
+  const refresh = () => {
+    for (const clock of document.querySelectorAll(".training .rest-clock, .training .workout-clock, .training .effort-clock")) {
+      clock.dispatchEvent(new Event("refresh"));
+    }
+  };
   window.addEventListener("pageshow", refresh);
   document.addEventListener("visibilitychange", refresh);
 }
@@ -248,6 +260,7 @@ function timer(parent, { athlete, add, button, field, save, run }, seconds) {
   const duration = Object.hasOwn(restOptions, state.autoRest) && Number.isInteger(state.autoRest)
     ? state.autoRest : seconds;
   const start = button(panel, "Start rest", () => {
+    stopEffort(state);
     state.restUntil = Date.now() + (duration || seconds) * 1000;
     return save();
   }, "secondary");
@@ -361,7 +374,7 @@ function exerciseControls(parent, ui, exercise, set) {
     button(panel, partial ? "Swap remaining sets" : "Swap exercise", () => {
       const exerciseId = choose();
       const state = athlete.training;
-      const draft = open.some(s => s.id === state.draft?.setId);
+      const draft = open.some(s => s.id === state.draft?.setId || Object.hasOwn(state.setDrafts ?? {}, s.id));
       const original = active.workout.prescription?.find(p => p.membershipId === membershipId);
       const changed = open.some(s => {
         const prior = state.dynamic?.[s.id] ?? original?.sets.find(t => t.setId === s.id);
@@ -372,7 +385,8 @@ function exerciseControls(parent, ui, exercise, set) {
       if ((draft || changed) && !confirm("Replace your edited open sets and their drafts with the new exercise?")) return;
       const proposal = exerciseTargets(ui, exerciseId, membershipId);
       includeExercise(athlete, ui.catalog, exerciseId);
-      if (draft) delete state.draft;
+      if (open.some(s => s.id === state.draft?.setId)) delete state.draft;
+      if (state.setDrafts) for (const item of open) delete state.setDrafts[item.id];
       const sets = proposal.sets.length ? proposal.sets : Array.from({ length: open.length || 1 }, () => ({}));
       const changes = swapChanges(exercise, exerciseId, sets, state);
       rememberProposal(state, state.selected, proposal);
@@ -413,29 +427,30 @@ export function measurementFields(parent, { add, athlete, field, catalog = [] },
   const rir = numberField(inputs, field, "RIR", value("rir")?.amount);
   const time = value("duration");
   const length = value("distance");
-  const duration = numberField(inputs, field, "Duration (" + (time?.unit ?? "s") + ")", time?.amount);
+  const duration = durationFields(inputs, { add, field }, time);
   const distance = numberField(inputs, field, "Distance (" + (length?.unit ?? "m") + ")", length?.amount);
   // Put timed work first without hiding alternatives or changing saved draft order.
   const timed = Boolean(time || length || dimensions.some(d => d.metricCode === "duration" || d.metricCode === "distance"));
   if (timed) {
-    inputs.prepend(duration.parentElement, distance.parentElement);
+    inputs.prepend(duration.group, distance.parentElement);
     if (dimensions.length === 1 && dimensions[0].metricCode === "distance") inputs.prepend(distance.parentElement);
   } else if (dimensions[0]?.metricCode === "repetitions") inputs.prepend(reps.parentElement);
-  const fields = [load, reps, rpe, rir, duration, distance];
+  const fields = [load, reps, rpe, rir, duration.seconds, distance, duration.hours, duration.minutes];
+  const originalTime = [duration.hours, duration.minutes, duration.seconds].map(input => input.value);
   const read = () => {
     if (fields.some(input => !input.checkValidity())) {
       throw new Error("Enter whole reps and non-negative measurements.");
     }
-    if (!reps.value && !duration.value && !distance.value) {
+    const unchanged = time && [duration.hours, duration.minutes, duration.seconds].every((input, i) => input.value === originalTime[i]);
+    const recorded = unchanged ? time : duration.read();
+    if (!reps.value && !recorded && !distance.value) {
       throw new Error("Enter reps, duration or distance for this set.");
     }
     // Preserve the engine's exact load when the rounded display value is untouched.
     const mass = load.value === "" ? undefined : weight && Number(load.value) === Number(amount)
       ? weight : (unit === "kg" ? kg : lb)(load.value);
     const extra = assisted && mass ? [{ code: "assistance", value: mass }] : [];
-    if (duration.value) extra.push({
-      code: "duration", value: time?.unit === "min" ? minutes(duration.value) : durationSeconds(duration.value),
-    });
+    if (recorded) extra.push({ code: "duration", value: recorded });
     if (distance.value) extra.push({
       code: "distance", value: { amount: distance.value, unit: length?.unit ?? "m" },
     });
@@ -444,7 +459,7 @@ export function measurementFields(parent, { add, athlete, field, catalog = [] },
       rpe: rpe.value || undefined, rir: rir.value || undefined, metrics: extra,
     });
   };
-  return { fields, read, timed, timeUnit: time?.unit };
+  return { fields, read, timed, duration, timeUnit: time?.unit };
 }
 
 function stepField(input, name, amount, add) {
@@ -487,10 +502,9 @@ function setEditor(parent, ui, exercise, set, previous, seconds) {
       ? "Record load, reps and either RPE or reps in reserve (RIR) to inform your next bench target."
       : "Logging your heaviest bench set? Choose Top set under Edit exercise & sets and record your effort.");
   }
-  const { fields, read, timed, timeUnit } = measurementFields(parent, ui, defaults, exercise.exerciseId);
-  const [load, reps, , , time, distance] = fields;
+  const { fields, read, timed, duration, timeUnit } = measurementFields(parent, ui, defaults, exercise.exerciseId);
+  const [load, reps, , , , distance] = fields;
   if (timed) {
-    stepField(time, "duration", timeUnit === "min" ? 1 : 5, add);
     stepField(distance, "distance", 1, add);
   } else {
     stepField(load, "load", loadStep(ui, exercise.exerciseId), add);
@@ -502,13 +516,35 @@ function setEditor(parent, ui, exercise, set, previous, seconds) {
     { completed: "Completed", partial: "Partial", failed: "Failed" });
   // Keep outcome in the original draft position for workouts saved before timed sets.
   const draftFields = [...fields.slice(0, 4), outcome, ...fields.slice(4)];
-  if (state.draft?.setId === set.id) {
-    draftFields.forEach((input, i) => { input.value = state.draft.values[i] ?? input.value; });
+  if (state.draft && state.draft.setId !== set.id) {
+    stopEffort(state);
+    (state.setDrafts ??= {})[state.draft.setId] = state.draft;
+    delete state.draft;
   }
-  for (const input of draftFields) input.oninput = () => {
-    // Timer changes and pausing also save and redraw the workout.
-    state.draft = { setId: set.id, values: draftFields.map(el => el.value) };
-  };
+  if (Object.hasOwn(state.setDrafts ?? {}, set.id)) {
+    state.draft = state.setDrafts[set.id];
+    delete state.setDrafts[set.id];
+  }
+  if (state.draft) {
+    const { values } = state.draft;
+    draftFields.forEach((input, i) => { input.value = values[i] ?? input.value; });
+    // The previous editor kept one scalar in the default metric's unit.
+    if (values.length === 7 && (!values[5] || /^\d{1,19}(?:\.\d{1,18})?$/.test(values[5]))) {
+      duration.write(values[5] ? { amount: values[5], unit: timeUnit ?? "s" } : undefined);
+    }
+  }
+  function saveDraft(event) {
+    const draft = state.draft ??= { setId: set.id };
+    draft.values = draftFields.map(el => el.value);
+    if (event && duration.group.contains(event.target)) {
+      draft.durationSource = "manual";
+      delete draft.clockError;
+    }
+  }
+  for (const input of draftFields) input.oninput = saveDraft;
+  // Keep the primary logging controls within reach on short screens.
+  if (!timed) controls.after(duration.group);
+  if (!editing && timed) effortTimer(parent, ui, duration, saveDraft);
   const order = [...parent.querySelectorAll(".set-numbers input")];
   for (const [index, input] of order.entries()) {
     const next = order[index + 1];
@@ -523,6 +559,7 @@ function setEditor(parent, ui, exercise, set, previous, seconds) {
   // A validation failure has no persistence side effects. Keep the draft in place.
   function readDraft() {
     try {
+      if (state.draft?.effortStartedAt != null) throw new Error("Stop the set timer and review your duration first.");
       return read();
     } catch (error) {
       const alert = add(parent, "p", error.message);
@@ -541,6 +578,11 @@ function setEditor(parent, ui, exercise, set, previous, seconds) {
   button(controls, editing ? "Save correction" : "Record set", () => {
     const actualMetrics = readDraft();
     if (!actualMetrics) return;
+    const hasDuration = actualMetrics.some(metric => metric.code === "duration");
+    if (!hasDuration && state.durationSources) delete state.durationSources[set.id];
+    else if (hasDuration && (!editing || state.draft?.durationSource)) {
+      (state.durationSources ??= {})[set.id] = state.draft?.durationSource ?? "manual";
+    }
     const changes = editing ? [["reopenSet", key]] : [];
     changes.push(["completeSet", {
       ...key, actualMetrics, status: outcome.value, completedAt: set.recordedAt ?? now(athlete),
@@ -638,6 +680,7 @@ function currentExercise(parent, ui, exercise) {
     const result = isOpen(item) ? (item.targetMetrics?.length ? "Target " + metrics(item.targetMetrics) : "Unplanned") :
       item.status + " " + metrics(item.actualMetrics);
     const line = button(list, (i + 1) + " · " + result, async () => {
+      stopEffort(state);
       state.setId = item.id;
       state.selected = exercise.id;
       await save();
@@ -720,6 +763,7 @@ function finish(parent, ui) {
     const completion = await active.complete();
     const recorded = {
       completion, tracked: active.workout, extras: athlete.training.extras,
+      durationSources: athlete.training.durationSources,
       dynamic: athlete.training.dynamic, independent: athlete.training.independent,
       templateName: athlete.training.templateName, rotation: athlete.training.rotation,
       stimulus: stimulus?.value, performance: "unknown",
@@ -778,6 +822,27 @@ function finish(parent, ui) {
   });
 }
 
+function workoutClock(header, { add, athlete }, workout) {
+  const display = add(header, "strong", null, "workout-clock");
+  display.role = "timer";
+  const { timing, status, startedAt, completedAt } = workout;
+  const format = ms => formatDuration({ amount: String(Math.floor(ms / 1000)), unit: "s" });
+  let tick;
+  function update() {
+    clearTimeout(tick);
+    if (!display.isConnected) return;
+    const elapsed = Date.parse(completedAt ?? now(athlete)) - Date.parse(startedAt);
+    const delta = elapsed - (timing?.elapsedMs ?? 0);
+    const active = timing && timing.activeMs + (status === "active" ? delta : 0);
+    const text = delta < 0 ? "Check device clock · time unavailable"
+      : "Active " + (timing ? format(active) : "unavailable") + " · Elapsed " + format(elapsed);
+    if (display.textContent !== text) display.textContent = text;
+    if (!completedAt && !document.hidden) tick = setTimeout(update, 500);
+  }
+  display.addEventListener("refresh", update);
+  update();
+}
+
 export function track(ui) {
   const { parent, athlete, active, add, button, field, row, names, save } = ui;
   const { workout } = active;
@@ -787,10 +852,11 @@ export function track(ui) {
   const remaining = sets.filter(isOpen).length;
   const header = row(panel);
   add(header, "strong", sets.filter(logged).length + " logged · " + remaining + " left");
+  workoutClock(header, ui, workout);
   const paused = workout.status === "paused";
   button(header, paused ? "Resume workout" : "Pause", async () => {
     if (paused) await active.resume();
-    else { await active.pause(); await releaseScreen(); }
+    else { stopEffort(state); await active.pause(); await releaseScreen(); }
     await save();
   }, paused ? "primary" : "secondary");
   if (!paused) {
@@ -803,6 +869,7 @@ export function track(ui) {
       ]));
       const selector = field(panel, "Current exercise", exercise.id, choices);
       selector.onchange = () => ui.run(() => {
+        stopEffort(state);
         state.selected = selector.value;
         delete state.setId;
         return save();

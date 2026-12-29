@@ -139,6 +139,15 @@
         "status": { "enum": ["active", "completed", "cancelled", "paused", "abandoned"] },
         "annotations": { "$ref": "#/$defs/annotations" },
         "startedAt": { "$ref": "#/$defs/timestamp" },
+        "timing": {
+          "type": "object",
+          "required": ["elapsedMs", "activeMs"],
+          "properties": {
+            "elapsedMs": { "type": "integer", "minimum": 0, "maximum": 315569692679999 },
+            "activeMs": { "type": "integer", "minimum": 0, "maximum": 315569692679999 }
+          },
+          "additionalProperties": false
+        },
         "completedAt": { "$ref": "#/$defs/timestamp" },
         "exercises": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/membership" } },
         "origin": { "enum": ["manual", "template", "recommendation"] },

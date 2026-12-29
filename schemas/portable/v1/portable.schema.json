@@ -93,7 +93,8 @@
       "required": ["hostScopeKey", "workout"],
       "properties": {
         "hostScopeKey": { "$ref": "#/$defs/scope" },
-        "workout": { "$ref": "../../v0/canonical.schema.json#/$defs/completedWorkout" }
+        "workout": { "$ref": "../../v0/canonical.schema.json#/$defs/completedWorkout" },
+        "timing": { "$ref": "../../tracking/v1/tracking.schema.json#/$defs/workout/properties/timing" }
       },
       "additionalProperties": false
     },

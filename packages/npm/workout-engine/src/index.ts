@@ -939,6 +939,8 @@ export interface TrackedWorkout {
   scope: { hostScopeKey: string; athleteId?: string };
   revision: number;
   status: TrackingWorkoutStatus;
+  /** Measured through the last lifecycle transition. Absent on legacy snapshots. */
+  timing?: { elapsedMs: number; activeMs: number };
   startedAt: string;
   completedAt?: string;
   exercises?: ExerciseMembership[];
@@ -1180,7 +1182,7 @@ export interface OrchestrationPersistence {
     acceptedAt: string;
     result: RecommendationResult | ProgramRecommendationResult;
   }): Promise<void>;
-  appendCompletedWorkout(hostScopeKey: string, workout: CompletedWorkout): Promise<void>;
+  appendCompletedWorkout(hostScopeKey: string, workout: CompletedWorkout, timing?: TrackedWorkout["timing"]): Promise<void>;
   loadWorkflowRecovery(hostScopeKey: string, workflowId: string): Promise<WorkflowRecoveryRecord | null>;
   saveWorkflowRecovery(record: WorkflowRecoveryRecord): Promise<void>;
 }
@@ -1211,7 +1213,7 @@ export interface PortableProgramInstanceRecord {
   planningState?: ProgramState;
 }
 export interface PortableProgramOccurrenceRecord { hostScopeKey: string; occurrence: ProgramOccurrenceRecord }
-export interface PortableCompletedWorkoutRecord { hostScopeKey: string; workout: CompletedWorkout }
+export interface PortableCompletedWorkoutRecord { hostScopeKey: string; workout: CompletedWorkout; timing?: TrackedWorkout["timing"] }
 export interface PortableAcceptedRecommendationRecord {
   id: string;
   hostScopeKey: string;

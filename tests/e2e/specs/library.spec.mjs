@@ -276,7 +276,7 @@ test("custom setups, modalities and muscle roles survive authoring and filtering
   await open(name);
   await click("Start with this exercise");
   await coach.getByLabel("Distance (m)", { exact: true }).fill("200");
-  await coach.getByLabel("Duration (s)", { exact: true }).fill("45");
+  await coach.getByLabel("Duration seconds", { exact: true }).fill("45");
   await click("Record set");
   await click("Finish workout");
   const [entry] = (await athlete()).entries;

@@ -177,6 +177,50 @@ pub const ExerciseCatalogEntry = struct {
     availability: ExerciseAvailability,
 };
 
+/// Measured totals at the last lifecycle boundary. Ordinary rest is active time.
+/// The checkpoint instant is started_at + elapsed_ms, at millisecond precision.
+pub const WorkoutTiming = struct {
+    elapsed_ms: u64,
+    active_ms: u64,
+
+    pub fn valid(self: WorkoutTiming, start: Timestamp, end: ?Timestamp) bool {
+        if (self.active_ms > self.elapsed_ms or !validTimestamp(start)) return false;
+        // Four-digit RFC 3339 years, including the largest possible offset.
+        const latest: Timestamp = .{ .bytes = "9999-12-31T23:59:59.999-23:59" };
+        if (end) |at| {
+            if (!validTimestamp(at) or at.before(start)) return false;
+            return self.elapsed_ms == span(start, at);
+        }
+        return self.elapsed_ms <= span(start, latest);
+    }
+
+    fn milliseconds(at: Timestamp) i64 {
+        // Four-digit years keep both the product and any difference within i64.
+        var result = at.unixSeconds() * 1000;
+        if (at.bytes[19] == '.') {
+            var place: i64 = 100;
+            for (at.bytes[20..]) |digit| {
+                if (place == 0 or !std.ascii.isDigit(digit)) break;
+                result += (digit - '0') * place;
+                place = @divTrunc(place, 10);
+            }
+        }
+        return result;
+    }
+
+    fn span(start: Timestamp, at: Timestamp) u64 {
+        return @intCast(milliseconds(at) - milliseconds(start));
+    }
+
+    fn advance(self: WorkoutTiming, start: Timestamp, at: Timestamp, paused: bool) ?WorkoutTiming {
+        const elapsed = span(start, at);
+        if (self.active_ms > self.elapsed_ms or elapsed < self.elapsed_ms) return null;
+        // Nonnegative paused time is bounded by the new elapsed total.
+        const inactive = self.elapsed_ms - self.active_ms;
+        return .{ .elapsed_ms = elapsed, .active_ms = if (paused) self.active_ms else elapsed - inactive };
+    }
+};
+
 /// Borrowed workout state returned by commands and queries.
 pub const Workout = struct {
     annotations: ?Annotations = null,
@@ -186,6 +230,8 @@ pub const Workout = struct {
     status: WorkoutStatus,
     started_at: Timestamp,
     completed_at: ?Timestamp = null,
+    /// Absent when the pause history is unknown.
+    timing: ?WorkoutTiming = null,
     exercises: []const ExerciseMembership = &.{},
     origin: WorkoutOrigin = .manual,
     provenance: ?Provenance = null,
@@ -944,6 +990,7 @@ pub fn startWorkout(
             .revision = 1,
             .status = .active,
             .started_at = command.started_at,
+            .timing = .{ .elapsed_ms = 0, .active_ms = 0 },
         },
     } };
 }
@@ -990,13 +1037,18 @@ pub fn endWorkout(
             .severity = .@"error",
             .message = "The expected workout revision does not match.",
         });
-    if (ended_at.before(workout.started_at))
+    if (!validTimestamp(workout.started_at) or ended_at.before(workout.started_at))
         return reject(metadata.command_id, issue_storage, .{
             .code = issue_codes.invalid_timestamp_order,
             .category = .validation,
             .severity = .@"error",
             .message = "The workout end time precedes its start time.",
         });
+    var timing = workout.timing;
+    if (timing) |previous| {
+        timing = previous.advance(workout.started_at, ended_at, false) orelse
+            return reject(metadata.command_id, issue_storage, timingOrderIssue());
+    }
     var issues: []const Issue = &.{};
     if (switch (command) {
         .complete => workoutIsShort(workout),
@@ -1024,6 +1076,7 @@ pub fn endWorkout(
             },
             .started_at = workout.started_at,
             .completed_at = ended_at,
+            .timing = timing,
             .exercises = workout.exercises,
             .annotations = workout.annotations,
             .origin = workout.origin,
@@ -1647,7 +1700,13 @@ pub fn validateCorrection(workout: Workout, command: CorrectSetCommand, issues: 
         return correctionReject(command.metadata.command_id, issues, setNotFoundIssue());
     if (workout.exercises[membership].sets[set].status == .open or (command.status != .completed and command.status != .partial and command.status != .failed))
         return correctionReject(command.metadata.command_id, issues, .{ .code = issue_codes.correction_invalid_transition, .category = .validation, .severity = .@"error", .message = "A correction must record a completed, partial, or failed set." });
-    return .{ .accepted = .{ .command_id = command.metadata.command_id, .disposition = .applied, .workout = .{ .id = workout.id, .scope = workout.scope, .revision = std.math.add(u64, workout.revision, 1) catch return error.RevisionOverflow, .status = workout.status, .started_at = workout.started_at, .completed_at = workout.completed_at, .exercises = workout.exercises, .annotations = workout.annotations, .origin = workout.origin, .provenance = workout.provenance, .prescription = workout.prescription } } };
+    var updated = workout;
+    updated.revision = std.math.add(u64, workout.revision, 1) catch return error.RevisionOverflow;
+    return .{ .accepted = .{
+        .command_id = command.metadata.command_id,
+        .disposition = .applied,
+        .workout = updated,
+    } };
 }
 
 fn correctionReject(command_id: Id, issues: []Issue, issue: Issue) DecisionError!CorrectionResult {
@@ -1697,6 +1756,15 @@ fn reject(
     } };
 }
 
+fn timingOrderIssue() Issue {
+    return .{
+        .code = issue_codes.invalid_timestamp_order,
+        .category = .validation,
+        .severity = .@"error",
+        .message = "Workout timing is inconsistent with the previous lifecycle boundary.",
+    };
+}
+
 fn applySessionEdit(snapshot: LifecycleSnapshot, command: Command, storage: []ExerciseMembership, issues: []Issue) DecisionError!CommandResult {
     const common: SessionCommand = switch (command) {
         inline .pause_workout, .resume_workout, .abandon_workout, .annotate, .swap_exercise => |v| .{
@@ -1725,8 +1793,17 @@ fn applySessionEdit(snapshot: LifecycleSnapshot, command: Command, storage: []Ex
         .ready => |value| value,
         .rejected => |result| return result,
     };
-    if (common.metadata.occurred_at.before(workout.started_at))
+    if (!validTimestamp(workout.started_at) or common.metadata.occurred_at.before(workout.started_at))
         return reject(id, issues, .{ .code = issue_codes.invalid_timestamp_order, .category = .validation, .severity = .@"error", .message = "The command precedes the workout start." });
+    if (command == .pause_workout or command == .resume_workout or command == .abandon_workout) {
+        if (workout.timing) |previous| {
+            workout.timing = previous.advance(
+                workout.started_at,
+                common.metadata.occurred_at,
+                workout.status == .paused,
+            ) orelse return reject(id, issues, timingOrderIssue());
+        }
+    }
     switch (command) {
         .pause_workout => workout.status = .paused,
         .resume_workout => workout.status = .active,
@@ -1829,23 +1906,13 @@ fn acceptExerciseChange(
     workout: Workout,
     exercises: []const ExerciseMembership,
 ) DecisionError!CommandResult {
+    var updated = workout;
+    updated.revision = std.math.add(u64, workout.revision, 1) catch return error.RevisionOverflow;
+    updated.exercises = exercises;
     return .{ .accepted = .{
         .command_id = command_id,
         .disposition = .applied,
-        .workout = .{
-            .id = workout.id,
-            .scope = workout.scope,
-            .revision = std.math.add(u64, workout.revision, 1) catch
-                return error.RevisionOverflow,
-            .status = workout.status,
-            .started_at = workout.started_at,
-            .completed_at = workout.completed_at,
-            .exercises = exercises,
-            .annotations = workout.annotations,
-            .origin = workout.origin,
-            .provenance = workout.provenance,
-            .prescription = workout.prescription,
-        },
+        .workout = updated,
     } };
 }
 

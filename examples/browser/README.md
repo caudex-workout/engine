@@ -29,7 +29,7 @@ choose **No program** to stop. Stopping retains history and accepted loads.
 - **Repeat last workout** and **History → Repeat workout** create new open
   sets with fresh IDs. Previous actuals become editable targets. Skipped sets
   retain their targets. No previous result counts as newly performed work.
-- Enter reps, duration in seconds or distance in meters. Add load, RPE or
+- Enter reps, duration in hours, minutes and seconds or distance in meters. Add load, RPE or
   RIR as appropriate. Open **How to log a set** for effort examples. **Use as target** saves the plan without recording a
   result. **Record set** saves the actual effort. Select a logged set to
   correct it. **Edit exercise & sets** includes set type, duplication, removal,
@@ -237,7 +237,18 @@ journal.
 
 ### Rest and timers
 
-Use **Settings → Rest seconds** to set a default from 1 to 1,800 seconds.
+**Active** includes ordinary rest and time away from the page. **Pause**
+freezes it until you resume. **Elapsed** continues until you finish. History
+shows both totals. Older workouts without pause accounting show active time
+as unavailable. Timers use device time, so keep the clock accurate.
+
+For timed or distance work choose **Start set timer**, then **Stop set timer**.
+Review or edit the result before recording. Pausing, starting rest or switching
+exercises stops the effort for review. Starting again replaces that reading.
+Use hours, minutes and fractional seconds for targets, results and corrections.
+Minutes and seconds must each be below 60.
+
+Use **Settings → Rest** to set a default from 1 to 1,800 seconds.
 During a workout, **Auto rest** overrides the default and any prescribed
 duration for subsequent sets in that workout. Choose **Off** to clear the
 countdown and start rests manually. Pause keeps the deadline. Reopening

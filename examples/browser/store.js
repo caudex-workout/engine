@@ -315,6 +315,26 @@ function checkPrescription(prescription) {
   }
 }
 
+function checkTiming(workout, record) {
+  const timing = workout?.timing;
+  if (timing != null) {
+    check(Number.isSafeInteger(timing.elapsedMs) && Number.isSafeInteger(timing.activeMs) &&
+      timing.activeMs >= 0 && timing.elapsedMs >= timing.activeMs);
+    if (workout.completedAt) check(timing.elapsedMs === Date.parse(workout.completedAt) - Date.parse(workout.startedAt));
+  }
+  const source = value => value === "manual" || value === "measured";
+  for (const value of Object.values(record?.durationSources ?? {})) check(source(value));
+  const draft = record?.draft;
+  if (draft?.effortStartedAt != null) {
+    check(workout?.status === "active" && Number.isSafeInteger(draft.effortStartedAt) &&
+      Array.isArray(draft.values) && workout.exercises.some(exercise =>
+        exercise.sets.some(set => set.id === draft.setId && set.status === "open")));
+  }
+  for (const saved of Object.values(record?.setDrafts ?? {})) {
+    check(saved.effortStartedAt == null && Array.isArray(saved.values));
+  }
+}
+
 function checkIndependentTargets(record) {
   for (const proposal of Object.values(record?.independent ?? {})) check(typeof proposal.reason === "string");
   for (const set of Object.values(record?.dynamic ?? {})) {
@@ -359,6 +379,7 @@ function validateAthlete(athlete) {
     if (entry !== pending) check(Number.isFinite(Date.parse(entry.date)));
     check(Array.isArray(entry.corrections ?? []) && (entry.corrections ?? []).every(note =>
       Number.isFinite(Date.parse(note.date)) && typeof note.text === "string" && note.text.length <= 500));
+    checkTiming(entry.tracked, entry);
     checkIndependentTargets(entry);
     if (entry.prescription) checkPrescription(entry.prescription);
     if (entry.rotation) {
@@ -446,6 +467,7 @@ function validateAthlete(athlete) {
       workout.scope.hostScopeKey === id && (workout.scope.athleteId ?? id) === id && Number.isSafeInteger(workout.revision) && workout.revision >= 0);
     check(["active", "paused", "completed", "abandoned"].includes(workout.status));
     check(Array.isArray(athlete.training?.extras ?? []) && Number.isFinite(athlete.training?.restUntil ?? 0));
+    checkTiming(workout, athlete.training);
     checkIndependentTargets(athlete.training);
     checkExercises(workout.exercises, true);
     checkCatalog(athlete.training?.extras, workout.exercises, customIds);

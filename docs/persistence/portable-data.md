@@ -7,6 +7,15 @@ canonical workouts, accepted recommendations, methodology states, and workflow
 recovery records. It deliberately excludes accounts, credentials, encryption
 keys, and other host secrets.
 
+Active snapshots carry the [tracking checkpoint](../contracts/tracking-v1.md#workout-time).
+A completed record can carry the same `timing` object beside `workout`.
+Its elapsed milliseconds must match the endpoints and active milliseconds
+must lie between zero and elapsed time. Omit the object for unknown pause
+history. This additive v1 field requires upgrading strict readers before
+transfer. SQLite migration 015 and IndexedDB preserve the pair together.
+The npm completion sink receives timing as its optional third argument.
+Canonical evaluation inputs and their fingerprints remain unchanged.
+
 Every document supplies `schemaVersion` and `exportedAt`. Records are sorted by
 their stable scoped key, exact decimals remain strings, and each record kind is
 limited to 10,000 entries. Canonical decoding additionally limits a document to

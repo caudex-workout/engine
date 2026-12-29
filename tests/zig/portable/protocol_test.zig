@@ -346,3 +346,28 @@ fn hasIssue(issues: []const portable.Issue, code: []const u8) bool {
     for (issues) |issue| if (std.mem.eql(u8, issue.code, code)) return true;
     return false;
 }
+
+test "portable completed timing requires coherent active time and exact endpoints" {
+    const parsed = try portable.decodeDocument(std.testing.allocator, assets.portable_export);
+    defer parsed.deinit();
+    var record = parsed.value.completedWorkouts[0];
+    try std.testing.expectEqual(null, record.timing);
+    record.timing = .{ .elapsedMs = 3_600_000, .activeMs = 3_000_001 };
+    var document = parsed.value;
+    document.completedWorkouts = &.{record};
+    var issues: [4]portable.Issue = undefined;
+    try std.testing.expect((try portable.validateExport(document, &issues)).outcome == .accepted);
+    var buffer: [8192]u8 = undefined;
+    const encoded = try portable.encode(document, &buffer);
+    const restored = try portable.decodeDocument(std.testing.allocator, encoded);
+    defer restored.deinit();
+    try std.testing.expectEqualDeep(record.timing, restored.value.completedWorkouts[0].timing);
+
+    record.timing.?.activeMs = 3_600_001;
+    document.completedWorkouts = &.{record};
+    const invalid = try portable.validateExport(document, &issues);
+    try std.testing.expectEqualStrings("portable.workout_timing_invalid", invalid.outcome.rejected[0].code);
+    record.timing = .{ .elapsedMs = 3_599_999, .activeMs = 0 };
+    document.completedWorkouts = &.{record};
+    try std.testing.expect((try portable.validateExport(document, &issues)).outcome == .rejected);
+}

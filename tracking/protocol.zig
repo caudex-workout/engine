@@ -126,6 +126,15 @@ pub const Provenance = union(enum) {
     template: TemplateProvenance,
 };
 
+pub const WorkoutTiming = struct {
+    elapsedMs: u64,
+    activeMs: u64,
+
+    fn domain(self: WorkoutTiming) tracking.WorkoutTiming {
+        return .{ .elapsed_ms = self.elapsedMs, .active_ms = self.activeMs };
+    }
+};
+
 pub const TrackedWorkout = struct {
     annotations: ?tracking.Annotations = null,
     id: []const u8,
@@ -134,6 +143,7 @@ pub const TrackedWorkout = struct {
     status: WorkoutStatus,
     startedAt: []const u8,
     completedAt: ?[]const u8 = null,
+    timing: ?WorkoutTiming = null,
     exercises: []const ExerciseMembership = &.{},
     origin: WorkoutOrigin = .manual,
     provenance: ?Provenance = null,
@@ -512,6 +522,16 @@ fn validateAnnotationBounds(annotations: ?tracking.Annotations) error{SnapshotLi
 }
 
 fn validateWorkoutBounds(workout: TrackedWorkout) error{SnapshotLimitExceeded}!void {
+    if (workout.timing) |timing| {
+        const start = tracking.Timestamp.parse(workout.startedAt) catch return error.SnapshotLimitExceeded;
+        const end = if (workout.completedAt) |bytes|
+            tracking.Timestamp.parse(bytes) catch return error.SnapshotLimitExceeded
+        else
+            null;
+        const terminal = workout.status != .active and workout.status != .paused;
+        if (terminal != (end != null) or !timing.domain().valid(start, end))
+            return error.SnapshotLimitExceeded;
+    }
     if (workout.exercises.len > max_exercises_per_workout) return error.SnapshotLimitExceeded;
     if (workout.prescription.len > max_exercises_per_workout) return error.SnapshotLimitExceeded;
     if (workout.annotations) |value| if (!tracking.validAnnotations(value)) return error.SnapshotLimitExceeded;
@@ -865,6 +885,7 @@ fn workoutFromDomain(value: tracking.Workout, storage: WireSnapshotStorage, exer
         .annotations = value.annotations,
         .startedAt = value.started_at.bytes,
         .completedAt = if (value.completed_at) |at| at.bytes else null,
+        .timing = if (value.timing) |t| .{ .elapsedMs = t.elapsed_ms, .activeMs = t.active_ms } else null,
         .exercises = storage.exercises[exercise_start..exercise_end],
         .origin = originFromDomain(value.origin),
         .provenance = provenanceFromDomain(value.provenance),
@@ -1079,6 +1100,7 @@ fn workoutToDomain(value: TrackedWorkout, storage: SnapshotConversionStorage, ex
         .annotations = value.annotations,
         .started_at = try tracking.Timestamp.parse(value.startedAt),
         .completed_at = if (value.completedAt) |at| try tracking.Timestamp.parse(at) else null,
+        .timing = if (value.timing) |t| t.domain() else null,
         .exercises = storage.exercises[exercise_start..exercise_end],
         .origin = originToDomain(value.origin),
         .provenance = try provenanceToDomain(value.provenance),

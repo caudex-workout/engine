@@ -1128,6 +1128,9 @@ const started = caudex.applyTrackingCommand(startRequest);
 if (!("accepted" in started.outcome) || started.outcome.accepted.workout.revision !== 1 || started.snapshot.startReceipts?.length !== 1) {
   throw new Error("tracking command did not return its resulting replay-bearing snapshot");
 }
+if (started.outcome.accepted.workout.timing?.activeMs !== 0 || started.snapshot.workouts?.[0]?.timing?.elapsedMs !== 0) {
+  throw new Error("fresh tracking snapshots must include the initial timer checkpoint");
+}
 const replayed = caudex.applyTrackingCommand({ ...startRequest, snapshot: started.snapshot });
 if (!("accepted" in replayed.outcome) || replayed.outcome.accepted.disposition !== "replayed") {
   throw new Error("tracking command retry was not idempotent");

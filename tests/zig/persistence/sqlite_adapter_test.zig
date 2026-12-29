@@ -832,3 +832,82 @@ test "SQLite rejects negative schema revisions and oversized timeouts without na
     try std.testing.expectError(error.UnsupportedSchema, sqlite.open(path, .{}));
     try std.testing.expectError(error.OpenFailed, sqlite.openInMemory(.{ .busy_timeout_ms = std.math.maxInt(u32) }));
 }
+
+test "schema 15 keeps legacy timing unknown and rejects incomplete timing rows" {
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const path = try databasePath(temporary, "timing.sqlite");
+    defer std.testing.allocator.free(path);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const command: @import("caudex_tracking").StartWorkoutCommand = .{
+        .metadata = .{
+            .command_id = .{ .bytes = "start" },
+            .occurred_at = .{ .bytes = "2026-07-26T12:00:00Z" },
+        },
+        .scope = .{ .host_scope_key = .{ .bytes = "local" } },
+        .workout_id = .{ .bytes = "legacy" },
+        .started_at = .{ .bytes = "2026-07-26T12:00:00Z" },
+    };
+    const query: @import("caudex_tracking").ReadWorkoutQuery = .{ .scope = command.scope, .workout_id = command.workout_id };
+    {
+        const db = try sqlite.open(path, .{});
+        defer db.close();
+        _ = try db.startWorkout(allocator, command);
+    }
+    {
+        const db = try openRaw(path);
+        defer _ = c.sqlite3_close(db);
+        try execRaw(db, "ALTER TABLE tracking_workouts DROP COLUMN active_ms");
+        try execRaw(db, "ALTER TABLE tracking_workouts DROP COLUMN elapsed_ms");
+        try execRaw(db, "ALTER TABLE tracking_command_receipts DROP COLUMN timed_start");
+        try execRaw(db, "ALTER TABLE history DROP COLUMN active_ms");
+        try execRaw(db, "ALTER TABLE history DROP COLUMN elapsed_ms");
+        try execRaw(db, "DELETE FROM schema_migrations WHERE version = 15");
+    }
+    {
+        const db = try sqlite.open(path, .{});
+        defer db.close();
+        try std.testing.expectEqual(null, (try db.readWorkout(allocator, query)).found.timing);
+        try std.testing.expectEqual(null, (try db.startWorkout(allocator, command)).accepted.workout.timing);
+    }
+    {
+        const db = try openRaw(path);
+        defer _ = c.sqlite3_close(db);
+        try execRaw(db, "UPDATE tracking_workouts SET elapsed_ms = 1000");
+    }
+    const db = try sqlite.open(path, .{});
+    defer db.close();
+    try std.testing.expectError(error.InvalidData, db.readWorkout(allocator, query));
+}
+
+test "SQLite portable history preserves completed timing alongside canonical data" {
+    const adapter = try sqlite.openInMemory(.{});
+    defer adapter.close();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const record: persistence.portable.CompletedWorkoutRecord = .{
+        .hostScopeKey = "scope-1",
+        .workout = workouts[0],
+        .timing = .{ .elapsedMs = 3_600_000, .activeMs = 3_100_123 },
+    };
+    const applied = try adapter.portableStore().importData(allocator, .{
+        .schemaVersion = 1,
+        .mode = .replace,
+        .conflictPolicy = .overwrite,
+        .dryRun = false,
+        .document = .{
+            .schemaVersion = 1,
+            .exportedAt = "2026-08-04T12:00:00Z",
+            .completedWorkouts = &.{record},
+        },
+    });
+    try std.testing.expect(applied.valid);
+    const exported = try adapter.portableStore().exportData(allocator, .{
+        .host_scope_key = "scope-1",
+        .exported_at = "2026-08-04T12:00:00Z",
+    });
+    try std.testing.expectEqualDeep(record, exported.completedWorkouts[0]);
+}

@@ -1,3 +1,4 @@
+import { durationFields } from "./duration.js";
 import { kg, lb, metrics, minutes, reps as repetitions, rir, rpe, seconds } from "@caudex-workout/engine";
 
 // Store the public WorkoutTemplateDocument directly. The engine creates
@@ -145,7 +146,6 @@ function targetEditor(editor, ui, athlete, set) {
   const inputs = ui.row(editor);
   const amount = code => set.targetMetrics.find(m => m.code === code)?.value;
   const unit = amount("load")?.unit ?? athlete.config.unit ?? "lb";
-  const timeUnit = amount("duration")?.unit ?? "s";
   const kind = ui.field(inputs, "Set type", set.kind, {
     [set.kind]: set.kind, warmup: "Warm-up", working: "Working", top: "Top set", backoff: "Backoff",
   });
@@ -159,15 +159,19 @@ function targetEditor(editor, ui, athlete, set) {
   }
   const load = target("Target load (" + unit + ")", "load");
   const reps = target("Target reps", "repetitions");
-  const time = target("Target duration (" + timeUnit + ")", "duration");
+  const time = durationFields(inputs, ui, amount("duration"), "Target duration");
+  const timeInputs = [time.hours, time.minutes, time.seconds];
+  const initialTime = timeInputs.map(input => input.value);
   const meters = target("Target distance (m)", "distance");
   const effort = target("Target RPE", "rpe");
   const reserve = target("Target RIR", "rir");
   return () => {
-    const fields = [load, reps, time, meters, effort, reserve];
+    const fields = [load, reps, ...timeInputs, meters, effort, reserve];
     if (fields.some(input => !input.checkValidity())) throw new Error("Check the target measurements.");
     const extra = [];
-    if (time.value) extra.push({ code: "duration", value: (timeUnit === "min" ? minutes : seconds)(time.value) });
+    const duration = timeInputs.every((input, i) => input.value === initialTime[i])
+      ? amount("duration") : time.read();
+    if (duration) extra.push({ code: "duration", value: duration });
     if (meters.value) extra.push({ code: "distance", value: distance(meters.value) });
     const targetMetrics = fields.some(input => input.value) ? metrics({
       load: load.value ? (unit === "kg" ? kg : lb)(load.value) : undefined,

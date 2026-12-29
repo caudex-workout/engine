@@ -589,6 +589,8 @@ test "session edits round-trip through JSON and a bounded atomic batch" {
     });
     const session = restored.workouts[0];
     try std.testing.expectEqual(.abandoned, session.status);
+    try std.testing.expectEqual(720_000, session.timing.?.elapsed_ms);
+    try std.testing.expectEqual(660_000, session.timing.?.active_ms);
     try std.testing.expectEqualStrings("opaque", session.annotations.?.extensions[0].value);
     const member = session.exercises[0];
     try std.testing.expectEqualStrings("Exercise note", member.annotations.?.notes.?);
@@ -604,4 +606,23 @@ test "session edits round-trip through JSON and a bounded atomic batch" {
     try std.testing.expectEqual(9, drop.actual_metrics[0].value.value.mantissa);
     try std.testing.expectEqual(6, drop.effort.?.segments[0].actual_metrics[0].value.value.mantissa);
     try std.testing.expectEqual(3, drop.effort.?.segments[1].actual_metrics[0].value.value.mantissa);
+}
+
+test "timing rejects impossible totals and mismatched terminal timestamps" {
+    var workout: protocol.TrackedWorkout = .{
+        .id = "w",
+        .scope = .{ .hostScopeKey = "host" },
+        .revision = 2,
+        .status = .completed,
+        .startedAt = "2026-07-26T12:00:00Z",
+        .completedAt = "2026-07-26T12:00:05Z",
+        .timing = .{ .elapsedMs = 5000, .activeMs = 5001 },
+    };
+    try std.testing.expectError(error.SnapshotLimitExceeded, protocol.validateSnapshot(.{ .workouts = &.{workout} }));
+    workout.timing = .{ .elapsedMs = 5001, .activeMs = 5000 };
+    try std.testing.expectError(error.SnapshotLimitExceeded, protocol.validateSnapshot(.{ .workouts = &.{workout} }));
+    workout.timing = .{ .elapsedMs = 5000, .activeMs = 5000 };
+    try protocol.validateSnapshot(.{ .workouts = &.{workout} });
+    workout.timing = null;
+    try protocol.validateSnapshot(.{ .workouts = &.{workout} });
 }

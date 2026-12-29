@@ -72,6 +72,13 @@ export async function correctSet({ athlete, engine, catalog, save, metrics }, en
   if (athlete.planning) impacts.push("Your program position stays the same.");
   if (!confirm(text + "\n\n" + impacts.join(" "))) return;
 
+  const duration = item => item.actualMetrics.find(metric => metric.code === "duration")?.value;
+  const previousTime = duration(set);
+  const nextTime = duration(change);
+  if (!nextTime && entry.durationSources) delete entry.durationSources[set.id];
+  else if (nextTime && (previousTime?.unit !== nextTime.unit || previousTime.amount !== nextTime.amount)) {
+    (entry.durationSources ??= {})[set.id] = "manual";
+  }
   entry.completion = completion;
   if (tracked) entry.tracked = tracked;
   const previous = acceptedLoads(earlier);
