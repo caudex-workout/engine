@@ -1,3 +1,4 @@
+import { chestMain } from "./guided.js";
 import { convert } from "./views.js";
 
 export function progressionChanges(parent, proposals, accepted, { add, metrics, names }) {
@@ -45,11 +46,11 @@ export function editTargets(parent, exercise, exerciseIndex, { details, add, row
 export function explainPrescription(parent, exercise, athlete, { add, metrics, details }) {
   const { exerciseId, sets } = exercise;
   const { context, realization } = athlete.preview;
-  const top = exerciseId === "bench" && athlete.config.method !== "double";
-  const reason = context.intent.phase === "deload" ? "Scheduled deload · two bench sets reduce work after the build."
+  const top = sets.some(set => set.kind === "top");
+  const required = realization ? exerciseId === chestMain : context.intent.program.exercises.some(e => e.exerciseId === exerciseId);
+  const reason = context.intent.phase === "deload" ? "Scheduled deload · two sets per lift reduce work after the build."
     : realization && ["fly", "db-fly"].includes(exerciseId) ? "Optional chest work selected within today’s time, equipment and volume limits."
-    : exerciseId !== "bench" && !context.intent.program.exercises.some(e => e.exerciseId === exerciseId)
-      ? "Optional support work fits after the main lifts."
+    : !required ? "Optional support work fits after the main lifts."
     : "Required by the " + context.intent.roleId + " session.";
   add(parent, "p", reason + (top ? " Rate the hardest set out of 10, then use lighter backoff sets."
     : " Build reps at the same load before increasing weight."));

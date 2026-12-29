@@ -201,7 +201,7 @@ test("library preferences reach scheduled programming and invalidate conflicting
     await coach.getByRole("button", { name, exact: true }).click();
     await expect(coach).not.toHaveAttribute("inert", "");
   };
-  await click("Create athlete");
+  await click("Create athlete & start guided program");
   const preference = async (name, level) => {
     await page.goto("./#exercises");
     await coach.getByLabel("Search exercises", { exact: true }).fill(name);

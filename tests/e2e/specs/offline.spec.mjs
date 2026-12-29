@@ -84,7 +84,7 @@ test("reject a partial rollout and activate a complete update only after trainin
       await expect(page.locator("#offline-status")).toContainText("Offline ready");
       const coach = page.locator("#coach");
       await coach.getByLabel("Name", { exact: true }).fill("Eli");
-      for (const name of ["Create athlete", "Generate workout", "Accept & start"]) {
+      for (const name of ["Create athlete & start guided program", "Generate workout", "Accept & start"]) {
         await coach.getByRole("button", { name, exact: true }).click();
       }
       const record = coach.getByRole("button", { name: "Record set", exact: true });
@@ -149,8 +149,8 @@ test("train offline across restarts and use accepted performance in the next ses
     }
     const journal = async () => (await stored(page))[0];
     await coach.getByText("Schedule, exercises & progression").click();
-    await coach.getByLabel("Bench progression").selectOption("double");
-    await click("Create athlete");
+    await coach.getByLabel("Progression for Bench press").selectOption("double");
+    await click("Create athlete & start guided program");
     await click("Generate workout");
     const first = (await journal()).preview.result.recommendation;
     const reps = recommendation => Number(recommendation.exercises

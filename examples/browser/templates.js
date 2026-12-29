@@ -1,4 +1,4 @@
-import { moveButton } from "./views.js";
+import { convert, moveButton } from "./views.js";
 import { durationFields } from "./duration.js";
 import { kg, lb, metrics, minutes, reps as repetitions, rir, rpe, seconds } from "@caudex-workout/engine";
 
@@ -146,12 +146,15 @@ export function templateFromWorkout(panel, athlete, entry, ui) {
 function targetEditor(editor, ui, athlete, set) {
   const inputs = ui.row(editor);
   const amount = code => set.targetMetrics.find(m => m.code === code)?.value;
-  const unit = amount("load")?.unit ?? athlete.config.unit ?? "lb";
+  const unit = athlete.config.unit ?? "lb";
+  const originalLoad = amount("load");
+  const shownLoad = originalLoad && convert(originalLoad, unit);
   const kind = ui.field(inputs, "Set type", set.kind, {
     [set.kind]: set.kind, warmup: "Warm-up", working: "Working", top: "Top set", backoff: "Backoff",
   });
   function target(label, code) {
-    const input = ui.field(inputs, label, amount(code)?.amount ?? "");
+    const value = code === "load" ? shownLoad : amount(code)?.amount;
+    const input = ui.field(inputs, label, value ?? "");
     input.type = "number";
     input.min = "0";
     input.step = code === "repetitions" ? "1" : "any";
@@ -175,7 +178,7 @@ function targetEditor(editor, ui, athlete, set) {
     if (duration) extra.push({ code: "duration", value: duration });
     if (meters.value) extra.push({ code: "distance", value: distance(meters.value) });
     const targetMetrics = fields.some(input => input.value) ? metrics({
-      load: load.value ? (unit === "kg" ? kg : lb)(load.value) : undefined,
+      load: !load.value ? undefined : +load.value === shownLoad ? originalLoad : (unit === "kg" ? kg : lb)(load.value),
       reps: reps.value ? Number(reps.value) : undefined,
       rpe: effort.value || undefined, rir: reserve.value || undefined, metrics: extra,
     }) : [];

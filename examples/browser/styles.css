@@ -299,3 +299,15 @@ body:has(#training:not([hidden])) footer { display: none; }
   color: var(--muted);
   overflow-wrap: anywhere;
 }
+
+.settings { display: grid; place-items: center; min-width: 44px; min-height: 44px; border-radius: 50%; }
+.settings[aria-current="page"] { color: #101411; background: var(--acid); }
+.settings:focus-visible, #coach .training-context select:focus-visible { outline: 2px solid var(--acid); outline-offset: 2px; }
+.training-context { display: flex; align-items: center; gap: .25rem .85rem; flex-wrap: wrap; overflow-wrap: anywhere; }
+#coach .training-context select {
+  width: auto; max-width: 100%; min-height: 44px; padding: .4rem .2rem;
+  font-weight: 650; color: var(--acid); border: 0; background: transparent; text-overflow: ellipsis;
+}
+.training-context option { background: var(--surface); }
+#coach button.destructive { background: #8a2424; border: 1px solid #ff928b; color: white; }
+#coach button.destructive:hover { background: #a52d2d; }

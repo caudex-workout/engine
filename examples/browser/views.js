@@ -1,3 +1,4 @@
+import { guided, mainLifts, liftPolicy, laneId } from "./guided.js";
 import { durationFields, formatDuration } from "./duration.js";
 import { records } from "@caudex-workout/exercise-catalog";
 
@@ -18,7 +19,7 @@ export function moveButton(parent, ui, item, direction, move) {
   control.prepend(arrow);
 }
 
-export function preferences(parent, { field, row, add, details, button }, current, submit) {
+export function preferences(parent, { field, row, add, details, button, names }, current, submit, lanes = {}) {
   const c = current ?? {};
   if (!current) {
     add(parent, "h2", "Set up your training");
@@ -26,6 +27,10 @@ export function preferences(parent, { field, row, add, details, button }, curren
   }
   const basic = row(parent);
   const name = field(basic, "Name", c.name ?? "Athlete");
+  name.maxLength = 60;
+  name.required = true;
+  name.onfocus = () => { if (!current && name.value === "Athlete") name.select(); };
+  if (!current) add(parent, "small", "Edit the name above to identify this athlete on this device.");
   const unit = field(basic, "Display loads", c.unit ?? "lb", { lb: "Pounds", kg: "Kilograms" });
   const restFields = parent => durationFields(parent, { field, add }, { amount: String(c.rest ?? 90), unit: "s" }, "Rest");
   const rest = current ? restFields(basic) : null;
@@ -37,26 +42,75 @@ export function preferences(parent, { field, row, add, details, button }, curren
   const goal = field(planRow, "Primary goal", c.goal ?? "hypertrophy", { hypertrophy: "Build muscle", strength: "Build strength" });
   const program = field(planRow, "Program", c.program ?? "upper", { manual: "No program", upper: "Adaptive chest", split: "Upper / lower", "full-body": "Full body A / B" });
   const gear = field(planRow, "Usual equipment", c.equipment ?? "full", { full: "Full gym", home: "Home gym" });
-  const estimate = field(planRow, "Bench estimated max (lb)", c.estimate ?? 135);
   const minutes = field(planRow, "Session minutes", c.minutes ?? 45);
   const frequency = field(planRow, "Sessions per week", c.frequency ?? 3);
   const guidance = add(parent, "p");
   guidance.role = "status";
   const methodRow = row(parent);
-  const method = field(methodRow, "Bench progression", c.method ?? "rpe", {
-    rpe: "RPE top set & backoffs", double: "Double progression",
-  });
+  const policies = add(parent, "div");
+  const edits = new Map();
+  function policyFields() {
+    policies.replaceChildren();
+    const key = program.value;
+    for (const id of mainLifts(key)) {
+      const saved = liftPolicy(c, id);
+      const accepted = lanes[laneId(c, id, "rpe")]?.data.exercises
+        .find(item => item.exerciseId === id)?.estimatedOneRepMax;
+      const initial = c.program === key || c.progressions?.[id] || c.estimate !== undefined ? saved
+        : guided[key].defaults?.[id] ?? { method: "double" };
+      const draft = edits.get(key + "/" + id) ?? { ...initial };
+      edits.set(key + "/" + id, draft);
+      const fields = row(policies);
+      const method = field(fields, "Progression for " + names[id], draft.method, {
+        rpe: "RPE top set & backoffs", double: "Double progression",
+      });
+      method.onchange = () => {
+        draft.method = method.value;
+        renderEstimate();
+      };
+      const seed = add(fields, "div");
+      function renderEstimate() {
+        seed.replaceChildren();
+        seed.hidden = draft.method !== "rpe";
+        if (seed.hidden) return;
+        if (accepted) {
+          add(seed, "small", "Using your accepted estimated max for " + names[id] + ".");
+          draft.estimate ??= +Number(accepted.amount).toFixed(4);
+          return;
+        }
+        const target = unit.value;
+        const estimate = field(seed, names[id] + " starting max (" + target + ")", 0);
+        estimate.value = draft.estimate == null ? "" : convert({ amount: draft.estimate, unit: "lb" }, target, 4);
+        estimate.oninput = () => {
+          const boundary = [10, 1500].find(amount => convert({ amount, unit: "lb" }, target, 4) === +estimate.value);
+          draft.estimate = estimate.value ? boundary ?? +convert({ amount: estimate.value, unit: target }, "lb", 4).toFixed(4) : null;
+        };
+      }
+      renderEstimate();
+    }
+  }
+  function readPolicies() {
+    return Object.fromEntries(mainLifts(program.value).map(id => {
+      const { method, estimate } = edits.get(program.value + "/" + id);
+      if (method === "double") return [id, { method }];
+      if (!Number.isFinite(estimate) || estimate < 10 || estimate > 1500) {
+        const bounds = [10, 1500].map(amount => convert({ amount, unit: "lb" }, unit.value, 4));
+        throw new Error("Enter a starting max for " + names[id] + " between " + bounds.join(" and ") + " " + unit.value + " or choose double progression.");
+      }
+      return [id, { method, estimate }];
+    }));
+  }
   const experience = field(methodRow, "Experience", c.experience ?? "", {
     "": "Unspecified", novice: "New", intermediate: "Intermediate", advanced: "Advanced",
   });
   const methodGuide = add(parent, "p");
-  methodGuide.role = "status";
+  methodGuide.textContent = "RPE uses a one-rep max to set the first target of 5 reps at effort 8 out of 10, followed by lighter sets. Double progression builds from 8 to 12 reps before adding weight. Each method keeps its own targets.";
   const more = details(parent, "Schedule, exercises & progression");
   const options = row(more);
   const fly = field(options, "Fly preference", c.fly ?? "either", flyOptions);
   const sessions = field(options, "Build sessions per role", c.sessions ?? 4);
   const duration = rest ?? restFields(options);
-  add(more, "p", "Choose 1–12 rounds of the listed workouts before a two-set bench deload. Preferred days are reminders. You can train whenever you’re ready.");
+  add(more, "p", "Choose 1–12 rounds of the listed workouts before a lighter session. Preferred days are reminders. You can train whenever you’re ready.");
   add(more, "p", "Mark preferred or excluded lifts in Exercises. Fine-tune your equipment and weight increments in Settings.");
   const days = row(more);
   const boxes = weekdays.map(day => {
@@ -67,8 +121,13 @@ export function preferences(parent, { field, row, add, details, button }, curren
   });
   function describe() {
     const manual = program.value === "manual";
-    for (const input of [goal, gear, estimate, minutes, frequency]) input.parentElement.hidden = manual;
-    methodRow.hidden = methodGuide.hidden = more.hidden = manual;
+    if (!current) {
+      apply.textContent = manual ? "Create athlete without a program" : "Create athlete & start guided program";
+      outcome.textContent = manual ? "No schedule or workout will start." :
+        program.selectedOptions[0].textContent + " will open at session 1 on Today. Recording begins only when you accept a workout.";
+    }
+    for (const input of [goal, gear, minutes, frequency]) input.parentElement.hidden = manual;
+    methodRow.hidden = policies.hidden = methodGuide.hidden = more.hidden = manual;
     if (manual) {
       guidance.textContent = "Track independently. Choose a program here whenever you want recommendations.";
       return;
@@ -82,18 +141,17 @@ export function preferences(parent, { field, row, add, details, button }, curren
     };
     const count = +sessions.value * (program.value === "upper" ? 1 : 2);
     const cycle = Number.isInteger(+sessions.value) && +sessions.value >= 1 && +sessions.value <= 12
-      ? ` ${count} build workout${count === 1 ? "" : "s"}, then one bench deload.` : "";
+      ? ` ${count} build workout${count === 1 ? "" : "s"}, then a deload with two sets each of ${guided[program.value].deload.map(id => names[id]).join(", ")}.` : "";
     guidance.textContent = plan[program.value] + cycle + " Check estimated time on Today before starting.";
-    methodGuide.textContent = (method.value === "rpe"
-      ? "Bench for 5 reps at effort 8 out of 10, then do lighter sets at 90% of that load. Your starting max sets the first target. Record effort to update it."
-      : "Build from 8 to 12 reps before adding weight and returning to 8. Bench starts at 45 lb. Each bench method keeps its own progress.")
-      + " Other lifts use double progression.";
   }
-  program.onchange = method.onchange = describe;
+  program.onchange = () => { policyFields(); describe(); };
+  unit.onchange = policyFields;
+  policyFields();
   minutes.oninput = sessions.oninput = describe;
-  describe();
-  if (current && c.program !== "manual") add(parent, "p", "Equipment and session minutes keep your place. Changing the guided program, build length, bench method or starting estimate starts a new cycle at session 1 with a new volume window. History and accepted loads stay intact. Estimates apply before the first accepted progression.");
-  button(parent, current ? "Save preferences" : "Create athlete", () => {
+  if (current) add(parent, "p", "Equipment and time limits shape the next guided workout without advancing the schedule. Library rotations keep their own position.");
+  const outcome = current ? null : add(parent, "p");
+  if (current && c.program !== "manual") add(parent, "p", "Changing the guided program, build length, progression method or starting estimate starts a new cycle at session 1 with a new volume window. History and accepted loads stay intact. Estimates apply before the first accepted progression.");
+  const apply = button(parent, "Save preferences", () => {
     const restSeconds = Number(duration.read()?.amount);
     if (!Number.isInteger(restSeconds) || restSeconds < 1 || restSeconds > 1800) {
       throw new Error("Enter 1–1800 whole seconds for rest.");
@@ -105,10 +163,11 @@ export function preferences(parent, { field, row, add, details, button }, curren
       }
     }
     return submit({ name: name.value, program: program.value, goal: goal.value, equipment: gear.value,
-      estimate: +estimate.value, minutes: +minutes.value, sessions: +sessions.value, unit: unit.value,
-      frequency: +frequency.value, experience: experience.value, fly: fly.value, method: method.value,
+      progressions: readPolicies(), minutes: +minutes.value, sessions: +sessions.value, unit: unit.value,
+      frequency: +frequency.value, experience: experience.value, fly: program.value === "full-body" ? "either" : fly.value,
       days: boxes.filter(box => box.checked).map(box => box.value), rest: restSeconds });
   });
+  describe();
 }
 
 export function profile(config, equipment) {
@@ -134,9 +193,23 @@ export function displayMetrics(list, unit) {
   }).join(" · ");
 }
 
-export function convert({ amount, unit }, target) {
+export function convert({ amount, unit }, target, precision = 2) {
   if (unit === target || !["kg", "lb"].includes(unit)) return Number(amount);
-  return +(+amount * (unit === "lb" ? 0.45359237 : 1 / 0.45359237)).toFixed(2);
+  return +(+amount * (unit === "lb" ? 0.45359237 : 1 / 0.45359237)).toFixed(precision);
+}
+
+// Library policies compare whole grams, including when a logged metric
+// already uses kilograms but has more than three decimal places.
+export function rotationKilograms(value) {
+  return value.unit === "kg" ? +Number(value.amount).toFixed(3) : convert(value, "kg", 3);
+}
+
+// Avoid displaying 50 lb as 50.001 lb after a policy rounds it to 22.680 kg.
+// Use a third decimal only when needed to recover the original gram count.
+export function rotationLoad(value, unit) {
+  const short = convert(value, unit);
+  if (value.unit !== "kg" || unit === "kg" || rotationKilograms({ amount: short, unit }) === +value.amount) return short;
+  return convert(value, unit, 3);
 }
 
 const reasons = new Map([

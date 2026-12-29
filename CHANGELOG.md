@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Clarify browser enrollment, switch local athletes from the training
+  header and preserve active set drafts. Configure progression by lift
+  and edit library rotation loads and increments in pounds or kilograms.
+
 - Add [browser history management](examples/browser/README.md#history-and-progress)
   for previous sessions, workout edits and confirmed deletion. Reconcile
   dependent targets and volume while preserving resolved turns and later

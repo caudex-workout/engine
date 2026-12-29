@@ -1,4 +1,4 @@
-import { explanations } from "./views.js";
+import { explanations, rotationKilograms, rotationLoad } from "./views.js";
 import { workout } from "./volume-coach.js";
 import { availableEquipment } from "./equipment.js";
 
@@ -85,10 +85,32 @@ export function rotations(root, athlete, ui, call, clock, start) {
       Object.fromEntries(item.equipment.map(id => [id, kits[id]])));
     const minutes = field(controls, "Time limit (min)", recent?.minutes ?? athlete.config.minutes ?? item.default_minutes);
     const loads = row(body);
-    const main = field(loads, "Main load (kg)", recent?.main ?? 20);
-    const support = field(loads, "Assistance load (kg)", recent?.support ?? 5);
-    const step = field(loads, "Increment (kg)", recent?.step ?? 2.5);
-    add(body, "small", "Check starting loads for each visit. Rotation loads are separate from accepted guided progression.");
+    const unit = athlete.config.unit ?? "lb";
+    // Old journals and policy state both use thousandths of a kilogram.
+    // Keep the exact saved number when its rounded display was untouched.
+    function loadField(label, fallback) {
+      const input = field(loads, label + " (" + unit + ")", fallback);
+      let original, shown;
+      return {
+        reset(value = fallback) {
+          original = value;
+          shown = rotationLoad({ amount: value, unit: "kg" }, unit);
+          input.value = shown;
+        },
+        kilograms() {
+          if (+input.value === shown) return original;
+          const value = rotationKilograms({ amount: input.value, unit });
+          if (!/^\d+(\.\d{1,3})?$/.test(input.value) || value < 0.001 || value > 1e9) {
+            throw new Error("Check " + label.toLowerCase() + " (" + unit + "). Use up to three decimals and at least 0.001 kg after conversion.");
+          }
+          return value;
+        },
+      };
+    }
+    const main = loadField("Main load", 20);
+    const support = loadField("Assistance load", 5);
+    const step = loadField("Increment", 2.5);
+    add(body, "small", "Starting loads are rounded to the increment for each visit. Library programs store loads in kilograms to the nearest gram. Guided progression stays separate.");
     const readiness = item.id === "rolling_recovered" ? field(body, "Ready to train", "", {
       "": "No observation", chest: "Chest", quads: "Quadriceps", back: "Back",
     }) : null;
@@ -106,9 +128,9 @@ export function rotations(root, athlete, ui, call, clock, start) {
         position = prior?.decision === "advance" ? prior.next : prior?.before;
         mode.value = "resume";
         mode.parentElement.hidden = !position || position.complete;
-        main.value = prior?.main ?? 20;
-        support.value = prior?.support ?? 5;
-        step.value = prior?.step ?? 2.5;
+        main.reset(prior?.main);
+        support.reset(prior?.support);
+        step.reset(prior?.step);
         minutes.value = prior?.minutes ?? athlete.config.minutes ?? item.default_minutes;
       }
       const state = current();
@@ -127,9 +149,7 @@ export function rotations(root, athlete, ui, call, clock, start) {
       const selection = { id: item.id, version, equipment };
       const available = availableEquipment(athlete);
       if (!Number.isInteger(+minutes.value) || +minutes.value < 1 || +minutes.value > 240) throw new Error("Enter 1–240 minutes.");
-      if (equipment !== "travel" && [main, support, step].some(input => !/^\d+(\.\d{1,3})?$/.test(input.value) || +input.value <= 0)) {
-        throw new Error("Enter positive loads and increment in kilograms.");
-      }
+      const weights = { main: main.kilograms(), support: support.kilograms(), step: step.kilograms() };
       const { example } = library({ example: selection });
       const missingGear = example.available_equipment_ids.filter(({ bytes: id }) =>
         !available.includes(id) && !(id === "plates" && available.includes("barbell")) &&
@@ -169,8 +189,8 @@ export function rotations(root, athlete, ui, call, clock, start) {
         if (accepted) slot.progression.method.policy.state = accepted;
         const config = slot.progression.method.policy.config;
         if (!config.initialLoad) continue;
-        config.initialLoad.amount = slot.id.bytes === "primary" || (item.id === "novice_linear" && slot.presence === "required") ? main.value : support.value;
-        config.loadIncrement.amount = step.value;
+        config.initialLoad.amount = slot.id.bytes === "primary" || (item.id === "novice_linear" && slot.presence === "required") ? String(weights.main) : String(weights.support);
+        config.loadIncrement.amount = String(weights.step);
       }
       const excluded = Object.keys(athlete.preferences ?? {}).filter(id => athlete.preferences[id] === "excluded");
       compose.constraints.excluded_exercise_ids = excluded.map(id => bytes(aliases.get(id) ?? id));
@@ -209,7 +229,7 @@ export function rotations(root, athlete, ui, call, clock, start) {
         const nextRole = next.complete || prepared.selection === "readiness" ? undefined :
           title(saved.program.blocks[0].schedule.rotation.role_ids[next.session_cursor].bytes);
         return start({ selection, name: item.name, role, nextRole, phase: plan.origin.phase, catalog, prescription, before: saved.state, next,
-          definitionMinutes: input.minutes, minutes: +minutes.value, main: +main.value, support: +support.value, step: +step.value });
+          definitionMinutes: input.minutes, minutes: +minutes.value, ...weights });
       });
       button(preview, "Dismiss preview", refresh, "secondary");
     }

@@ -13,7 +13,7 @@ async function createPlan(page) {
   await page.goto("./");
   await expect(page.locator("#offline-status")).toContainText("Offline ready");
   await coach(page).getByLabel("Name", { exact: true }).fill("Ren");
-  await action(page, "Create athlete").click();
+  await action(page, "Create athlete & start guided program").click();
   await action(page, "Generate workout").click();
   await expect(action(page, "Accept & start")).toBeVisible();
 }
@@ -151,6 +151,9 @@ test("the original split-database journal migrates its active workout on upgrade
   await expect.poll(async () => (await stored(page))[0].workoutId).toBeTruthy();
   const [athlete] = await stored(page);
   delete athlete.tracking.snapshot.workouts[0].timing;
+  const { method, estimate } = athlete.config.progressions.bench;
+  delete athlete.config.progressions;
+  Object.assign(athlete.config, { method, estimate });
   const old = await browser.newPage({ baseURL });
   try {
     await old.goto("./adaptive.json");
@@ -177,6 +180,7 @@ test("the original split-database journal migrates its active workout on upgrade
     const [resumed] = await stored(old);
     expect(resumed.tracking).toEqual(athlete.tracking);
     expect(resumed.preview).toEqual(athlete.preview);
+    expect(resumed.config).toEqual(athlete.config);
     await expect(coach(old).locator(".workout-clock")).toContainText("Active unavailable");
     await action(old, "Pause").click();
     await expect(action(old, "Resume workout")).toBeVisible();
@@ -416,4 +420,74 @@ test("restore rejects rechecksummed historical times and orphaned exercise durat
     await expect(coach(page).getByRole("alert")).toContainText("backup");
     expect(await stored(page)).toEqual(before);
   }
+});
+
+test("same-name athlete switching preserves offline workout drafts and isolates deletion", async ({ page, context }) => {
+  await createPlan(page);
+  const root = coach(page);
+  const switcher = root.getByRole("combobox", { name: "Switch athlete" });
+  await expect(switcher).toHaveCount(0);
+  const [guided] = await stored(page);
+  await action(page, "Accept & start").click();
+  const reps = root.getByLabel("Reps", { exact: true });
+  await reps.fill("7");
+  const gear = page.getByRole("link", { name: "Settings", exact: true });
+  await gear.click();
+  await expect(gear).toHaveAttribute("aria-current", "page");
+  await root.getByText("Add another athlete").click();
+  await root.getByLabel("Name", { exact: true }).fill("Ren");
+  await action(page, "Track without a program").click();
+  await expect(switcher.locator("option")).toHaveCount(2);
+  const manual = (await stored(page)).find(a => a.id !== guided.id);
+  expect(manual.config.name).toBe("Ren");
+  expect(manual.planning).toBeUndefined();
+  expect(manual.workoutId).toBeUndefined();
+  expect(new Set(await switcher.locator("option").allTextContents()).size).toBe(2);
+  await context.setOffline(true);
+  await switcher.selectOption(guided.id);
+  await expect(reps).toHaveValue("7");
+  await reps.fill("9");
+  await page.evaluate(() => {
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name !== "athletes") return original.apply(this, args);
+      IDBObjectStore.prototype.put = original;
+      throw new DOMException("Storage full", "QuotaExceededError");
+    };
+  });
+  await switcher.selectOption(manual.id);
+  await expect(root.getByRole("alert")).toContainText("set draft could not be saved");
+  await expect(switcher).toHaveValue(guided.id);
+  await expect(reps).toHaveValue("9");
+  await switcher.selectOption(manual.id);
+  await expect(action(page, "Start empty workout")).toBeVisible();
+  await page.reload();
+  await expect(switcher).toHaveValue(manual.id);
+  await switcher.selectOption(guided.id);
+  await expect(reps).toHaveValue("9");
+  await switcher.selectOption(manual.id);
+  await expect(switcher).toHaveValue(manual.id);
+  await gear.click();
+  const before = await stored(page);
+  const remove = action(page, "Delete athlete");
+  await expect(remove).toHaveClass("destructive");
+  await page.evaluate(() => {
+    const original = IDBObjectStore.prototype.delete;
+    IDBObjectStore.prototype.delete = function (...args) {
+      if (this.name === "athletes") {
+        IDBObjectStore.prototype.delete = original;
+        throw new DOMException("Delete interrupted", "AbortError");
+      } else return original.apply(this, args);
+    };
+  });
+  page.once("dialog", d => d.accept());
+  await remove.click();
+  await expect(root.getByRole("alert")).toContainText("not saved");
+  expect(await stored(page)).toEqual(before);
+  page.once("dialog", d => d.accept());
+  await remove.click();
+  await expect(switcher).toHaveCount(0);
+  expect(await stored(page)).toEqual(before.filter(a => a.id === guided.id));
+  await page.goto("./#today");
+  await expect(reps).toHaveValue("9");
 });

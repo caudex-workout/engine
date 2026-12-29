@@ -22,7 +22,7 @@ async function journal(page) {
 test("equipment and increments reach selection and the scheduled program", async ({ page }) => {
   const { root, athlete, click, open, equipment } = await journal(page);
   await root.getByRole("combobox", { name: "Program", exact: true }).selectOption("full-body");
-  await click("Create athlete");
+  await click("Create athlete & start guided program");
   await equipment();
   await root.getByRole("checkbox", { name: "Cable", exact: true }).uncheck();
   await root.getByRole("checkbox", { name: "Adjustable bench", exact: true }).uncheck();
@@ -143,7 +143,7 @@ test("a custom lift progresses by its equipment increment without enrolling in a
 test("a barbell alone cannot satisfy the guided bench slot", async ({ page }) => {
   const { root, athlete, click } = await journal(page);
   await root.getByRole("combobox", { name: "Program", exact: true }).selectOption("full-body");
-  await click("Create athlete");
+  await click("Create athlete & start guided program");
   const before = await athlete();
   await root.getByRole("combobox", { name: "Unavailable today" }).selectOption("flat-bench");
   await root.getByRole("button", { name: "Generate workout" }).click();

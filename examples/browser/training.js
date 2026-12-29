@@ -1,6 +1,7 @@
+import { mainLifts, liftPolicy } from "./guided.js";
 import { releaseScreen, screenControl } from "./wake.js";
 import { timer, pausedRest, notificationControl } from "./rest.js";
-import { moveButton } from "./views.js";
+import { convert, moveButton, rotationKilograms, rotationLoad } from "./views.js";
 import { durationFields, effortTimer, formatDuration, stopEffort } from "./duration.js";
 import { picker } from "./picker.js";
 import { exerciseTargets } from "./targets.js";
@@ -326,9 +327,7 @@ export function measurementFields(parent, { add, athlete, field, catalog = [] },
     exerciseById(athlete, catalog, exerciseId) ?? catalogRecords.get(exerciseId);
   const assisted = value("assistance") || (!value("load") && snapshot?.knowledge?.loadingMode === "assisted_bodyweight");
   const weight = value(assisted ? "assistance" : "load");
-  const amount = weight && weight.unit !== unit
-    ? Number((Number(weight.amount) * (unit === "kg" ? 0.45359237 : 1 / 0.45359237)).toFixed(2))
-    : weight?.amount;
+  const amount = weight && (athlete.training?.rotation ? rotationLoad(weight, unit) : convert(weight, unit));
   const dimensions = snapshot?.knowledge?.trackingDimensions ?? [];
   const hints = [];
   if (dimensions.some(d => d.metricCode === "load" && d.scope === "per_hand")) hints.push("Load per hand");
@@ -473,9 +472,13 @@ function loadStep(ui, exerciseId) {
   const { athlete, catalog } = ui;
   const unit = athlete.config.unit ?? "lb";
   const item = workoutCatalog(athlete, catalog).find(item => item.id === exerciseId);
+  const rotation = athlete.training?.rotation;
+  if (rotation?.step && rotation.prescription.exercises.some(lift => lift.exerciseId === exerciseId)) {
+    return rotationLoad({ amount: rotation.step, unit: "kg" }, unit);
+  }
   const step = item && loadIncrement(athlete, item);
   if (!step) return unit === "kg" ? 2.5 : 5;
-  return Number(step.amount) * (unit === step.unit ? 1 : unit === "kg" ? 0.45359237 : 1 / 0.45359237);
+  return convert(step, unit, 6);
 }
 
 function setEditor(parent, ui, exercise, set, previous, seconds) {
@@ -487,10 +490,11 @@ function setEditor(parent, ui, exercise, set, previous, seconds) {
   const defaults = saved?.prefill ?? (set.actualMetrics?.length ? set.actualMetrics : target.length ? target : previous ?? []);
   const index = exercise.sets.indexOf(set);
   add(parent, "strong", "Set " + (index + 1) + " · " + set.kind + (target.length ? " · Target " + metrics(target) : " · Unplanned"));
-  if (!editing && !athlete.preview && !athlete.training.rotation && exercise.exerciseId === "bench" && athlete.config.method !== "double") {
+  if (!editing && !athlete.preview && !athlete.training.rotation && mainLifts(athlete.config.program).includes(exercise.exerciseId) &&
+      liftPolicy(athlete.config, exercise.exerciseId).method === "rpe") {
     add(parent, "small", set.kind === "top"
-      ? "Record load, reps and either RPE or reps in reserve (RIR) to inform your next bench target."
-      : "Logging your heaviest bench set? Choose Top set under Edit exercise & sets and record your effort.");
+      ? "Record load, reps and either RPE or reps in reserve (RIR) to inform your next target for this lift."
+      : "Logging your heaviest set? Choose Top set under Edit exercise & sets and record your effort.");
   }
   const { fields, read, timed, duration, timeUnit } = measurementFields(parent, ui, defaults, exercise.exerciseId);
   const [load, reps, , , , distance] = fields;
@@ -758,7 +762,7 @@ export function forEvaluation(completion, tracked) {
       if (original) set.targetMetrics = structuredClone(original);
       for (const metric of [...(set.actualMetrics ?? []), ...(set.targetMetrics ?? [])]) {
         if (metric.code === "load" && metric.value.unit === "kg") {
-          metric.value = lb(Number((Number(metric.value.amount) / 0.45359237).toFixed(4)));
+          metric.value = lb(convert(metric.value, "lb", 4));
         }
       }
     }
@@ -836,8 +840,9 @@ function finish(parent, ui) {
           const actual = structuredClone(matching);
           for (const exercise of actual.exercises) for (const set of exercise.sets) {
             for (const metric of set.actualMetrics) {
-              if (metric.code === "load" && metric.value.unit === "lb") {
-                metric.value = kg(Number((Number(metric.value.amount) * 0.45359237).toFixed(3)));
+              // Library policies compare whole grams. Preserve the exact entry in history.
+              if (metric.code === "load" && ["lb", "kg"].includes(metric.value.unit)) {
+                metric.value = kg(rotationKilograms(metric.value));
               }
             }
           }

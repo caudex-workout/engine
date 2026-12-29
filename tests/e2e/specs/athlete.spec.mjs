@@ -15,10 +15,10 @@ test("preferences reach the engine, survive direct routes and stay isolated from
   await root.getByLabel("Display loads").selectOption("kg");
   await root.getByText("Schedule, exercises & progression").click();
   await root.getByLabel("Experience").selectOption("novice");
-  await root.getByLabel("Bench progression").selectOption("double");
+  await root.getByLabel("Progression for Bench press").selectOption("double");
   await root.getByLabel("Fly preference").selectOption("only-db");
   await root.getByLabel("monday").check();
-  await click("Create athlete");
+  await click("Create athlete & start guided program");
   await page.goto("./#program");
   await page.reload();
   await expect(root).toContainText("2 · lower");
@@ -74,7 +74,7 @@ test("full body sessions advance through distinct engine roles and preserve shar
     await expect(root.getByRole("alert")).toHaveCount(0);
   };
   await root.getByRole("combobox", { name: "Program", exact: true }).selectOption("full-body");
-  await click("Create athlete");
+  await click("Create athlete & start guided program");
   await click("Generate workout");
   const [initial] = await stored(page);
   const lifts = initial.preview.result.recommendation.exercises;
@@ -112,7 +112,7 @@ for (const program of ["upper", "split", "full-body"]) {
     await root.getByRole("combobox", { name: "Program", exact: true }).selectOption(program);
     await root.getByText("Schedule, exercises & progression").click();
     await root.getByLabel("Build sessions per role").fill("1");
-    await click("Create athlete");
+    await click("Create athlete & start guided program");
     const [original] = await stored(page);
     async function generate(minutes, { unavailable, readiness } = {}) {
       await root.getByLabel("Minutes", { exact: true }).fill(String(minutes));
@@ -168,7 +168,7 @@ test("longer rest reserves time for the required lifts before adding support", a
   await root.getByText("Schedule, exercises & progression").click();
   await root.getByLabel("Rest minutes").fill("2");
   await root.getByLabel("Rest seconds").fill("30");
-  await root.getByRole("button", { name: "Create athlete" }).click();
+  await root.getByRole("button", { name: "Create athlete & start guided program" }).click();
   await root.getByRole("button", { name: "Generate workout" }).click();
   await expect(root).toContainText("Estimated 43 of 45 min · Optional work limited by time");
   const [athlete] = await stored(page);
@@ -185,7 +185,7 @@ test("exercise exclusions, abandonment and retry preserve the same program posit
   }
   await root.getByText("Schedule, exercises & progression").click();
   await root.getByLabel("Fly preference").selectOption("none");
-  await click("Create athlete");
+  await click("Create athlete & start guided program");
   const [start] = await stored(page);
   await click("Generate workout");
   const [plan] = await stored(page);
@@ -212,7 +212,7 @@ test("a missed guided session consumes one role without recording work, even on 
   await page.goto("./");
   const button = (tab, name) => tab.locator("#coach").getByRole("button", { name, exact: true });
   await page.locator("#coach").getByRole("combobox", { name: "Program", exact: true }).selectOption("split");
-  await button(page, "Create athlete").click();
+  await button(page, "Create athlete & start guided program").click();
   const mark = "Mark session as missed";
   const confirm = "Confirm missed session";
   await expect(button(page, mark)).toBeVisible();
@@ -250,7 +250,7 @@ test("equipment and time preserve the guided schedule, while a program change ne
     await expect(root).not.toHaveAttribute("inert", "");
     await expect(root.getByRole("alert")).toHaveCount(0);
   };
-  await click("Create athlete");
+  await click("Create athlete & start guided program");
   await click("Mark session as missed");
   await click("Confirm missed session");
   const [before] = await stored(page);
@@ -274,4 +274,108 @@ test("equipment and time preserve the guided schedule, while a program change ne
   expect(changed.entries).toEqual(before.entries);
   await page.goto("./#today");
   await expect(root).toContainText("Full body A / B · A");
+});
+
+test("guided progression follows each main lift through unit changes, method changes and deload", async ({ page }) => {
+  await page.goto("./");
+  const root = page.locator("#coach");
+  const click = async name => {
+    await root.getByRole("button", { name, exact: true }).click();
+    await expect(root).not.toHaveAttribute("inert", "");
+    await expect(root.getByRole("alert")).toHaveCount(0);
+  };
+  const plan = root.getByRole("combobox", { name: "Program", exact: true });
+  await plan.selectOption("manual");
+  await expect(root.getByRole("spinbutton", { name: /starting max/ })).toHaveCount(0);
+  await plan.selectOption("full-body");
+  await expect(root.getByRole("spinbutton", { name: /starting max/ })).toHaveCount(0);
+  const method = root.getByRole("combobox", { name: "Progression for Barbell squat" });
+  await method.selectOption("rpe");
+  const unit = root.getByRole("combobox", { name: "Display loads" });
+  await unit.selectOption("kg");
+  const max = root.getByRole("spinbutton", { name: "Barbell squat starting max (kg)" });
+  await max.fill("100");
+  await unit.selectOption("lb");
+  await expect(root.getByLabel("Barbell squat starting max (lb)")).toHaveValue("220.4623");
+  await unit.selectOption("kg");
+  await expect(max).toHaveValue("100");
+  await root.getByText("Schedule, exercises & progression").click();
+  await root.getByLabel("Build sessions per role").fill("1");
+  await click("Create athlete & start guided program");
+  await click("Generate workout");
+  const [first] = await stored(page);
+  expect(first.config.progressions.squat).toEqual({ method: "rpe", estimate: 220.4623 });
+  expect(first.config.progressions.bench).toEqual({ method: "double" });
+  const lifts = first.log.findLast(e => e.operation === "recommendProgram").input.program.exercises;
+  expect(lifts.find(e => e.exerciseId === "squat").progression).toMatchObject({
+    stateId: "squat-rpe", methodology: { config: { initialEstimatedOneRepMax: { amount: "220.4623", unit: "lb" } } },
+  });
+  await click("Change constraints");
+  for (let i = 0; i < 2; i++) {
+    await click("Mark session as missed");
+    await click("Confirm missed session");
+  }
+  await click("Generate workout");
+  const [deload] = await stored(page);
+  expect(deload.preview.result.recommendation.exercises.map(e => [e.exerciseId, e.sets.length]))
+    .toEqual([["squat", 2], ["bench", 2], ["row", 2]]);
+  await click("Change constraints");
+  await page.goto("./#settings");
+  await method.selectOption("double");
+  await expect(max).toHaveCount(0);
+  page.once("dialog", dialog => dialog.accept());
+  await click("Save preferences");
+  const [changed] = await stored(page);
+  expect(changed.config.progressions.squat).toEqual({ method: "double" });
+  expect(changed.planning.state.revision).toBe(0);
+  expect(changed.entries).toEqual(deload.entries);
+});
+
+test("switching in place reloads equipment, program, history and progress from the selected journal", async ({ page }) => {
+  await page.goto("./");
+  const root = page.locator("#coach");
+  const click = async name => {
+    await root.getByRole("button", { name, exact: true }).click();
+    await expect(root).not.toHaveAttribute("inert", "");
+    await expect(root.getByRole("alert")).toHaveCount(0);
+  };
+  const switcher = root.getByRole("combobox", { name: "Switch athlete" });
+  const equipment = root.getByText("Equipment & load increments", { exact: true });
+  const cable = root.getByRole("checkbox", { name: "Cable", exact: true });
+  await root.getByLabel("Name", { exact: true }).fill("Sam");
+  await root.getByText("Schedule, exercises & progression").click();
+  await root.getByLabel("Fly preference").selectOption("none");
+  await click("Create athlete & start guided program");
+  await click("Generate workout");
+  await click("Accept & start");
+  for (let i = 0; i < 3; i++) await click("Record set");
+  await click("Finish & review");
+  await click("Save workout");
+  await page.goto("./#settings");
+  await equipment.click();
+  await cable.uncheck();
+  await click("Save equipment");
+  await root.getByText("Add another athlete").click();
+  await root.locator("details").filter({ hasText: "Add another athlete" }).first().getByLabel("Name", { exact: true }).fill("Eli");
+  await click("Track without a program");
+  const before = await stored(page);
+  for (const [route, empty, populated] of [
+    ["program", "You track independently", "Today follows your guided program"],
+    ["history", "Your first finished session", "Completed"],
+    ["progress", "Complete a workout to see your trends", "Completed sets · last 12 workouts"],
+  ]) {
+    await page.goto("./#" + route);
+    await expect(root).toContainText(empty);
+    await switcher.selectOption({ label: "Sam" });
+    await expect(root).toContainText(populated);
+    await switcher.selectOption({ label: "Eli" });
+    await expect(root).toContainText(empty);
+  }
+  await page.goto("./#settings");
+  await equipment.click();
+  await expect(cable).toBeChecked();
+  await switcher.selectOption({ label: "Sam" });
+  await equipment.click();
+  await expect(cable).not.toBeChecked();
+  expect(await stored(page)).toEqual(before);
 });

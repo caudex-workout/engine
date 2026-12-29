@@ -11,8 +11,8 @@ test("correcting a reviewed workout rolls back decisions and regenerates from co
     await expect(root.getByRole("alert")).toHaveCount(0);
   };
   await root.getByText("Schedule, exercises & progression").click();
-  await root.getByLabel("Bench progression").selectOption("double");
-  await click("Create athlete");
+  await root.getByLabel("Progression for Bench press").selectOption("double");
+  await click("Create athlete & start guided program");
   await click("Generate workout");
   const lifts = (await athlete()).preview.result.recommendation.exercises;
   await click("Accept & start");
@@ -145,9 +145,9 @@ test("an earlier independent workout reconciles later accepted targets without r
   await page.goto("./");
   const { root, athlete, click, field, confirm, previous } = journal(page);
   await root.getByText("Schedule, exercises & progression").click();
-  await root.getByRole("combobox", { name: "Bench progression", exact: true }).selectOption("double");
+  await root.getByRole("combobox", { name: "Progression for Bench press", exact: true }).selectOption("double");
   await root.getByRole("combobox", { name: "Fly preference", exact: true }).selectOption("none");
-  await click("Create athlete");
+  await click("Create athlete & start guided program");
   await click("Generate workout");
   await click("Accept & start");
   for (let i = 0; i < 3; i++) await click("Record set");
@@ -226,7 +226,7 @@ test("a scheduled backfill advances once, filling a miss and deleting an earlier
   await page.goto("./");
   const { root, athlete, click, confirm, previous } = journal(page);
   await root.getByRole("combobox", { name: "Program", exact: true }).selectOption("split");
-  await click("Create athlete");
+  await click("Create athlete & start guided program");
   await page.clock.setFixedTime(new Date("2026-06-02T14:00:00Z"));
   await previous("2026-06-01", "current");
   await confirm("Save previous session");
@@ -275,9 +275,9 @@ test("invalid backfills do not consume a turn and deleting an accepted workout r
   await page.goto("./");
   const { root, athlete, click, confirm, previous } = journal(page);
   await root.getByText("Schedule, exercises & progression").click();
-  await root.getByLabel("Bench progression").selectOption("double");
+  await root.getByLabel("Progression for Bench press").selectOption("double");
   await root.getByLabel("Fly preference").selectOption("none");
-  await click("Create athlete");
+  await click("Create athlete & start guided program");
   await click("Generate workout");
   await click("Accept & start");
   for (let i = 0; i < 3; i++) await click("Record set");
@@ -313,7 +313,7 @@ test("a backfilled build workout informs volume without fabricating set times or
   await page.clock.setFixedTime(new Date("2026-06-01T09:00:00Z"));
   await page.goto("./");
   const { root, athlete, click, confirm, previous } = journal(page);
-  await click("Create athlete");
+  await click("Create athlete & start guided program");
   await page.clock.setFixedTime(new Date("2026-06-02T14:00:00Z"));
   await previous("2026-06-01", "current");
   await confirm("Save previous session");

@@ -9,7 +9,7 @@ async function proposal(page) {
     await expect(coach).not.toHaveAttribute("inert", "");
     await expect(coach.getByRole("alert")).toHaveCount(0);
   };
-  await click("Create athlete");
+  await click("Create athlete & start guided program");
   await click("Generate workout");
   const [before] = await stored(page);
   async function add() {

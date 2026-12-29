@@ -1,3 +1,4 @@
+import { validProgressions } from "./guided.js";
 import { acceptedLoads } from "./corrections.js";
 import { validateLibrary, validCustomProjection } from "./library.js";
 import { validateEquipment } from "./equipment.js";
@@ -406,8 +407,7 @@ function validateAthlete(athlete) {
       ["full", "home"].includes(config.equipment) && ["strength", "hypertrophy"].includes(config.goal) &&
       ["upper", "split", "full-body"].includes(config.program) &&
       Number.isInteger(config.sessions) && config.sessions >= 1 && config.sessions <= 12 &&
-      Number.isInteger(config.estimate) && config.estimate >= 10 && config.estimate <= 1500 &&
-      ["rpe", "double"].includes(config.method ?? "rpe") &&
+      validProgressions(config) &&
       ["either", "only-db", "only-cable", "none"].includes(config.fly ?? "either") &&
       ["", "novice", "intermediate", "advanced"].includes(config.experience ?? "") &&
       Array.isArray(config.days ?? []) && (config.days ?? []).every(day =>
@@ -541,10 +541,10 @@ export function dataControls(parent, store, athlete, run, render) {
     section.append(node);
     return node;
   }
-  function action(label, callback) {
+  function action(label, callback, style = "secondary") {
     const button = element("button", label);
     button.type = "button";
-    button.className = "secondary";
+    button.className = style;
     button.onclick = () => run(callback);
   }
   element("h3", "Local data");
@@ -599,8 +599,8 @@ export function dataControls(parent, store, athlete, run, render) {
     });
   }
   if (athlete) action("Delete athlete", async () => {
-    if (!confirm("Delete " + athlete.config.name + " and their entire training journal including local recovery copies on this device? This cannot be undone.")) return;
+    if (!confirm("Delete " + athlete.config.name + " (" + athlete.id.slice(0, 8) + ")? This permanently removes their workouts, including any active workout, history, programs, equipment, settings and recovery copies from this device. Exported files and other athletes are unaffected. This cannot be undone.")) return;
     await store.remove(athlete);
     await render(null);
-  });
+  }, "destructive");
 }

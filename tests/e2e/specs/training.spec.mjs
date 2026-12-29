@@ -1,7 +1,7 @@
 import { test, expect } from "../test.mjs";
 import { stored } from "./playground.mjs";
 
-async function training(page, onboarding = "Create athlete") {
+async function training(page, onboarding = "Create athlete & start guided program") {
   await page.goto("./");
   const coach = page.locator("#coach");
   const click = async name => {
@@ -552,7 +552,7 @@ test("edited kilogram loads stay in history and can be evaluated in the program 
     await expect(coach).not.toHaveAttribute("inert", "");
     await expect(coach.getByRole("alert")).toHaveCount(0);
   };
-  await click("Create athlete");
+  await click("Create athlete & start guided program");
   await click("Generate workout");
   await click("Accept & start");
   const input = coach.getByLabel("Load (kg)", { exact: true });
@@ -627,7 +627,7 @@ test("manual working sets inform the next load while warm-ups stay distinct", as
     await expect(coach).not.toHaveAttribute("inert", "");
     await expect(coach.getByRole("alert")).toHaveCount(0);
   };
-  await click("Create athlete");
+  await click("Create athlete & start guided program");
   await click("Start empty workout");
   await coach.getByLabel("Exercise to add").selectOption("squat");
   await click("Add exercise");

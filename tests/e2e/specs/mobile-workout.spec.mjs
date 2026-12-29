@@ -247,7 +247,7 @@ test("manual tracking saves valid rest defaults and rejects out-of-range duratio
 test("upcoming training and templates share a tab while diagnostics stay in Settings", async ({ page }) => {
   await openTraining(page);
   const coach = page.locator("#coach");
-  await coach.getByRole("button", { name: "Create athlete" }).tap();
+  await coach.getByRole("button", { name: "Create athlete & start guided program" }).tap();
   await expect(page.getByRole("link", { name: "Developer playground" })).toHaveCount(0);
   await coach.getByRole("link", { name: "Upcoming sessions" }).tap();
   await expect(coach.getByRole("listitem").first()).toContainText("Open on Today");
@@ -385,4 +385,32 @@ test("touch logging preserves drafts across exercises and announces each transit
   await tap("Add set");
   await expect(reps).toHaveValue("11");
   expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("the settings gear and athlete selector fit a narrow training header", async ({ page }) => {
+  await openTraining(page);
+  const coach = page.locator("#coach");
+  const name = coach.getByLabel("Name", { exact: true });
+  await name.fill("   ");
+  await coach.getByRole("button", { name: "Track without a program" }).tap();
+  await expect(coach.getByRole("alert")).toContainText("athlete name");
+  expect(await stored(page)).toEqual([]);
+  await name.fill("M".repeat(60));
+  await coach.getByRole("button", { name: "Track without a program" }).tap();
+  await expect(coach.getByRole("button", { name: "Start empty workout" })).toBeVisible();
+  const settings = page.getByRole("link", { name: "Settings", exact: true });
+  await settings.tap();
+  await expect(settings).toHaveAttribute("aria-current", "page");
+  const more = coach.locator("details").filter({ hasText: "Add another athlete" }).first();
+  await more.locator("summary").first().tap();
+  await more.getByLabel("Name", { exact: true }).fill("Kit");
+  await more.getByRole("button", { name: "Create athlete & start guided program" }).tap();
+  const selector = coach.getByRole("combobox", { name: "Switch athlete" });
+  await expect(selector).toBeVisible();
+  const guided = (await stored(page)).find(a => a.config.name === "Kit");
+  expect(guided.workoutId).toBeUndefined();
+  expect(guided.planning.state.revision).toBe(0);
+  await selector.selectOption({ label: "M".repeat(60) });
+  await expect(coach.getByRole("button", { name: "Start empty workout" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

@@ -132,7 +132,7 @@ export function workout(completion, catalog, keys) {
 
 function adapt(call, operation, key) {
   const { result } = call("adaptVolume", { version: 1, detail: "concise", operation });
-  if (!(key in result)) throw new Error(`Volume planning failed. ${JSON.stringify(result)}`);
+  if (!(key in result)) throw new Error(`Volume planning failed. ${JSON.stringify(result)}`, { cause: result });
   return result[key];
 }
 
@@ -199,8 +199,8 @@ export function activity(id, sets, restSeconds, transition) {
 
 export async function planVolume(call, {
   rest,
-  entries, instanceId, asOf, accepted, readiness, minutes, equipmentIds, intent, estimate, excludedIds = [], preferredIds = [],
-}) {
+  entries, instanceId, asOf, accepted, readiness, minutes, equipmentIds, intent, mainMethod, excludedIds = [], preferredIds = [],
+}, forEvaluation) {
   const compose = await program(asOf, readiness);
   for (const estimate of compose.durations) {
     const id = estimate.exercise_id.bytes;
@@ -215,16 +215,40 @@ export async function planVolume(call, {
   compose.origin.instance_id = bytes(instanceId);
   compose.origin.occurrence_id = bytes(intent.occurrenceId);
   compose.origin.planning_state_revision = intent.planningStateRevision;
-  compose.slots[0].progression.method.rpe_top_set_backoff.config.initialEstimatedOneRepMax.amount = String(estimate);
+  const kind = mainMethod.config.backoff ? "rpe_top_set_backoff" : "double_progression";
+  compose.slots[0].progression.method = { [kind]: { config: mainMethod.config } };
   const accessory = compose.slots[1].selection.adaptive;
   const preferred = accessory.universe.allowlist.exercise_ids.filter(id => preferredIds.includes(id.bytes));
   if (preferred.length) accessory.preferred = { exercise_ids: preferred };
   compose.constraints.hard_maximum_minutes = minutes;
   compose.constraints.available_equipment_ids = equipmentIds.map(bytes);
   compose.constraints.excluded_exercise_ids = excludedIds.map(bytes);
-  compose.prior_history = { workouts: history(compose.snapshot, entries.slice(-32)) };
+  // Composition checks past targets too. Compare the original prescription
+  // in program units, keeping edits and actual units intact in the journal.
+  const prior = entries.slice(-32).map(entry => ({
+    ...entry, completion: forEvaluation(entry.completion, entry.tracked),
+  }));
+  compose.prior_history = { workouts: history(compose.snapshot, prior) };
   compose.accepted = accepted ? [accepted] : [];
-  return adapt(call, { compose }, "session");
+  try {
+    return adapt(call, { compose }, "session");
+  } catch (error) {
+    if (!prior.length || error.cause?.invalid !== "InvalidProgressionConfig") throw error;
+    // Mixed working loads can be valid recovery evidence but incompatible
+    // with a method. Isolate the history keys for this composition only.
+    // The final prescription still evaluates each lift against real history.
+    for (const { id } of volumeCatalog) {
+      const item = compose.snapshot.catalog.exercises.find(e => e.id.bytes === id);
+      const key = bytes("recovery:" + id);
+      compose.snapshot.catalog.exercises.push({ ...item, id: key });
+      for (const workout of compose.prior_history.workouts) {
+        for (const exercise of workout.exercises) {
+          if (exercise.exercise_id.bytes === id) exercise.exercise_id = key;
+        }
+      }
+    }
+    return adapt(call, { compose }, "session");
+  }
 }
 
 // Reuse the canonical demo evidence, moving the two completed exposures

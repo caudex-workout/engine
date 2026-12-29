@@ -10,8 +10,9 @@ W06 verified locally on 2026-12-29.
 W07 verified locally on 2026-12-29.
 W08 verified locally on 2026-12-29.
 W09 verified locally on 2026-12-29.
-Next is W10, athlete onboarding, switching, and settings.**
-W10–W15 remain open.
+W10 verified locally on 2026-12-29.
+Next is W11, equipment collection management.**
+W11–W15 remain open.
 Preserve the original probes below for W15.
 
 Use this sequence for dogfooding. Reuse the [stabilization roadmap](roadmap.md)
@@ -672,44 +673,69 @@ separately from browser packaging. Physical devices remain a W15 gate.
 
 ### W10 — Athlete onboarding, switching, and settings
 
-Host work in `views.js` preferences, `athlete.js` personal/settings and
-`index.html`. Extend `athlete`, `mobile-workout` and `athlete-storage`.
-Use W05 distinctions. Agree on W11 collection identity before header work.
+**Resolved locally on 2026-12-29.** Scope is the personal browser journal.
+The developer lab, catalog records, named chest recipe and W05 comparable
+chest evidence retain their exercise-specific meaning. No engine contract
+or released migration changed.
 
-- **DF01 · misplaced seed.** Bench estimated max defaults to 135 lb across
-  guided plans even for double progression. RPE uses it to seed initial
-  load. `volume-coach.js` can seed adaptive composition before final method
-  mapping. → Show only necessary estimates with lift, units and effect.
-  Test manual, RPE, double, kg and previously accepted targets without
-  hidden dependence on a removed input.
-- **DF03 · ambiguous action.** Create athlete submits the selected program
-  (default Adaptive chest) or manual. Enrollment does not start recording.
-  → Preview selected outcome on the action. Verify both paths, no active
-  workout or consumed position after creation.
-- **DF24 · presentation.** Header settings anchor is literal text. → Icon
-  retains accessible Settings name, focus, selected state and direct route.
-- **DF26 · already available.** Name defaults to Athlete above the two paths.
-  `athlete` creates Kit. → Make editing obvious, test names on both paths,
-  empty-name handling, reload and identifying duplicate display names.
-- **DF28 · confirmed unit inconsistency.** `rotations.js` renders and validates
-  kg, passes decimal values straight into kg method config regardless of
-  display preference. → Convert all three inputs and saved defaults at the
-  boundary. Test lb/kg round trips, precision, increments and unchanged old
-  kg records in `training`. Relabeling alone would corrupt intent.
-- **DF40 · exercise-specific policy.** `athlete.js` cycle, benchMethod and
-  laneId specialize bench, including separate double and RPE state, bench
-  deload and other lifts on double progression. `training.js` also prompts
-  for bench effort. Chest specialization is intentional in its recipe.
-  → Drive general UI from authored lift/method metadata. Test non-bench
-  roles, method switching, deload and intact legacy lanes (`adaptive-journey`).
-  Resolve shared metadata in W02/W04 if needed there.
-- **DF41 · hidden switch.** Header prints name. Settings already selects
-  Local athlete by ID. → Show inline selector only for multiple profiles.
-  Test same names, active draft isolation, return and offline persistence.
-- **DF43 · visual risk.** `store.js` dataControls assigns ordinary secondary
-  style even to confirmed removal of journal and recovery copies. → Red
-  labeled action, explicit identity and scope. Verify cancellation, failed
-  delete and unaffected neighboring athletes.
+- **DF03, DF26.** The old Create athlete action obscured enrollment.
+  `views.js` accepts a trimmed name on either path. Independent tracking
+  starts no schedule. Selecting a guided program previews it. Creating
+  the athlete with that program enrolls at session 1 without recording or
+  consuming a turn. Settings explains replacement, retained targets and
+  independent library rotations. Time and equipment shape the next
+  prescription without advancing it. Replacing a customized inventory
+  requires confirmation.
+- **DF24, DF41.** The Settings gear retains its accessible link name,
+  route, keyboard focus and current-page state. `athlete.js` replaces
+  the settings-only picker with the name in the training header when
+  multiple athletes exist. IDs drive selection and distinguish duplicate
+  names. Reload the selected journal, catalog, equipment, schedule,
+  tracking and history together. Save changed set drafts before switching
+  or leaving Today. A failed write keeps the editor and identity intact.
+  Switching neither ends nor pauses a workout. Pause to exclude time away.
+- **DF43.** The red Delete athlete action names the profile and identifies
+  the local data at risk. `store.js` removes its journal, tracking snapshot,
+  seal and both recovery keys in one guarded transaction. Select a remaining
+  journal or clear the selection. Exported files remain independent.
+- **DF01, DF40.** `guided.js` now supplies roles, deload lifts and methods
+  to configuration and prescription. The former universal bench seed is
+  confined to the adaptive chest recipe. Each main lift can use double
+  progression without an estimate or RPE with a lift-specific starting
+  max until an accepted estimate is available. New full-body programs
+  default to double progression. New deloads cover bench for chest, bench
+  and squat for upper/lower, and the A lifts for full body. Existing plan
+  snapshots, scalar pound seeds and legacy lane IDs remain readable.
+  Adaptive composition uses the chosen method and original prescribed
+  targets. Edited targets previously caused an invalid progression
+  configuration during the next exposure. Recovery evidence remains
+  available when mixed loads cannot seed a method.
+- **DF28.** `rotations.js` previously interpreted all three entries as kg.
+  Main load, assistance load and increment now follow the display unit.
+  Stored library policy numbers remain kilograms to the nearest gram.
+  Preserve unedited values and convert edited inputs at the boundary.
+  `training.js` uses the rotation increment and evaluates a converted copy.
+  Template edits also preserve the original quantity across unit changes.
+
+**Regression coverage.** Packed browser suites `athlete`, `mobile-workout`
+and `athlete-storage` cover names, blank input, direct routes, enrollment,
+narrow layout, offline switching, draft write failure, canceled and failed
+deletion, and neighboring journals. `adaptive-journey` and `athlete` cover
+edited targets, accepted lanes across method switches, kg seeds, squat RPE
+and deloads. `units` checks pound defaults, sub-gram rejection, policy
+inputs, steppers, repeated unit changes, resume and template precision.
+
+**Verification.** `zig build check` passed. The packed desktop Chromium
+run passed 116 tests. After adding the in-place equipment, program, history
+and progress isolation regression, all eight focused cases passed on both
+desktop Chromium and Pixel 7 emulation. This run used Node 23.2.0 and
+Zig 0.16.0. Physical-device qualification remains with W15.
+
+**W11 handoff.** Use the wrapping training-context row for a sibling
+equipment selector. Resolve collection identity within the selected
+athlete by stable ID, independent of label and library kit. W10 retains
+the current per-athlete inventory. W11 owns named collections, migration,
+copy and archive behavior. Preserve recorded snapshots.
 
 ### W11 — Equipment collection management
 

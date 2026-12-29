@@ -16,9 +16,9 @@ test("actual reps drive next bench targets and correcting a miss reverses the in
     await expect(coach.getByRole("alert")).toHaveCount(0);
   };
   await coach.getByText("Schedule, exercises & progression").click();
-  await coach.getByLabel("Bench progression").selectOption("double");
+  await coach.getByLabel("Progression for Bench press").selectOption("double");
   await coach.getByLabel("Fly preference").selectOption("none");
-  await click("Create athlete");
+  await click("Create athlete & start guided program");
   await click("Generate workout");
   const initial = await athlete();
   const original = targets(initial);
@@ -88,4 +88,38 @@ test("actual reps drive next bench targets and correcting a miss reverses the in
   expect(continued.tracking.snapshot.workouts[0].exercises[0].sets.map(s => reps(s.targetMetrics)))
     .toEqual(original);
   expect(continued.entries[0].completion).toEqual(corrected.entries[0].completion);
+});
+
+test("an accepted RPE target survives a switch to double progression and back", async ({ page }) => {
+  await page.goto("./");
+  const coach = page.locator("#coach");
+  const click = async name => {
+    await coach.getByRole("button", { name, exact: true }).click();
+    await expect(coach).not.toHaveAttribute("inert", "");
+    await expect(coach.getByRole("alert")).toHaveCount(0);
+  };
+  await coach.getByText("Schedule, exercises & progression").click();
+  await coach.getByLabel("Fly preference").selectOption("none");
+  await click("Create athlete & start guided program");
+  await click("Generate workout");
+  await click("Accept & start");
+  for (let i = 0; i < 3; i++) await click("Record set");
+  await click("Finish & review");
+  await click("Save workout");
+  const [saved] = await stored(page);
+  expect(saved.lanes.bench.data.exercises[0].estimatedOneRepMax).toBeTruthy();
+  await page.goto("./#settings");
+  const method = coach.getByRole("combobox", { name: "Progression for Bench press" });
+  for (const value of ["double", "rpe"]) {
+    await method.selectOption(value);
+    await expect(coach.getByRole("spinbutton", { name: /starting max/ })).toHaveCount(0);
+    page.once("dialog", dialog => dialog.accept());
+    await click("Save preferences");
+    expect((await stored(page))[0].lanes).toEqual(saved.lanes);
+  }
+  await page.goto("./#today");
+  await click("Generate workout");
+  const [resumed] = await stored(page);
+  const request = resumed.log.findLast(event => event.operation === "recommendProgram").input;
+  expect(request.program.exercises[0].progression.state).toEqual(saved.lanes.bench);
 });

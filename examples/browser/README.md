@@ -24,6 +24,19 @@ without a program**. No recommendation, starting estimate or schedule is
 required. Use **Settings → Program** to opt into programming later or
 choose **No program** to stop. Stopping retains history and accepted loads.
 
+Alternatively, **Create athlete & start guided program** enrolls the named
+athlete at session 1. Choosing a program only changes the setup preview.
+Generating a workout does not consume a turn. **Accept & start** begins
+recording and the completion decision determines advancement.
+
+Use the **Settings** gear to add another athlete. With multiple journals,
+choose a name in the page header to switch. Matching names show part of
+their local ID. Switching saves the current set draft first and leaves
+the workout with its owner. An active clock keeps running, so pause first
+to exclude time away. Save other form edits before switching. **Delete
+athlete** permanently removes that journal, including any active session
+and recovery copies, after confirmation. Exported backups remain separate.
+
 - Choose **Start empty workout** and search under **Add exercise**, or
   open a result in **Exercises** to start with it or add it during training.
 - **Repeat last workout** and **History → Repeat workout** create new open
@@ -110,8 +123,10 @@ You can also track independently. In either case, **Program → Program library*
 offers separate rotations. Each schedule has its own position and targets.
 
 For the guided program, set your available time and check the starting
-weights. The default example assumes a 135 lb
-estimated bench max. Double progression starts at 45 lb. Pick kilograms to
+weights. Select progression separately for each main lift. Double
+progression starts at 45 lb and needs no estimated maximum. RPE uses
+the lift’s starting max until it has an accepted estimate. The chest
+recipe offers a 135 lb example. Check it before enrolling. Pick kilograms to
 display and log loads in kg. The program itself uses pounds and evaluation
 converts a copy of your results. Recorded measurements retain their units.
 
@@ -127,7 +142,9 @@ converts a copy of your results. Recorded measurements retain their units.
   rest between sets, setup, ramp-up and transitions. Changing today's time
   does not reset the guided cycle. The estimate covers the original proposal,
   before edits. It does not measure elapsed time.
-- All three end with a two-set bench deload. Preferred days and weekly
+- New cycles end with two sets per deload lift. Adaptive chest uses bench,
+  upper/lower adds squat, and full body uses squat, bench and row.
+  Existing schedules keep their original deload until replaced. Preferred days and weekly
   frequency guide scheduling without blocking a session. The program
   preview assumes each upcoming occurrence is completed.
 - **Settings** lets you revise preferences between sessions. Changing a
@@ -200,8 +217,11 @@ prescribed volume even when the athlete changes the workout.
 
 Open **Program → Program library** with any local athlete. Compare
 the installed programs, frequency, equipment, trade-offs and prerequisites.
-Choose a kit and time limit, check the starting loads and increment in kg,
-then **Preview rotation**. Bodyweight work needs no weights. For rolling
+Choose a kit and time limit, check the starting loads and increment in your
+display unit,
+then **Preview rotation**. Library policies store kilograms to
+the nearest gram. Switching display units preserves saved values.
+Bodyweight work needs no weights. For rolling
 recovery, optionally identify a region that feels ready. The engine uses
 up to 32 recent matching workouts and that observation to choose a role.
 The intermediate plan requires actual training in the selected catalog.
@@ -415,7 +435,7 @@ imports real workout history or changes an existing journal.
 - Choose a goal, equipment, estimated bench max and number of build sessions
   per role. Adaptive chest uses bench and optional fly work. Upper/lower
   alternates it with a squat and hinge session. Both definitions end with
-  a scheduled bench deload. These are small test programs with illustrative
+  a scheduled deload. These are small test programs with illustrative
   starting loads. Check the prescription and edit actuals before recording.
 - Set today's time, unavailable equipment and readiness. Simulated days add
   to this athlete's clock, including subsequent sessions. Leave at zero for
