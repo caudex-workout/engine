@@ -137,6 +137,8 @@
 #coach .duration-fields small { grid-column: 1 / -1; }
 #coach .duration-fields label, #coach .duration-fields input { min-width: 0; width: 100%; }
 
+/* Native WebKit selects can render below the touch target despite min-height. */
+#coach .training select { height: 3rem; }
 #coach .training > h3 select { width: 100%; font-size: 1.1rem; font-weight: 700; color: var(--acid); }
 #coach .training .set-notice { display: block; color: var(--acid); }
 #coach .training .set-actions .primary { grid-column: 1 / -1; grid-row: 1; }

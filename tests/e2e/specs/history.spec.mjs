@@ -277,6 +277,11 @@ test("a scheduled backfill advances once, filling a miss and deleting an earlier
   expect(filled.entries[1].completion).toBeTruthy();
   expect(filled.entries[2].completion).toEqual(before.entries[2].completion);
   await root.locator("summary").filter({ hasText: "Jun 1," }).click();
+  const remove = root.getByRole("button", { name: "Delete workout" });
+  await expect(remove).toHaveClass(/destructive/);
+  const [red, green, blue] = await remove.evaluate(button =>
+    getComputedStyle(button).backgroundColor.match(/\d+/g).map(Number));
+  expect(red).toBeGreaterThan(2 * Math.max(green, blue));
   await confirm("Delete workout", false);
   expect(await athlete()).toEqual(filled);
   const warning = await confirm("Delete workout");
@@ -291,6 +296,49 @@ test("a scheduled backfill advances once, filling a miss and deleting an earlier
   await page.goto("./#today");
   await expect(root).toContainText("session 4");
   await expect(root).toContainText("lower");
+});
+
+test("replacing a miss after changing guided programs keeps the new schedule and next prescription", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-06-01T09:00:00Z"));
+  await page.goto("./");
+  const { root, athlete, click, confirm, previous } = journal(page);
+  await click("Create athlete & start guided program");
+  await click("Mark session as missed");
+  await expect(root).toContainText("History → Add previous session");
+  await click("Confirm missed session");
+  const [miss] = (await athlete()).entries;
+  await page.clock.setFixedTime(new Date("2026-06-03T14:00:00Z"));
+  await page.goto("./#settings");
+  await root.getByRole("combobox", { name: "Program", exact: true }).selectOption("full-body");
+  await confirm("Save preferences");
+  const before = await athlete();
+  await previous("2026-06-01", "missed:0");
+  await confirm("Save previous session");
+  await page.reload();
+  await expect(root).toContainText("Completed");
+  const corrected = await athlete();
+  expect(corrected.planning).toEqual(before.planning);
+  expect(corrected.entries).toHaveLength(1);
+  expect(corrected.entries[0]).toMatchObject({
+    cycle: miss.cycle, intent: miss.intent, originalMissDate: miss.date, proposal: miss.proposal,
+  });
+  expect(corrected.entries[0].cycle).toBeLessThan(corrected.cycle);
+  await page.goto("./#today");
+  await click("Generate workout");
+  const generated = await athlete();
+  expect(generated.preview.context.intent.roleId).toBe("A");
+  const request = generated.log.findLast(event => event.operation === "recommendProgram").input;
+  expect(request.history.workouts).toEqual([corrected.entries[0].completion]);
+  await click("Accept & start");
+  for (const lift of generated.preview.result.recommendation.exercises) {
+    for (const set of lift.sets) await click("Record set");
+  }
+  await click("Finish & review");
+  await click("Save workout");
+  const next = await athlete();
+  expect(next.entries[0]).toEqual(corrected.entries[0]);
+  expect(next.planning.state.revision).toBe(1);
+  await expect(root).toContainText("Full body A / B · B");
 });
 
 test("invalid backfills do not consume a turn and deleting an accepted workout removes its targets", async ({ page }) => {

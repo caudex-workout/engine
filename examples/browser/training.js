@@ -401,8 +401,10 @@ function repeatStep(control, step) {
     window.addEventListener("blur", cancel, { signal });
     window.addEventListener("pagehide", cancel, { signal });
     document.addEventListener("visibilitychange", cancel, { signal });
-    control.addEventListener("blur", cancel, { signal });
     if (key) {
+      // WebKit blurs a focused button on pointer down. Pointer capture
+      // governs that hold, but a keyboard hold must end when focus leaves.
+      control.addEventListener("blur", cancel, { signal });
       control.addEventListener("keyup", event => {
         if (event.key === key) stop();
       }, { signal });

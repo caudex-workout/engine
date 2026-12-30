@@ -1105,7 +1105,8 @@ export async function mountAthlete(root, inspect, methods) {
       add(parent, "p", planning.definition.displayName + " · session " + (planning.state.revision + 1) + " · " + intent.roleId + " · " + intent.phase);
       add(parent, "p", next ? "Next · session " + (state.revision + 1) + " · " + next.roleId + " · " + next.phase
         : "This ends the cycle. Start the next cycle on Today when ready.");
-      if (!completion) add(parent, "p", "Confirm only if you did not train. This counts as a missed session in your schedule. No workout, volume or load change is recorded. If you trained but forgot to log it, return to the session.");
+      if (!completion) add(parent, "p", "Confirm only if you did not train. This counts as a missed session in your schedule. No workout, volume or load change is recorded." +
+        (sandbox ? "" : " If you trained but forgot to log it, choose Return to session, then History → Add previous session."));
     }
     if (!sandbox && completion) {
       window.scrollTo(0, 0);

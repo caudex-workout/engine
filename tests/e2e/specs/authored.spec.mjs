@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { test, expect } from "../test.mjs";
 import { stored } from "./playground.mjs";
 
-async function split(page) {
+async function split(page, withCollections = false) {
   const coach = page.locator("#coach");
   const athlete = async () => (await stored(page))[0];
   const button = name => coach.getByRole("button", { name, exact: true });
@@ -40,6 +40,7 @@ async function split(page) {
 
   await page.goto("./");
   await expect(page.locator("#offline-status")).toContainText("Offline ready");
+  await coach.getByLabel("Name", { exact: true }).fill("Rae");
   await click("Track without a program");
   await page.goto("./#exercises");
   const open = text => coach.locator("summary").filter({ hasText: text }).first().click();
@@ -55,6 +56,22 @@ async function split(page) {
     await coach.getByRole("checkbox", { name, exact: true }).check();
   }
   await click("Create exercise");
+  if (withCollections) {
+    await page.goto("./#settings");
+    await open("Equipment & load increments");
+    await click("New collection");
+    const field = name => coach.getByLabel(name, { exact: true });
+    await field("Collection name").fill("Studio");
+    await field("Cable").check();
+    await field("Flat bench").check();
+    await click("Save equipment");
+    await open("Equipment & load increments");
+    await coach.getByRole("combobox", { name: "Inspect collection", exact: true }).selectOption({ label: "Studio" });
+    await click("Duplicate collection");
+    await field("Collection name").fill("Annex");
+    await field("Flat bench").uncheck();
+    await click("Save equipment");
+  }
   await page.goto("./#templates");
   await create("Lower", "Bodyweight Squat", "8");
   await create("Upper", "Bench cable fly", "10", "20");
@@ -73,9 +90,12 @@ async function split(page) {
   return { athlete, button, click, coach, template, start, finish, templates, program };
 }
 
-test("a pinned split progresses offline, respects equipment and rolls back corrected targets",
-  async ({ page, context }) => {
-    const { athlete, button, click, coach, template, start, finish, templates, program } = await split(page);
+test("tracker v1 · offline split, limited equipment, correction, restore and undo",
+  async ({ page, context }, info) => {
+    test.setTimeout(60_000);
+    const day = Date.UTC(2026, 11, 1, 15);
+    await page.clock.setFixedTime(day);
+    const { athlete, button, click, coach, template, start, finish, templates, program } = await split(page, true);
     const minutes = coach.getByLabel("Program time limit (min)");
     await minutes.fill("1");
     await button("Preview program workout").click();
@@ -95,8 +115,38 @@ test("a pinned split progresses offline, respects equipment and rolls back corre
     expect((await page.goto("./#today")).fromServiceWorker()).toBe(true);
     await expect(coach.getByLabel("Reps", { exact: true })).toHaveValue("8");
     expect((await athlete()).authoredPrograms).toEqual([program]);
-    await finish("Count as extra workout");
+    await page.clock.setFixedTime(day + 60_000);
+    await click("Pause");
+    await page.reload();
+    await page.clock.setFixedTime(day + 120_000);
+    await click("Resume workout");
+    await click("Add set");
+    await expect(coach.getByLabel("Reps", { exact: true })).toHaveValue("8");
+    await click("Remove set");
+    await click("Record set");
+    await coach.locator("summary").filter({ hasText: /^Add exercise$/ }).click();
+    await coach.getByLabel("Search exercises").fill("Plank");
+    await coach.getByLabel("Exercise to add").selectOption("free-exercise-db:Plank");
+    await click("Add exercise");
+    await click("Apply suggested targets");
+    const draft = (await athlete()).tracking.snapshot.workouts[0];
+    const plank = draft.exercises.at(-1);
+    expect(plank.sets[0].targetMetrics).toEqual([
+      { code: "duration", value: { amount: "30", unit: "s" } },
+    ]);
+    expect(plank.sets).toHaveLength(3);
+    for (const index of plank.sets.keys()) {
+      await page.clock.setFixedTime(day + 150_000 + index * 90_000);
+      await click("Record set");
+    }
+    await click("Finish workout");
+    await click("Count as extra workout");
     const held = await athlete();
+    expect(held.config.name).toBe("Rae");
+    const { activeMs, elapsedMs } = held.entries[0].tracked.timing;
+    expect(elapsedMs - activeMs).toBe(60_000);
+    expect(held.entries[0].completion.exercises).toHaveLength(2);
+    await page.clock.setFixedTime(day + 2 * 86400000);
     await page.goto("./#upcoming");
     await expect(coach).toContainText("No guided schedule");
     await expect(coach.getByLabel("Inspect rotation")).toHaveValue(program.id);
@@ -112,13 +162,15 @@ test("a pinned split progresses offline, respects equipment and rolls back corre
     expect(first.rotation.evaluation.progressionStateProposals[0].state.data.target).toBe(9);
 
     const gear = coach.getByLabel("Switch equipment");
-    await gear.selectOption("home");
-    await expect(gear).toHaveValue("home");
+    await page.clock.setFixedTime(day + 4 * 86400000);
+    const [studio, annex] = held.collections;
+    await gear.selectOption(annex.id);
+    await expect(gear).toHaveValue(annex.id);
     await button("Preview program workout").click();
     await expect(coach.getByRole("alert")).toContainText(/equipment|cable/i);
     await expect(button("Start program workout")).toHaveCount(0);
-    await gear.selectOption("full");
-    await expect(gear).toHaveValue("full");
+    await gear.selectOption(studio.id);
+    await expect(gear).toHaveValue(studio.id);
     await start("10");
     await expect(coach.getByLabel("Load (lb)", { exact: true })).toHaveValue("20");
     await finish("Complete scheduled visit");
@@ -145,8 +197,42 @@ test("a pinned split progresses offline, respects equipment and rolls back corre
     expect(corrected.rotation.superseded).toBe(true);
     expect(corrected.prescription).toEqual(first.prescription);
     expect(later.completion).toEqual(upper.completion);
+    await page.goto("./#upcoming");
+    await expect(coach).toContainText("Next · Visit 3");
+    await expect(coach).toContainText("Bodyweight Squat · 1 set · first set 8 reps");
+    await expect(coach).toContainText("Bench cable fly");
+    await page.goto("./#progress");
+    await expect(coach).toContainText("Chest · 1");
+    await expect(coach).toContainText("Heaviest set · 20 lb × 10");
+    await coach.getByRole("combobox", { name: "Exercise", exact: true })
+      .selectOption(templates[0].exercises[0].exerciseId);
+    await expect(coach.locator("article .bar").filter({ hasText: "6 reps" })).toHaveCount(1);
+    await page.goto("./#settings");
+    const saved = await athlete();
+    const backup = info.outputPath("tracker-v1.json");
+    const download = page.waitForEvent("download");
+    await click("Export backup");
+    await (await download).saveAs(backup);
     await page.goto("./#program");
     await start("8");
+    await click("Pause");
+    const displaced = await athlete();
+    await page.goto("./#settings");
+    page.once("dialog", dialog => dialog.accept());
+    await coach.getByLabel("Restore backup").setInputFiles(backup);
+    await expect.poll(async () => Boolean((await athlete()).training)).toBe(false);
+    await page.reload();
+    const restored = await athlete();
+    expect(restored).toEqual({ ...saved, stamp: restored.stamp, revision: restored.revision });
+    page.once("dialog", dialog => dialog.accept());
+    await click("Undo last restore");
+    await page.reload();
+    const undone = await athlete();
+    expect(undone).toEqual({ ...displaced, stamp: undone.stamp, revision: undone.revision });
+    await page.goto("./#today");
+    await click("Resume workout");
+    await finish("Complete scheduled visit");
+    expect((await athlete()).entries.at(-1).rotation.accepted).toBe(true);
   });
 
 test("revising or deleting a split leaves its duplicate, prior visit and source templates independent",

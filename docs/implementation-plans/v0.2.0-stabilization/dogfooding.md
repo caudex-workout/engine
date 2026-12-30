@@ -15,8 +15,10 @@ W11 verified locally on 2026-12-29.
 W12 verified locally on 2026-12-30.
 W13 verified locally on 2026-12-30.
 W14 verified locally on 2026-12-30.**
-Next is W15, integrated regression and release qualification.
-Preserve the original probes below for W15.
+**W15 local qualification recorded on 2026-12-30. Field and final release
+gates remain open.** See the [46-observation matrix and trial plan](qualification.md).
+Use a parallel log until installed phones demonstrate reliable recovery over
+several weeks. The frozen intake and initial probes below remain the baseline.
 
 Use this sequence for dogfooding. Reuse the [stabilization roadmap](roadmap.md)
 for contracts and gates, [implementation notes](implementation.md) for prior
@@ -1051,17 +1053,61 @@ and eviction behavior, offline restart and the full cross-browser matrix.
 
 ### W15 — Integrated regression and release qualification
 
-Pending all prior gates. Reconcile DF01–DF46 with test names, changes and
-remaining product decisions. Review compatibility and migration for existing
-athletes, templates, active workouts, history, accepted lanes and old backups.
-Run `zig build check-fast` during work, `zig build check` before merge and
-`zig build check-release` for the candidate. Follow the browser guide for
-`node tests/e2e/run.mjs verify` and the exact candidate `release` profile.
-Record tool versions, artifact identity, results, failures and reproducers.
+**Conditional go for a backed-up field trial. Hold sole-tracker sign-off.**
+The [W15 matrix](qualification.md#traceability-matrix) covers both original
+rounds. Product-level journeys check actual engine inputs, accepted proposals,
+reconciled history and persisted journals in the packaged application.
+The [field gate](qualification.md#field-gate-for-the-owner-and-volunteers)
+requires multi-week Android and iPhone use, including independent recovery.
 
-Exercise manual, guided, rotation and template journeys offline on real
-phones through interruption, restart, update, correction and restore.
-Include screen reader, reduced motion, touch reach, lock and permission
-changes, large journals, quota failures and competing tabs. Verify the next
-prescription and accepted state against saved evidence. Do not infer release
-readiness from a green desktop suite or close unresolved data-loss cases.
+W15 fixed WebKit stepper cancellation after keyboard focus (DF09), a roughly
+26 px native exercise selector on a compact screen (DF15), and the missing
+route to backfill from the miss confirmation (DF30). See the matrix for
+regressions. A wake request, a visual rest cue and a storage grant cannot
+prove physical lock prevention, closed-app notification delivery or retention
+under device pressure. Validate these separately from repeat logging and
+real training-time estimates. No deployment or release version change was made.
+
+#### Local build record
+
+The checkout is based on `004262867f28ecebb8cf376ba9908bcddaaa0553` with
+the W15 changes above. Zig 0.16.0, Node 24.22.3 and Playwright 1.66.1.
+The engine still declares **0.1.0**. This is a local candidate rehearsal.
+The eventual v0.2.0 archive and matching site need their own release run.
+Use [the browser guide](../../development/browser-e2e.md) and retain
+`zig-out/e2e/provenance.json` before replacing the build.
+
+- Input SHA-256 `74dba339849502ce051b606f9198f857b87ead52f0c5d91d958a3558fb010844`
+- Engine archive SHA-256 `d605dac65275c1bb67c694708f72447f577a4ea20c8be99c35a3466e40e4458a`
+- WASM SHA-256 `42402322ae375509ab8123a8c00d490424035668d4804644b1575e095a480a8d`
+- Verify build identity `d95745e1a76ea1205902103c07c27223f654de70fe4bb0875ec57ad364a4c0a5`
+- Supplied archive build identity `6c93cfbc5da4a352dce743550ba1adb91c92559ae90720b4a570cc8600f31541`
+
+All runtime file hashes in the two provenance manifests matched. The archive
+origin changes the build metadata and the service worker that verifies it.
+The bundled desktop app's Node 24 runtime could not load native Rollup.
+A standalone temporary Node 24.22.3 installation ran both full profiles.
+No repository dependency changed.
+
+- `zig build check-fast` and `zig build check` passed. The first
+  `zig build check-release -j2 --summary failures` passed 507 tests but
+  flagged an extra blank line in this record. The same gate passed after
+  correction, including compatibility, release artifacts, bounded fuzz and
+  mutation smoke.
+- `node tests/e2e/run.mjs verify` ran desktop Chromium and WebKit, Pixel 7
+  and iPhone 13 emulation. 600 passed, three skipped, one failed. The new
+  compact phone test checked the white foreground of a red destructive
+  button. It now checks the fill and separately checks red Cancel edit text.
+  The corrected compact phone and hold stepper cases passed 8/8 via
+  `local --reuse` across all projects. The test edits during this run also
+  added assertions on copied load, removed sets and corrected projections.
+  Use the complete supplied-archive run below for the final test revision.
+  The three skips are the desktop Chromium persistent-profile test on the
+  other projects. It runs once on desktop Chromium.
+- `node tests/e2e/run.mjs release --tarball /private/tmp/caudex-w15-0042628/engine.tgz`
+  passed **601 cases, three expected skips, zero failures** in 10.7 minutes
+  on the final test revision. To reproduce, copy the verified archive outside
+  `zig-out/e2e/`, compare its digest above and supply that copy. All four
+  projects passed tracker v1, shared phone v1, compact phone v1, former-program
+  backfill, stepper hold and packaged WASM smoke. This evidence covers the
+  local application and the stated engine archive only.
