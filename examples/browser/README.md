@@ -132,10 +132,46 @@ the custom library, preferences, equipment, templates and workout records.
 Open **Templates** from Program, Today or Exercises to revise sets and targets. Each
 start creates a fresh workout with the source template revision. Later template
 edits leave previous workouts intact. Use **Manage template** to duplicate,
-rename or delete a routine. Edit one set or all sets and move exercises into
-the order you want. In **History**, open **Create template from workout** to
+rename or delete a routine. **Add exercise** and **Swap exercise** use the
+workout picker with the active equipment collection. Swapping keeps the old
+targets for review. Edit one set or all sets and use the arrows to reorder
+exercises. In **History**, open **Create template from workout** to
 copy performed measurements as targets, retaining planned targets for skipped
-sets. Templates never advance a scheduled program.
+sets. Starting a template directly never advances a scheduled program.
+
+### Build your own rotation
+
+1. In **Program → My programs → New program**, name the program and add
+   saved templates in visit order. For example, add Push, Pull and Legs,
+   or add a single Full body workout. Repeat a template to give it another
+   independent place and progression lane. Use the arrows to reorder visits.
+2. Keep **Fixed** to preserve every set type and target, including varied
+   loads, timers, distances and blank targets. Choose **Adaptive** on
+   identical working sets with positive reps and an optional load. Caudex
+   uses those values as starting targets and can propose adding a rep or
+   increasing the weight. Set counts and exercise order stay required.
+3. **Save program**, check the next visit and time limit, then **Preview
+   program workout**. Review estimated minutes, recovery and the actual
+   targets before starting. Change equipment or allow more time when
+   required work cannot fit. Adaptive loads use the matching equipment
+   increment or 2.5 kg and are rounded to available loads. Fixed loads
+   must fit your configured range and increments.
+4. **Start program workout**, log the work and finish. Complete the visit
+   with the proposed targets, keep the old targets while advancing, or
+   count the session as extra work and repeat this visit. Return to
+   **Program** for the next workout. Twelve rounds complete a run.
+   Starting again begins a new run with fresh targets.
+
+The editor supports 1–16 visits with 1–16 distinct exercises each and up to
+32 sets per exercise, within the template's 256-set limit. Schedules follow
+completion order without assigned dates. Equipment changes keep your place.
+
+Saving pins a copy of each template revision. Editing or deleting a source
+leaves saved programs intact. **Edit program → Use latest revision** replaces
+one copy and resets its target choices to Fixed. Saving edits starts a fresh
+run. Duplicate first to keep the existing program and its progress. Deleting
+a program ends future visits. Workouts already started can still be logged
+and completed, and prior results stay in History.
 
 ### Optional programming
 

@@ -86,7 +86,8 @@ function decisions(panel, entry, ui, names) {
     ? details(panel, "Original decisions · superseded after a correction") : panel;
   if (entry.rotation) {
     const rotation = entry.rotation;
-    add(original, "p", rotation.name + " · " + rotation.role + " · " +
+    add(original, "p", rotation.name + " · " + rotation.role +
+      (rotation.templateRevision ? " · template v" + rotation.templateRevision : "") + " · " +
       (!rotation.decision ? "Awaiting review" : rotation.decision === "hold" ? "Position kept" : "Rotation advanced"));
     add(original, "p", rotation.superseded ? "Targets superseded after a correction" :
       rotation.accepted ? "Targets accepted" : "Previous targets kept");

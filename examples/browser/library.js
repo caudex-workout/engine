@@ -92,6 +92,7 @@ function referenced(athlete, id) {
     includes(athlete.preview?.result?.recommendation) ||
     athlete.training?.extras?.some(e => e.id === id) ||
     athlete.tracking?.snapshot.workouts.some(includes) || saved(athlete.pending) ||
+    athlete.authoredPrograms?.some(p => p.roles.some(role => includes(role.template))) ||
     athlete.entries.some(saved) || athlete.templates?.some(includes) || Object.hasOwn(athlete.lanes, id);
 }
 
@@ -380,7 +381,7 @@ function manage(panel, ui, athlete, entry) {
   }, "secondary");
   if (!source.archived) return;
   if (referenced(athlete, item.id)) {
-    add(panel, "p", "This exercise is referenced by a workout or template and cannot be permanently deleted.");
+    add(panel, "p", "This exercise is referenced by a workout, template or program and cannot be permanently deleted.");
   } else {
     button(panel, "Delete permanently", () => {
       if (!confirm("Permanently delete " + item.name + " from this device?")) return;

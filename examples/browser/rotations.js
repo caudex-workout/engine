@@ -1,3 +1,4 @@
+import { authored } from "./authored.js";
 import { explanations, rotationKilograms, rotationLoad } from "./views.js";
 import { workout } from "./volume-coach.js";
 import { availableEquipment, constrainSets, loadIncrement } from "./equipment.js";
@@ -27,17 +28,22 @@ export function rotations(root, athlete, ui, call, clock, start) {
   if (last && !last.decision) {
     add(root, "h2", "Finish scheduled visit");
     add(root, "p", last.name + " · Visit " + (last.before.revision + 1) + " · " + last.role + " is logged.");
+    if (last.selection.equipment === "authored" && !athlete.authoredPrograms?.some(p => p.id === last.selection.id)) {
+      add(root, "p", "This program was replaced or deleted. The workout stays in History. No current program or targets will change.");
+      button(root, "Keep workout in history", () => decide("hold"));
+      return;
+    }
     add(root, "p", last.next.complete ? "Completing this visit finishes the rotation." :
       "Next visit · " + (last.next.revision + 1) + (last.nextRole ? " · " + last.nextRole : "") +
       (last.selection.id === "rolling_recovered" ? " · selected by readiness at preview" : ""));
     const proposals = last.evaluation?.ok && !last.superseded ? last.evaluation.progressionStateProposals ?? [] : [];
     add(root, "h3", "Targets for " + last.role);
     for (const lift of last.prescription.exercises) {
-      const proposed = proposals.find(p => p.stateId === lift.programming.stateId)?.state.data;
+      const proposed = proposals.find(p => p.stateId === lift.programming?.stateId)?.state.data;
       const current = metrics(lift.sets[0].targetMetrics);
       const target = proposed ? (proposed.load ? metrics([{ code: "load", value: proposed.load }]) + " · " : "") +
         proposed.target + " reps" : "unchanged";
-      add(root, "p", title(lift.exerciseId) + " · first set " + current + " · next time " + target);
+      add(root, "p", (last.catalog.find(e => e.id === lift.exerciseId)?.name ?? title(lift.exerciseId)) + " · first set " + current + " · next time " + target);
     }
     if (proposals.length) {
       explanations(root, last.evaluation, { ...ui, names: Object.fromEntries(last.catalog.map(e => [e.id, e.name])) });
@@ -56,13 +62,14 @@ export function rotations(root, athlete, ui, call, clock, start) {
     button(root, "Count as extra workout", () => decide("hold"), "secondary");
     return;
   }
+  authored(root, athlete, ui, clock, start);
   const panel = details(root, "Program library");
-  panel.open = Boolean(last);
+  panel.open = Boolean(last && last.selection.equipment !== "authored");
   add(panel, "p", "A library program has its own rotation of scheduled workouts. Each visit is a turn in that order, independent of the calendar. Preview builds the workout for that visit.");
   add(panel, "p", "Resume here by choosing the same program and equipment kit. Each combination keeps its own place and targets. Your guided program on Today stays separate.");
   const library = program_library => ui.engine.adaptVolume({ version: 1, operation: { program_library } }).result.program_library;
   const { entries } = library({ list: {} });
-  const select = field(panel, "Library program", last?.selection.id ?? entries[0].id,
+  const select = field(panel, "Library program", entries.find(e => e.id === last?.selection.id)?.id ?? entries[0].id,
     Object.fromEntries(entries.map(e => [e.id, e.name])));
   const body = add(panel, "div");
   select.onchange = () => {

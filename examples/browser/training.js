@@ -840,6 +840,12 @@ function finish(parent, ui) {
         try {
           const matching = prescribedCompletion(completion, { ...active.workout, prescription: rotation.members });
           const actual = structuredClone(matching);
+          const recommendation = structuredClone(rotation.prescription);
+          if (rotation.selection.equipment === "authored") {
+            recommendation.exercises = recommendation.exercises.filter(e => e.programming);
+            const adaptive = new Set(recommendation.exercises.map(e => e.exerciseId));
+            actual.exercises = actual.exercises.filter(e => adaptive.has(e.exerciseId));
+          }
           for (const exercise of actual.exercises) for (const set of exercise.sets) {
             for (const metric of set.actualMetrics) {
               // Library policies compare whole grams. Preserve the exact entry in history.
@@ -850,7 +856,7 @@ function finish(parent, ui) {
           }
           if (actual.exercises.length) rotation.evaluation = call("evaluateProgram", {
             schemaVersion: 1, asOf: completion.completedAt, catalog: rotation.catalog,
-            recommendation: rotation.prescription, completedWorkout: actual,
+            recommendation, completedWorkout: actual,
           });
         } catch (error) {
           rotation.evaluationError = error.message;

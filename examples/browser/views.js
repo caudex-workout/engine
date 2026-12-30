@@ -14,10 +14,9 @@ export const excluded = choice => ({
 
 export function moveButton(parent, ui, item, direction, move) {
   const label = "Move " + item + " " + direction;
-  const control = ui.button(parent, label, move, "secondary");
-  const arrow = ui.add(control, "span", direction === "up" ? "↑ " : "↓ ");
-  arrow.setAttribute("aria-hidden", "true");
-  control.prepend(arrow);
+  const control = ui.button(parent, direction === "up" ? "↑" : "↓", move, "secondary");
+  control.setAttribute("aria-label", label);
+  control.title = label;
 }
 
 export function preferences(parent, ui, athlete, submit) {

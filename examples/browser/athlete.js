@@ -3,6 +3,7 @@ import { chestMain, guided, mainLifts, laneId, liftMethod, liftPolicy, validProg
 import { progressionChanges } from "./decisions.js";
 import { addToPreview, customize, startCustomized } from "./customization.js";
 import { capturedExercise, recommendWithHistory } from "./history-input.js";
+import { compileProgram } from "./authored.js";
 import { rotations } from "./rotations.js";
 import { historyPage } from "./history.js";
 import { progress } from "./progress.js";
@@ -160,6 +161,7 @@ export async function mountAthlete(root, inspect, methods) {
   const engine = await createCaudex({ persistence, clock, wasmUrl: `../wasm/caudex.wasm${new URL(import.meta.url).search}` });
   function checkRuntime(data) {
     // Probe the installed engine without committing any transition or regenerating the plan.
+    for (const program of data.authoredPrograms ?? []) compileProgram(engine, program);
     if (data.pending?.volume) {
       decideVolume((operation, input) => engine[operation](input), data.pending.volume, "reject");
     }
@@ -190,7 +192,7 @@ export async function mountAthlete(root, inspect, methods) {
   }
   const selectedKey = sandbox ? "caudex-sandbox-selected" : "caudex-training-selected";
   const metrics = list => sandbox ? rawMetrics(list) : displayMetrics(list, athlete.config.unit ?? "lb");
-  const ui = { methods, root, add, row, field, details, button, metrics, names, save, run, engine, forEvaluation, startSuggested };
+  const ui = { catalog, methods, root, add, row, field, details, button, metrics, names, save, run, engine, forEvaluation, startSuggested };
   function gear() {
     return sandbox ? equipment[athlete.config.equipment] : activeCollection(athlete).available;
   }
@@ -310,8 +312,8 @@ export async function mountAthlete(root, inspect, methods) {
   function programPage() {
     const { planning, config, cycle } = athlete;
     add(root, "p", planning
-      ? "Today follows your guided program, " + planning.definition.displayName + ". Library programs have separate schedules and targets. Workouts from both appear in History."
-      : "You track independently on Today. Start a library rotation here or choose a guided program in Settings.");
+      ? "Today follows your guided program, " + planning.definition.displayName + ". Your rotations and library programs have separate schedules and targets. Workouts from both appear in History."
+      : "You track independently on Today. Build your own program, start a library rotation here or choose a guided program in Settings.");
     rotations(root, athlete, ui, call, clock, rotation => manual({ rotation }));
     if (Object.keys(athlete.lanes).length) {
       add(root, "h3", "Accepted guided targets");
@@ -578,7 +580,8 @@ export async function mountAthlete(root, inspect, methods) {
         rotations(work, athlete, ui, call, clock, rotation => manual({ rotation }));
         return;
       }
-      add(work, "a", (recent.decision === "advance" && recent.next.complete ? "Restart " : "Continue ") + recent.name).href = "#program";
+      if (recent.selection.equipment !== "authored" || athlete.authoredPrograms?.some(p => p.id === recent.selection.id))
+        add(work, "a", (recent.decision === "advance" && recent.next.complete ? "Restart " : "Continue ") + recent.name).href = "#program";
     }
     if (pending) review(work);
     else if (workoutId) {

@@ -2,6 +2,7 @@ import { validProgressions } from "./guided.js";
 import { acceptedLoads } from "./corrections.js";
 import { validateLibrary, validCustomProjection } from "./library.js";
 import { activeCollection, validateCollections, validInventory } from "./collections.js";
+import { laneId, validPrograms } from "./authored.js";
 import { validateTemplates } from "./templates.js";
 import { resolveNextSession, validateProgram, proposeProgramAdvancement, seconds } from "@caudex-workout/engine";
 import { IndexedDbPersistenceAdapter } from "@caudex-workout/persistence-indexeddb";
@@ -295,7 +296,7 @@ export async function decodeBackup(file) {
   return validateAthlete(athlete);
 }
 
-function checkRotation(rotation, customIds) {
+function checkRotation(rotation, customIds, programs) {
   const { before, next, selection, accepted, decision, evaluation, prescription, members } = rotation;
   check([1, 2].includes(selection.version) && selection.version === before.definition.version && typeof selection.equipment === "string" &&
     typeof selection.id === "string" && selection.id === before.definition.id.bytes &&
@@ -309,11 +310,26 @@ function checkRotation(rotation, customIds) {
     [undefined, "hold", "advance"].includes(decision));
   checkPrescription(prescription);
   checkCatalog(rotation.catalog, prescription.exercises, customIds);
+  // Deleted or replaced definitions leave independent historical receipts.
+  const program = programs.get(selection.id);
+  if (program) {
+    const role = program.roles[before.session_cursor];
+    check(selection.equipment === "authored" && Number.isInteger(before.session_cursor) &&
+      role?.template.id === rotation.templateId && role.template.revision === rotation.templateRevision &&
+      (next.complete || (Number.isInteger(next.session_cursor) && program.roles[next.session_cursor])) &&
+      prescription.exercises.length === role.template.exercises.length);
+    for (const [i, lift] of prescription.exercises.entries()) {
+      const original = role.template.exercises[i];
+      check(original.exerciseId === lift.exerciseId && (role.modes[i] === "adaptive"
+        ? lift.programming?.stateId === laneId(before.session_cursor, i)
+        : !lift.programming && JSON.stringify(lift.sets) === JSON.stringify(original.sets)));
+    }
+  }
   check(members.length === prescription.exercises.length && members.every((m, i) =>
     m.membershipId && m.exerciseId === prescription.exercises[i].exerciseId));
   if (accepted) check(decision === "advance" && evaluation?.ok && evaluation.progressionStateProposals.length);
   for (const { stateId, state } of evaluation?.progressionStateProposals ?? []) {
-    check(prescription.exercises.some(e => e.programming.stateId === stateId &&
+    check(prescription.exercises.some(e => e.programming?.stateId === stateId &&
       e.exerciseId === state.data.exerciseId && e.programming.config.family === state.data.family));
   }
 }
@@ -424,8 +440,9 @@ function validateAthlete(athlete) {
     if (!planning.state.completed) resolveNextSession({ ...planning, occurrence: { id: "restore" } });
   }
   validateLibrary(athlete);
-  check(validateCollections(athlete) && validateTemplates(athlete));
+  check(validateCollections(athlete) && validateTemplates(athlete) && validPrograms(athlete));
   checkAvailability(preview?.context ?? pending?.context, activeCollection(athlete));
+  const programs = new Map((athlete.authoredPrograms ?? []).map(program => [program.id, program]));
   const customIds = new Set((athlete.customExercises ?? []).map(e => e.id));
   const ids = new Set();
   for (const entry of [...entries, ...(pending?.completion ? [pending] : [])]) {
@@ -442,7 +459,7 @@ function validateAthlete(athlete) {
     checkIndependentTargets(entry);
     if (entry.prescription) checkPrescription(entry.prescription);
     if (entry.rotation) {
-      checkRotation(entry.rotation, customIds);
+      checkRotation(entry.rotation, customIds, programs);
       check(entry.manual && (entry.completion || entry.deleted) &&
         JSON.stringify(entry.prescription) === JSON.stringify(entry.rotation.prescription));
     }
@@ -540,7 +557,7 @@ function validateAthlete(athlete) {
     checkExercises(workout.exercises, true);
     checkCatalog(athlete.training?.extras, workout.exercises, customIds);
     if (athlete.training?.rotation) {
-      checkRotation(athlete.training.rotation, customIds);
+      checkRotation(athlete.training.rotation, customIds, programs);
       check(!preview && !athlete.training.rotation.decision);
     }
   } else check(!tracking);

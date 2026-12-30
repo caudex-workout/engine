@@ -1,5 +1,7 @@
 import { convert, moveButton } from "./views.js";
 import { durationFields } from "./duration.js";
+import { picker } from "./picker.js";
+import { activeCollection } from "./collections.js";
 import { kg, lb, metrics, minutes, reps as repetitions, rir, rpe, seconds } from "@caudex-workout/engine";
 
 // Store the public WorkoutTemplateDocument directly. The engine creates
@@ -92,6 +94,11 @@ function countField(parent, ui, value) {
   return input;
 }
 
+function appendExercise(template, exerciseId, count) {
+  if (template.exercises.length >= 128) throw new Error("A template can contain up to 128 exercises.");
+  template.exercises.push({ exerciseId, sets: setsFor(template, count, []) });
+}
+
 export function addToTemplate(panel, item, ui, athlete) {
   if (!athlete) return;
   const { button, details, field, row, save } = ui;
@@ -108,8 +115,7 @@ export function addToTemplate(panel, item, ui, athlete) {
   button(controls, "Add to template", async () => {
     const existing = choices.find(t => t.id === template.value);
     const target = existing ?? create(athlete, name.value);
-    if (target.exercises.length >= 128) throw new Error("A template can contain up to 128 exercises.");
-    target.exercises.push({ exerciseId: item.id, sets: setsFor(target, Number(sets.value), []) });
+    appendExercise(target, item.id, Number(sets.value));
     if (existing) revise(target);
     await save();
     savedMessage(ui, item.name + " added to " + target.displayName);
@@ -186,6 +192,36 @@ function targetEditor(editor, ui, athlete, set) {
   };
 }
 
+function exercisePicker(parent, ui, athlete, template, exercise) {
+  const label = exercise ? "Swap exercise" : "Add exercise";
+  const panel = ui.details(parent, label);
+  const body = ui.add(panel, "div");
+  // Only build the catalog for an open picker. Closing discards the draft.
+  panel.ontoggle = () => {
+    body.replaceChildren();
+    if (!panel.open) return;
+    const choose = picker(body, {
+      ...ui, athlete, equipmentIds: activeCollection(athlete).available,
+      selectedIds: template.exercises.map(item => item.exerciseId),
+    }, exercise?.exerciseId);
+    const count = exercise ? null : countField(body, ui, 1);
+    if (exercise) ui.add(body, "p", "Swapping keeps saved set types and targets. Review them for the new exercise.");
+    const actions = ui.row(body);
+    ui.button(actions, label, () => {
+      const exerciseId = choose();
+      if (exercise) exercise.exerciseId = exerciseId;
+      else appendExercise(template, exerciseId, Number(count.value));
+      revise(template);
+      return ui.save();
+    });
+    ui.button(actions, "Cancel", () => {
+      panel.open = false;
+      requestAnimationFrame(() => panel.querySelector("summary").focus());
+    }, "secondary");
+    body.querySelector("input[type=search]").focus();
+  };
+}
+
 function editExercise(panel, ui, athlete, template, exercise, index) {
   const { add, button, field, details, row, metrics: display, names, save } = ui;
   const id = exercise.exerciseId;
@@ -204,7 +240,8 @@ function editExercise(panel, ui, athlete, template, exercise, index) {
   const editor = details(panel, summary.join(" · "));
   const editorId = position => "template-" + athlete.templates.indexOf(template) + "-exercise-" + position;
   editor.id = editorId(index);
-  if (unavailable) add(editor, "p", "Remove this exercise or restore its availability in Exercises before starting.");
+  if (unavailable) add(editor, "p", "Swap, remove or restore this exercise before starting.");
+  exercisePicker(editor, ui, athlete, template, exercise);
   const count = countField(editor, ui, exercise.sets.length);
   const options = { all: "All sets" };
   exercise.sets.forEach((set, i) => {
@@ -257,7 +294,8 @@ function editExercise(panel, ui, athlete, template, exercise, index) {
 
 export function templates(parent, ui, athlete, start) {
   const { add, row, field, button, save } = ui;
-  add(parent, "p", "Templates start independent workouts. They never advance your program.");
+  add(parent, "p", "Start a template here for an independent workout, or build a rotation in Program. " +
+    "Edits affect future template starts. Saved programs and started workouts keep their copies.");
   const controls = row(parent);
   const name = field(controls, "New template name", "");
   button(controls, "Create template", () => {
@@ -270,8 +308,9 @@ export function templates(parent, ui, athlete, start) {
   for (const template of athlete.templates ?? []) {
     const panel = add(parent, "article");
     add(panel, "h2", template.displayName);
-    if (!template.exercises.length) add(panel, "p", "Open an exercise and choose Add to template.");
+    add(panel, "small", "Revision " + template.revision);
     const blocked = template.exercises.map((exercise, index) => editExercise(panel, ui, athlete, template, exercise, index));
+    exercisePicker(panel, ui, athlete, template);
     if (template.exercises.length && !athlete.workoutId && !athlete.pending) {
       const launch = button(panel, "Start template", () => start(template));
       launch.disabled = blocked.includes(true);
@@ -291,7 +330,7 @@ export function templates(parent, ui, athlete, start) {
       return save();
     }, "secondary");
     button(actions, "Delete template", () => {
-      if (!confirm("Delete " + template.displayName + "? Saved workouts will stay in History.")) return;
+      if (!confirm("Delete " + template.displayName + "? Saved programs, started workouts and history keep their copies.")) return;
       athlete.templates = athlete.templates.filter(t => t.id !== template.id);
       return save();
     }, "secondary");

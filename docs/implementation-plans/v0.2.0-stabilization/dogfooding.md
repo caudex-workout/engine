@@ -12,8 +12,9 @@ W08 verified locally on 2026-12-29.
 W09 verified locally on 2026-12-29.
 W10 verified locally on 2026-12-29.
 W11 verified locally on 2026-12-29.
-Next is W12, template editing and user-authored programs.**
-W12–W15 remain open.
+W12 verified locally on 2026-12-30.
+Next is W13, upcoming workouts and progress visualization.**
+W13–W15 remain open.
 Preserve the original probes below for W15.
 
 Use this sequence for dogfooding. Reuse the [stabilization roadmap](roadmap.md)
@@ -808,19 +809,88 @@ authored programs independent of a particular collection.
 
 ### W12 — Template editing and user-authored programs
 
-- **DF32 · indirect host path.** `library.js` calls `templates.js` addToTemplate
-  from exercise detail. Only empty templates point there. → Add from inside
-  populated templates. Test ordering, revision, cancel, varied targets,
-  archived exercises and independence of already started workouts (`templates`).
-- **DF37 · missing authoring bridge.** A template snapshots exercises and set
-  targets for independent tracking. `examples/typescript-node/custom-program.ts`
-  demonstrates authored roles via public composition (`tests/npm_examples_test.mjs`).
-  A list alone supplies no advancement or methodology rules. → Following
-  roadmap §4, map pinned revisions to ordered roles, slots, stable lane IDs,
-  schedule, method and explicit handling of unsupported metrics. Test two
-  templates, repeat/advance, equipment conflicts, source edits, offline
-  restore and deterministic replay (`templates`, `programming`). Require
-  W04/W05 semantics before deciding which public extensions are missing.
+**Resolved locally 2026-12-30.** See the [browser workflow](../../../examples/browser/README.md#build-your-own-rotation).
+
+- **DF32 resolved.** Previously a populated template could gain an exercise
+  only through library detail. `templates.js` now opens the shared workout
+  picker in empty and populated templates, including swap, filters and the
+  active collection. Cancel discards the draft. An applied edit increments
+  the revision. Swapping carries the existing targets forward for review.
+  Shared reorder buttons show arrows with accessible direction and object
+  names. Individual set edits retain other sets and the existing all-sets
+  replacement remains explicit.
+- **DF37 resolved.** Previously the browser could start an independent
+  template or follow an installed rotation. `program-editor.js` now pins an
+  ordered collection of template revisions and per-exercise target choices.
+  `authored.js` maps each position to a declarative role, required ordered
+  slots and role-local lane IDs. The host bounds the editor to 16 roles,
+  16 distinct exercises per role and 32 sets per exercise within template
+  limits. One role can repeat for full body, or users can order push/pull,
+  upper/lower, PPL or other splits and reuse templates across positions.
+
+**Definition and run.** The browser stores authoring inputs in an optional
+athlete journal field. The public compiler validates the definition on save
+and restore. `instantiateProgram`, `prepareProgram` and `adaptVolume` compose
+a visit in a 12-round rotation without calendar dates. The existing rotation
+receipt supplies instance identity, definition fingerprint, before state and
+proposed successor. Check occurrence and revision before starting. Preview
+does not commit anything. Only explicit completion advances. Holding retains
+the cursor and prior targets. The latest completed round can be followed by
+a fresh run. Guided and library schedules remain independent. No engine API,
+schema or migration change was needed.
+
+**Prescription and performed facts.** A direct template start stays
+independent. In a program, selection, order and set counts are required.
+Fixed slots use a non-progressing rep-target policy to reserve work in the
+composer. The host replaces those planning metrics with the exact pinned
+sets before preview and tracking, including varied, timed, distance, effort
+and blank targets. Fixed slots never enter lane evaluation. Identical working
+sets with reps can opt into rep increments or load increments with a starting
+weight. The engine evaluates only matching adaptive memberships. Accepted
+state is scoped to the instance and position. Extra and substituted work
+remains in the journal. W09 correction invalidates affected accepted targets
+without rewriting original prescriptions or replaying schedule decisions.
+
+**Constraints and evidence.** Each preview checks exclusions, archived IDs
+and complete equipment setups using W11, independently of where a template
+was created. Preserve custom modalities and primary/secondary contributions
+in the captured workout. Generated loads use the active increment (default
+2.5 kg) and inventory limits. Incompatible fixed loads block the visit.
+The host supplies per-exercise time estimates using setup, target duration
+or rep time and inter-set rest. The engine enforces the minute cap. Recent
+history (up to 32 workouts) contributes to fatigue and recovery. Show
+systemic recovery for a decision to train or postpone. Required work is
+never silently dropped or reordered for readiness.
+
+**Changes in flight.** Template duplication creates a new source. Renaming,
+changing or deleting a source leaves pinned revisions usable. Program edits
+can explicitly refresh a position, resetting its choices to Fixed. Saving
+edits replaces the definition with a new identity and fresh targets. A
+duplicate starts independently, preserving the old run. Deletion removes
+future scheduling. Started workouts retain the captured catalog, targets
+and revision. If the definition is gone at review, keep the workout in
+history without offering obsolete advancement. Existing backups without
+authored programs remain valid.
+
+**Regression evidence.** `templates.spec.mjs` covers cancel, add, swap,
+custom equipment and muscle facts, arrows, focus, revisions, archived
+exercises, varied targets and started copies. `authored.spec.mjs` exercises
+offline resume, hold and advance, load and rep progression, independent
+lanes in a repeated mixed role, equipment and time conflicts, corrections,
+revision refresh, duplication, deletion during training and deterministic
+backup replay after deleting a source. A 16-visit rotation retains varied
+and timed sets. Invalid revisions, modes, lane bindings and cursors fail
+restore without replacing the journal. Desktop and mobile Chromium passed
+these journeys and `programming.spec.mjs` against the packed browser build.
+The storage restart test runs only on desktop and passed there. The full
+desktop run passed 130 tests before the last restore checks and two added
+regressions. The focused rerun covered both additions. `zig build check`
+passed. These checks used Node v23.2.0 and Zig 0.16.0, without physical
+device or WebKit qualification.
+
+**W13 handoff.** Include authored rotations in projections. Use the saved
+instance and copied state, distinguish held visits from assumed completion
+and avoid promising future target changes before evaluation and acceptance.
 
 ### W13 — Upcoming workouts and progress visualization
 
