@@ -44,12 +44,15 @@
       <section class="program-lab" id="athlete" aria-label="Training journal">Opening local journal…</section>
       <section class="program-lab" id="lab"></section>
       <h2 id="demos">Guided examples</h2>
+      <p class="program-intro">Each example runs independently of the sandbox and your journal. Run sends the editor JSON to recommendSession. Changing methodology replaces its configuration and clears saved loads. Copy and Download use the editor, even before Run.</p>
+      <p class="program-intro">The separate session demo uses fixed lifts, methods and durations with a 43-minute target and default 45-minute limit. Only the date, resolved equipment, session time, exercise counts, required or excluded IDs and session preferences carry over. Inspect compositionInput in the JSON for the exact request.</p>
       <section class="workspace" aria-label="Recommendation playground">
         <div class="panel input-panel">
           <div class="panel-heading">
             <div><span class="step">01</span><h2>Request snapshot</h2></div>
             <label><span>Methodology</span><select id="methodology">
-              <option value="double-progression">Double progression</option>
+              <option value="" disabled>Custom or incomplete JSON</option>
+              <option selected value="double-progression">Double progression</option>
               <option value="rpe-top-set-backoff">RPE top-set / backoff</option>
             </select></label>
           </div>
@@ -85,7 +88,7 @@
           <div><span class="step">04</span><h2>Program planning lifecycle</h2></div>
           <span id="program-status" class="result-status">Waiting</span>
         </div>
-        <p class="program-intro">Preview a rotation, a fixed-weekday schedule, or a structured accumulation/deload block. Every transition is calculated locally and accepted explicitly.</p>
+        <p class="program-intro">In memory only. Changing preset restarts the instance. Preview a rotation, a fixed-weekday schedule, or a structured accumulation/deload block. Every transition is calculated locally and accepted explicitly.</p>
         <div class="program-controls">
           <label><span>Structural preset</span><select id="program-example">
             <option value="rotation">Asynchronous upper / lower</option>
@@ -105,7 +108,7 @@
           <div><span class="step">05</span><h2>Muscle-volume state</h2></div>
           <span id="volume-status" class="result-status">Waiting</span>
         </div>
-        <p class="program-intro">A single authoritative volume calculation separates prescribed work from completed work, credits direct and indirect contributions, and exposes what the next session can add.</p>
+        <p class="program-intro">Fixed August sample. Edit calculateVolume in the programming lab to try other inputs. This calculation separates prescribed work from completed work, credits direct and indirect contributions, and exposes what the next session can add.</p>
         <div id="volume-scope" class="volume-scope"></div>
         <div id="volume-progress" class="volume-progress"><p>Loading volume state…</p></div>
         <div id="volume-estimate" class="volume-estimate"></div>
@@ -113,7 +116,7 @@
       </section>
       <section class="volume-lab" aria-label="Adaptive chest volume">
         <div class="panel-heading"><div><span class="step">06</span><h2>Adaptive chest volume</h2></div></div>
-        <p class="program-intro">Two completed upper-body sessions, each with three bench sets and three fly sets. Change the stimulus report for both and compare the next workout.</p>
+        <p class="program-intro">Fixed minute estimates. Two completed upper-body sessions, each with three bench sets and three fly sets. Change the stimulus report for both and compare the next workout.</p>
         <div class="actions">
           <label>Chest stimulus <select id="adapt-stimulus"><option value="low">Low</option><option value="moderate">Moderate</option><option value="">No feedback</option></select></label>
           <label>Host decision <select id="adapt-choice"><option value="accept">Accept</option><option value="reject">Reject</option></select></label>

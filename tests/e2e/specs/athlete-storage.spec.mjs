@@ -386,6 +386,26 @@ test("deletion and its recovery copy commit together across failure, retry and s
   page.once("dialog", dialog => dialog.accept());
   await coach(page).getByLabel("Restore backup").setInputFiles(path);
   await expect.poll(async () => (await stored(page))[0].entries).toEqual(deleted.entries);
+  await expect(action(page, "Undo last restore")).toBeVisible();
+  // A subsequent history import must leave the restore predecessor intact.
+  await page.goto("./#history");
+  await coach(page).getByText("Add previous session", { exact: true }).click();
+  await coach(page).getByLabel("Finished at", { exact: true }).fill("2024-01-02T12:30");
+  await coach(page).getByRole("combobox", { name: "Exercise to add", exact: true }).selectOption("squat");
+  await action(page, "Add exercise").click();
+  await coach(page).getByLabel("Reps", { exact: true }).fill("6");
+  await coach(page).getByLabel("Load (lb)", { exact: true }).fill("120");
+  page.once("dialog", dialog => dialog.accept());
+  await action(page, "Save previous session").click();
+  await expect.poll(async () => (await stored(page))[0].entries.some(e => e.historical)).toBe(true);
+  await page.goto("./#settings");
+  await expect(action(page, "Undo last history change")).toBeVisible();
+  page.once("dialog", dialog => dialog.accept());
+  await action(page, "Undo last restore").click();
+  await expect(coach(page)).not.toHaveAttribute("inert", "");
+  const [undone] = await stored(page);
+  expect(undone).toEqual({ ...original, revision: undone.revision, stamp: undone.stamp });
+  await expect(action(page, "Undo last history change")).toHaveCount(0);
 });
 
 test("restore rejects rechecksummed historical times and orphaned exercise durations", async ({ page }) => {
@@ -544,4 +564,152 @@ test("legacy inventory migrates on first switch and restores without dangling co
   await restore(migrated, true);
   await expect(gear).toHaveValue("full");
   expect((await stored(page))[0].collections).toEqual(migrated.collections);
+});
+
+test("restore and single-use undo preserve both committed versions on cancellation, quota and abort", async ({ page, context }) => {
+  await createPlan(page);
+  await page.goto("./#settings");
+  const download = page.waitForEvent("download");
+  await action(page, "Export backup").click();
+  const path = await (await download).path();
+  const restore = coach(page).getByLabel("Restore backup");
+  const undo = action(page, "Undo last restore");
+  async function perform(revert, cancel = false) {
+    page.once("dialog", dialog => cancel ? dialog.dismiss() : dialog.accept());
+    if (revert) await undo.click();
+    else await restore.setInputFiles(path);
+    await expect(coach(page)).not.toHaveAttribute("inert", "");
+  }
+  const snapshot = () => page.evaluate(async () => {
+    const read = request => new Promise(resolve => { request.onsuccess = () => resolve(request.result); });
+    const db = await read(indexedDB.open("caudex-journal-v1"));
+    const names = ["athletes", "integrity", "recovery"];
+    const tx = db.transaction(names);
+    const result = await Promise.all(names.map(name => read(tx.objectStore(name).getAll())));
+    db.close();
+    return result;
+  });
+  await page.goto("./#today");
+  await action(page, "Accept & start").click();
+  await action(page, "Pause").click();
+  await expect(action(page, "Resume workout")).toBeVisible();
+  await page.goto("./#settings");
+  await perform(false);
+  await expect(undo).toBeVisible();
+  const before = await snapshot();
+  for (const revert of [false, true]) {
+    await perform(revert, true);
+    expect(await snapshot()).toEqual(before);
+    for (const quota of [true, false]) {
+      await page.evaluate(quota => {
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (...args) {
+          if (this.name !== "athletes") return put.apply(this, args);
+          IDBObjectStore.prototype.put = put;
+          if (quota) throw new DOMException("Full", "QuotaExceededError");
+          const request = put.apply(this, args);
+          request.addEventListener("success", () => this.transaction.abort());
+          return request;
+        };
+      }, quota);
+      await perform(revert);
+      await expect(coach(page).getByRole("alert")).toContainText(quota ? "quota" : "not saved");
+      expect(await snapshot()).toEqual(before);
+      await page.reload();
+      await expect(undo).toBeVisible();
+    }
+  }
+  const stale = await context.newPage();
+  await stale.goto("./#settings");
+  await expect(action(stale, "Undo last restore")).toBeVisible();
+  await page.goto("./#today");
+  await action(page, "Accept & start").click();
+  await action(page, "Record set").click();
+  await expect(coach(page)).toContainText("1 set logged");
+  const [prior] = await stored(page);
+  await page.goto("./#settings");
+  await perform(false);
+  const second = await snapshot();
+  expect(second[2][0].athlete).toEqual(prior);
+  stale.once("dialog", dialog => dialog.accept());
+  await action(stale, "Undo last restore").click();
+  await expect(coach(stale).getByRole("alert")).toContainText("another tab");
+  expect(await snapshot()).toEqual(second);
+  await stale.close();
+  await page.goto("./#today");
+  await action(page, "Accept & start").click();
+  await action(page, "Pause").click();
+  await expect(action(page, "Resume workout")).toBeVisible();
+  await page.goto("./#settings");
+  await page.reload();
+  await perform(true);
+  const [result] = await stored(page);
+  expect(result).toEqual({ ...prior, stamp: result.stamp, revision: result.revision });
+  expect((await snapshot())[2]).toEqual([]);
+  await page.reload();
+  await expect(action(page, "Export backup")).toBeVisible();
+  await expect(undo).toHaveCount(0);
+  await page.goto("./#today");
+  await action(page, "Record set").click();
+  await expect(coach(page)).toContainText("2 sets logged");
+});
+
+test("corrupt recovery data cannot be offered as undo", async ({ page }) => {
+  await createPlan(page);
+  await page.goto("./#settings");
+  const download = page.waitForEvent("download");
+  await action(page, "Export backup").click();
+  page.once("dialog", dialog => dialog.accept());
+  await coach(page).getByLabel("Restore backup").setInputFiles(await (await download).path());
+  await expect(action(page, "Undo last restore")).toBeVisible();
+  const before = await stored(page);
+  await page.evaluate(async id => {
+    const request = indexedDB.open("caudex-journal-v1");
+    const db = await new Promise(resolve => { request.onsuccess = () => resolve(request.result); });
+    const tx = db.transaction("recovery", "readwrite");
+    tx.objectStore("recovery").put({ athlete: { id }, digest: "broken" }, id);
+    await new Promise(resolve => { tx.oncomplete = resolve; });
+    db.close();
+  }, before[0].id);
+  await page.reload();
+  await expect(coach(page)).toContainText("Recovery copy unavailable");
+  await expect(action(page, "Undo last restore")).toHaveCount(0);
+  expect(await stored(page)).toEqual(before);
+});
+
+test("restore selects its athlete and undo returns to the prior selection without reverting other athletes", async ({ page }) => {
+  await createPlan(page);
+  await page.goto("./#settings");
+  const download = page.waitForEvent("download");
+  await action(page, "Export backup").click();
+  const path = await (await download).path();
+  await page.goto("./#today");
+  await action(page, "Accept & start").click();
+  await action(page, "Pause").click();
+  await expect(action(page, "Resume workout")).toBeVisible();
+  await page.goto("./#settings");
+  const [prior] = await stored(page);
+  await coach(page).getByText("Add another athlete").click();
+  await coach(page).getByLabel("Name", { exact: true }).fill("Ren");
+  await action(page, "Track without a program").click();
+  const picker = coach(page).getByRole("combobox", { name: "Switch athlete" });
+  await expect(picker.locator("option")).toHaveCount(2);
+  const other = (await stored(page)).find(row => row.id !== prior.id);
+  await expect(picker).toHaveValue(other.id);
+  await page.goto("./#settings");
+  page.once("dialog", dialog => dialog.accept());
+  await coach(page).getByLabel("Restore backup").setInputFiles(path);
+  await expect(picker).toHaveValue(prior.id);
+  await page.reload();
+  await expect(picker).toHaveValue(prior.id);
+  page.once("dialog", dialog => dialog.accept());
+  await action(page, "Undo last restore").click();
+  await expect(picker).toHaveValue(other.id);
+  await page.reload();
+  await expect(picker).toHaveValue(other.id);
+  const rows = await stored(page);
+  expect(rows).toHaveLength(2);
+  expect(rows).toContainEqual(other);
+  const result = rows.find(row => row.id === prior.id);
+  expect(result).toEqual({ ...prior, stamp: result.stamp, revision: result.revision });
 });

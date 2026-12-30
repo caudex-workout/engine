@@ -171,6 +171,25 @@ let caudex;
 let planning;
 
 let runCount = 0;
+let priorPrescription;
+function invalidateRequest() {
+  elements["result-status"].textContent = "Run required";
+  elements["result-status"].className = "result-status";
+  elements["result-summary"].replaceChildren();
+  elements.output.textContent = "";
+  renderExplanations([]);
+  setActionStatus("Edited. Run to refresh the recommendation and session demo.");
+}
+function syncMethodology() {
+  let method;
+  try { method = JSON.parse(elements["request-editor"].value)?.methodology?.id; }
+  catch { /* The editor may contain incomplete JSON. */ }
+  elements.methodology.value = Object.keys(methodologyReferences).find(name => method === "caudex." + name) ?? "";
+}
+elements["request-editor"].addEventListener("input", () => {
+  syncMethodology();
+  invalidateRequest();
+});
 elements["run-request"].addEventListener("click", () => {
   runCount += 1;
   runRecommendation();
@@ -184,8 +203,10 @@ elements.methodology.addEventListener("change", () => {
     request.methodology = methodologyReferences[elements.methodology.value]();
     delete request.methodologyState;
     elements["request-editor"].value = formatJson(request);
+    invalidateRequest();
     setActionStatus("Methodology updated. Run to calculate a new result.");
   } catch (error) {
+    syncMethodology();
     setActionStatus(`Fix the request JSON before switching: ${error.message}`, true);
   }
 });
@@ -205,7 +226,7 @@ elements["download-fixture"].addEventListener("click", () => {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `caudex-${elements.methodology.value}-request.json`;
+  anchor.download = `caudex-${elements.methodology.value || "edited"}-request.json`;
   anchor.click();
   URL.revokeObjectURL(url);
   setActionStatus(`Downloaded ${anchor.download}.`);
@@ -437,36 +458,39 @@ function runRecommendation() {
       return;
     }
     renderRecommendation(result);
-    const warning = renderCompositionDemo();
+    const prescription = JSON.stringify(result.recommendation.exercises);
+    const unchanged = priorPrescription === prescription ? " Request exercises and targets unchanged since the last successful run." : "";
+    priorPrescription = prescription;
+    const warning = renderCompositionDemo(request, result);
     document.body.dataset.status = "passed";
-    setActionStatus(`${label} · Recommendation calculated locally.${warning ? " " + warning : ""}`, Boolean(warning));
+    setActionStatus(`${label} · Recommendation calculated locally.${unchanged}${warning ? " " + warning : ""}`, Boolean(warning));
   } catch (error) {
     renderFailure(error, label);
   }
 }
 
-function renderCompositionDemo() {
-  const edited = JSON.parse(elements["request-editor"].value);
+function renderCompositionDemo(edited, recommendation) {
   const today = edited.trainingContext ?? {};
-  const location = edited.athleteProfile?.locations?.find((item) => item.id === today.locationId);
-  const equipment = new Set(today.equipment?.override ?? location?.equipment?.map((item) => item.equipmentId) ?? []);
-  for (const id of today.equipment?.additions ?? []) equipment.add(id);
-  for (const id of today.equipment?.removals ?? []) equipment.delete(id);
-  const result = caudex.composeSession({
+  const equipment = recommendation.recommendation.resolvedTrainingContext?.availableEquipmentIds ?? [];
+  const compositionInput = {
     ...compositionRequest,
+    asOf: edited.asOf,
     constraints: {
       ...compositionRequest.constraints,
       availableMinutes: today.availableMinutes,
-      availableEquipmentIds: [...equipment],
+      hardMaximumMinutes: today.hardMaximumMinutes ?? compositionRequest.constraints.hardMaximumMinutes,
+      availableEquipmentIds: equipment,
       excludedExerciseIds: today.excludedExerciseIds,
-      maximumExercises: today.maxExercises,
+      requiredExerciseIds: today.requiredExerciseIds,
+      minimumExercises: today.minExercises,
+      maximumExercises: today.maxExercises ?? compositionRequest.constraints.maximumExercises,
     },
     preferences: today.preferences,
-  });
-  const recommendation = JSON.parse(elements.output.textContent);
+  };
+  const result = caudex.composeSession(compositionInput);
   const outcome = result.successful ?? result.constrained;
   if (!outcome) {
-    elements.output.textContent = formatJson({ ...recommendation, composition: result });
+    elements.output.textContent = formatJson({ ...recommendation, compositionInput, composition: result });
     return `Session composition returned ${Object.keys(result)[0]}.`;
   }
   const exercises = outcome.recommendation.exercises ?? [];
@@ -475,13 +499,13 @@ function renderCompositionDemo() {
     role: { movementPatterns: ["horizontal-push"] },
     catalog: compositionRequest.catalog,
     context: {
-      availableEquipmentIds: [...equipment],
+      availableEquipmentIds: equipment,
       excludedExerciseIds: today.excludedExerciseIds,
       alreadySelectedExerciseIds: exercises.slice(1).map((item) => item.exerciseId),
     },
     alternativeLimit: 3,
   }) : null;
-  elements.output.textContent = formatJson({ ...recommendation, composition: result, swaps });
+  elements.output.textContent = formatJson({ ...recommendation, compositionInput, composition: result, swaps });
   const alternativeCount = (outcome.plan.selectionMetadata ?? [])
     .reduce((count, slot) => count + (slot.alternatives?.length ?? 0), 0);
   const omitted = (outcome.plan.omittedReasons ?? [])
@@ -496,37 +520,39 @@ function renderCompositionDemo() {
       return;
     }
     exerciseNodes[0].textContent = displayName(choices[0].exerciseId);
+    swapButton.disabled = true;
     swapButton.textContent = `Applied ${displayName(choices[0].exerciseId)}`;
     elements.output.textContent = formatJson({
       ...recommendation,
+      compositionInput,
       composition: result,
       swaps,
       acceptedSwap: { fromExerciseId: exercises[0].exerciseId, toExerciseId: choices[0].exerciseId },
     });
-    setActionStatus(`Applied swap: ${displayName(choices[0].exerciseId)} · ${choices[0].reasons.join(", ")}`);
+    setActionStatus(`Preview only · original prescription and progression unchanged. Applied swap: ${displayName(choices[0].exerciseId)} · ${choices[0].reasons.join(", ")}`);
   });
   elements["result-summary"].append(
     document.createElement("hr"),
     element("p", `Session demo · ${Object.hasOwn(result, "constrained") ? "Constrained" : "Complete"} session · ${outcome.plan.estimatedDurationMinutes ?? "unknown"} min estimate`),
-    ...exerciseNodes,
+    ...exerciseNodes.flatMap((node, index) => [node, ...setRows(exercises[index])]),
     element("p", `${alternativeCount} viable slot alternatives · ${outcome.plan.decisionReasons?.length ?? 0} structured planning reasons`),
     element("p", `${swaps?.selected ? 1 + swaps.alternatives.length : 0} role-preserving primary swaps under today's equipment`),
     swapButton,
     ...omitted.map((reason) => element("p", `Omitted ${reason}`)),
-    metricList(exercises.flatMap((exercise) => exercise.sets.flatMap((set) => set.targetMetrics ?? []))),
+    element("p", "Swap previews a name only. Targets above belong to the original session. Run again to reset."),
   );
   renderExplanations([...(recommendation.explanations ?? []), ...(outcome.explanations ?? [])]);
 }
 
 function renderRecommendation(result) {
-  const exercise = result.recommendation?.exercises?.[0];
-  const metrics = exercise?.sets?.flatMap((set) => set.targetMetrics ?? []) ?? [];
+  const exercises = result.recommendation?.exercises ?? [];
   elements["result-status"].textContent = "Recommended";
   elements["result-status"].className = "result-status success";
   elements["result-summary"].replaceChildren(
     element("p", "Request recommendation"),
-    element("div", displayName(exercise?.exerciseId), "exercise-name"),
-    metricList(metrics),
+    ...exercises.flatMap(exercise => [
+      element("div", displayName(exercise.exerciseId), "exercise-name"), ...setRows(exercise),
+    ]),
   );
   renderExplanations(result.explanations ?? []);
 }
@@ -572,17 +598,14 @@ function renderFailure(error, label = "Playground") {
   document.body.dataset.status = "failed";
 }
 
-function metricList(metrics) {
-  const container = document.createElement("div");
-  container.className = "prescription";
-  for (const metric of metrics) {
-    container.append(element(
-      "span",
-      `${metric.code}: ${metric.value.amount} ${metric.value.unit}`,
-      "metric",
-    ));
-  }
-  return container;
+function setRows(exercise) {
+  return exercise.sets.map((set, index) => {
+    const row = element("div", `${exercise.exerciseId} · ${set.kind} ${index + 1}`, "prescription");
+    for (const metric of set.targetMetrics ?? []) {
+      row.append(element("span", `${metric.code}: ${metric.value.amount} ${metric.value.unit}`, "metric"));
+    }
+    return row;
+  });
 }
 
 function element(tagName, text, className) {
@@ -612,11 +635,23 @@ function formatJson(value) {
 }
 
 // Use the same two completed exposures as the direct and Node examples.
+let adaptiveGeneration = 0;
+for (const id of ["adapt-stimulus", "adapt-choice", "adapt-time"]) {
+  document.querySelector("#" + id).addEventListener("change", () => {
+    adaptiveGeneration++;
+    document.querySelector("#adapt-summary").textContent = "Inputs changed. Compose again to refresh.";
+    document.querySelector("#adapt-output").textContent = "";
+  });
+}
 document.querySelector("#adapt-run").addEventListener("click", async () => {
+  const generation = ++adaptiveGeneration;
   const summary = document.querySelector("#adapt-summary");
   const output = document.querySelector("#adapt-output");
+  summary.textContent = "Composing…";
+  output.textContent = "";
   try {
     const { evaluate, compose, workouts, prescribed } = await (await fetch(`./adaptive.json${buildQuery}`)).json();
+    if (generation !== adaptiveGeneration) return;
     const run = (operation, key) => {
       const { result } = caudex.adaptVolume({ version: 1, operation });
       if (!(key in result)) throw new Error(formatJson(result));
@@ -641,6 +676,7 @@ document.querySelector("#adapt-run").addEventListener("click", async () => {
     summary.textContent = `${displayName(proposal.decision)} · ${displayName(proposal.reason)} · ${work.original_sets} → ${work.actual_sets} fly sets · ${volumeSets(work.achieved_credit)} of ${volumeSets(work.requested_credit)} chest sets · ${displayName(work.binding)}`;
     output.textContent = formatJson({ inputs, proposal, accepted, session });
   } catch (error) {
+    if (generation !== adaptiveGeneration) return;
     summary.textContent = error.message;
     output.textContent = "";
   }

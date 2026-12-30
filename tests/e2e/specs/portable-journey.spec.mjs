@@ -54,9 +54,8 @@ test("move a paused program to a fresh offline device and progress from the comb
     const journal = async () => (await stored(page))[0];
     await expect.poll(async () => (await journal())?.workoutId).toBe(saved.workoutId);
     const restored = await journal();
-    for (const key of ["tracking", "config", "planning", "preview"]) {
-      expect(restored[key]).toEqual(saved[key]);
-    }
+    expect(restored).toEqual({ ...saved, revision: restored.revision, stamp: restored.stamp });
+    await expect(coach.getByRole("button", { name: "Undo last restore" })).toHaveCount(0);
     await page.locator('#tabs a[href="#today"]').click();
     await click(page, "Resume workout");
     await expect(coach).toContainText("1 set logged · 5 sets left");

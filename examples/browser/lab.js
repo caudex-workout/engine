@@ -222,7 +222,7 @@ function policyVersions(run) {
 export function mountLab(root, engine, request, examples) {
   root.innerHTML = `
     <h2>Programming laboratory</h2>
-    <p class="program-intro">Replay a public operation without changing the athlete. Edit any policy or input, then pin one result to compare another. For a detailed decision trace, choose adaptVolume and compare.</p>
+    <p class="program-intro">Selecting an operation or sample runs an independent fixture. Loading a recorded call or file only fills the editor. Pin a response, edit JSON and run again to compare. Changes in requests alone do not imply a different engine decision. For a detailed decision trace, choose adaptVolume and compare.</p>
     <details class="raw-result"><summary>Current athlete · accepted state, proposals and command history</summary>
       <pre id="lab-athlete"></pre>
       <div class="actions">
@@ -232,7 +232,7 @@ export function mountLab(root, engine, request, examples) {
     </details>
     <p class="actions">
       <label>Public operation <select id="lab-operation"></select></label>
-      <label hidden>Adaptive example <select id="lab-adaptive"></select></label>
+      <label hidden>Adaptive sample to restore <select id="lab-adaptive"></select></label>
       <button class="secondary" id="lab-reset">Restore sample</button>
     </p>
     <label class="editor-label" for="lab-input">JSON input · no arguments use null</label>
@@ -243,7 +243,7 @@ export function mountLab(root, engine, request, examples) {
       <button class="secondary" id="lab-clear">Clear baseline</button>
     </div>
     <p id="lab-status" class="action-status" role="status"></p>
-    <details class="raw-result" id="lab-diff" hidden open><summary>Changes from baseline · first 100 differences</summary><pre></pre></details>
+    <details class="raw-result" id="lab-diff" hidden open><summary>Changes from baseline · response first, then input · first 100 differences</summary><pre></pre></details>
     <details class="raw-result" id="lab-trace" hidden><summary>Decision trace and explanations</summary><pre></pre></details>
     <details class="raw-result" open><summary>Last response or error</summary><pre id="lab-output"></pre></details>
     <h3>Reproduction files</h3>
@@ -267,6 +267,7 @@ export function mountLab(root, engine, request, examples) {
     adaptive.add(new Option(name, name));
   }
   let last, lastText, baseline, athlete, sampleText, generation = 0;
+  let replayable = [];
   // Keep the manifest for the loaded page even if a deployment changes during a session.
   const build = asset("build").catch(() => null);
   function clearConsent() {
@@ -277,16 +278,28 @@ export function mountLab(root, engine, request, examples) {
   function renderDiff() {
     el("diff").hidden = !baseline || !last;
     el("clear").disabled = !baseline;
-    el("diff").querySelector("pre").textContent = baseline && last ? json(changes(baseline, last)) : "";
+    if (!baseline || !last) {
+      el("diff").querySelector("pre").textContent = "";
+      return;
+    }
+    const response = ({ output, error }) => ({ output, error });
+    const differences = changes(response(baseline), response(last));
+    el("status").textContent += differences.length ? " Response changed from baseline." : " Response unchanged from baseline.";
+    const request = ({ input, rawInput }) => ({ input, rawInput });
+    el("diff").querySelector("pre").textContent = json([...differences, ...changes(request(baseline), request(last))].slice(0, 100));
   }
   function run() {
     const operation = select.value;
     clearConsent();
+    el("pin").disabled = false;
     last = { operation };
     lastText = editor.value;
     try {
       const input = JSON.parse(editor.value);
       last.input = input;
+      if (["listCapabilities", "listMethodologies"].includes(operation) && input !== null) {
+        throw new Error("This operation takes no arguments. Enter null.");
+      }
       last.output = direct.includes(operation) ? engine[operation](input) : helpers[operation](input);
       el("status").textContent = `${operation} returned. Inspect the response for issues or rejected proposals.`;
     } catch (error) {
@@ -308,7 +321,12 @@ export function mountLab(root, engine, request, examples) {
     sampleText = undefined;
     clearConsent();
     el("status").textContent = "Input loaded. Run to update the response.";
+    clearResponse();
+  }
+  function clearResponse() {
     last = undefined;
+    el("pin").disabled = true;
+    el("trace").querySelector("pre").textContent = "";
     el("output").textContent = "";
     el("trace").hidden = true;
     renderDiff();
@@ -351,8 +369,10 @@ export function mountLab(root, engine, request, examples) {
 
   select.onchange = adaptive.onchange = el("reset").onclick = restore;
   editor.oninput = () => {
+    generation++;
     clearConsent();
-    el("status").textContent = "Edited. Run again before exporting.";
+    clearResponse();
+    el("status").textContent = "Edited. Run again before comparing or exporting.";
   };
   el("run").onclick = run;
   el("pin").onclick = () => {
@@ -361,21 +381,30 @@ export function mountLab(root, engine, request, examples) {
     renderDiff();
     el("status").textContent = "Baseline pinned. Edit the input and run again.";
   };
-  el("clear").onclick = () => { baseline = undefined; renderDiff(); };
+  el("clear").onclick = () => {
+    baseline = undefined;
+    renderDiff();
+    el("status").textContent = last
+      ? "Baseline cleared. Current response retained."
+      : "Baseline cleared. Run to update the response.";
+  };
+  let importGeneration = 0;
   el("file").onchange = async (event) => {
     const [file] = event.target.files;
     event.target.value = "";
     if (!file) return;
+    const token = generation;
+    const attempt = ++importGeneration;
     try {
       if (file.size > 16 * 1024 * 1024) throw new Error("Import limit is 16 MiB.");
       const record = JSON.parse(await file.text());
-      replay(record.run ?? record);
+      if (generation === token && importGeneration === attempt) replay(record.run ?? record);
     } catch (error) {
-      el("notice").textContent = error.message;
+      if (generation === token && importGeneration === attempt) el("notice").textContent = error.message;
     }
   };
   el("load").onclick = () => {
-    try { replay(athlete.log[calls.value]); }
+    try { replay(replayable[calls.value]); }
     catch (error) { el("notice").textContent = error.message; }
   };
   async function save(diagnostic) {
@@ -413,22 +442,29 @@ export function mountLab(root, engine, request, examples) {
   restore();
   return (snapshot) => {
     clearConsent();
-    // Derive advisory requests on the private inspector copy only.
+    if (athlete && athlete.id !== snapshot?.id) {
+      el("notice").textContent = "Inspector changed. The independent editor still contains the previous input. Load a call to replace it.";
+    }
+    // Derived reviews are replay choices, never part of the recorded log.
     athlete = snapshot;
+    let reviews = [];
     if (snapshot?.entries && snapshot.log) {
       try {
-        const reviews = plateauRequests(snapshot, engine).map(input => ({ operation: "reviewPlateaus", input }));
-        athlete = { ...snapshot, log: [...snapshot.log, ...reviews] };
+        reviews = plateauRequests(snapshot, engine).map(input => ({ operation: "reviewPlateaus", input }));
       } catch {
         el("notice").textContent = "Could not project this snapshot for plateau review.";
       }
     }
     el("athlete").textContent = json(snapshot ?? null);
     calls.replaceChildren();
-    (athlete?.log ?? []).forEach(({ operation }, index) => {
-      if (operations.includes(operation)) calls.add(new Option(`${index + 1}. ${operation}`, String(index)));
+    replayable = (athlete?.log ?? []).filter(record => operations.includes(record.operation));
+    const recordedCount = replayable.length;
+    replayable.push(...reviews);
+    replayable.forEach(({ operation }, index) => {
+      const prefix = index < recordedCount ? (index + 1) + "." : "Derived from current evidence ·";
+      calls.add(new Option(`${prefix} ${operation}`, String(index)));
     });
-    calls.selectedIndex = (snapshot?.log?.length || calls.length) - 1;
+    calls.selectedIndex = (recordedCount || calls.length) - 1;
     el("load").disabled = calls.length === 0;
   };
 }

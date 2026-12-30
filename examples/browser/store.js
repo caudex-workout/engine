@@ -49,7 +49,7 @@ export async function openStore(checkRuntime) {
 
   // A new stamp on every write also rejects stale tabs after deletion and
   // restoration of a backup containing the same numeric revision.
-  async function commit(id, expected, next, recoveryKind) {
+  async function commit(id, expected, next, recoveryKind, selectedId) {
     if (next && !Number.isSafeInteger(next.revision)) throw new Error("Revision limit reached. Changes not saved.");
     let digest;
     try {
@@ -70,12 +70,18 @@ export async function openStore(checkRuntime) {
               throw new Error(changed);
             }
             if (next) {
-              if (recoveryKind && current.result && !damaged.has(id)) {
-                // The key identifies the action without loading a second full journal on every render.
-                // Existing restore copies use the athlete ID alone.
-                const history = recoveryKind === "history";
-                recovery.delete(history ? id : [id, "history"]);
-                recovery.put({ athlete: current.result, digest: seal.result }, history ? [id, "history"] : id);
+              const historyKey = [id, "history"];
+              if (recoveryKind === "history") {
+                recovery.put({ athlete: current.result, digest: seal.result }, historyKey);
+              } else if (recoveryKind) {
+                // Keep history edits from consuming the independent pre-restore journal.
+                recovery.delete(historyKey);
+                if (recoveryKind !== "undoHistory") recovery.delete(id);
+                if (damaged.has(id)) {
+                  recovery.put(current.result, [id, "isolated"]);
+                } else if (recoveryKind === "restore" && current.result) {
+                  recovery.put({ athlete: current.result, digest: seal.result, selectedId }, id);
+                }
               }
               store.put(next);
               seals.put(digest, id);
@@ -84,6 +90,7 @@ export async function openStore(checkRuntime) {
               seals.delete(id);
               recovery.delete(id);
               recovery.delete([id, "history"]);
+              recovery.delete([id, "isolated"]);
             }
           } catch (error) {
             failure = error;
@@ -107,20 +114,51 @@ export async function openStore(checkRuntime) {
   const damaged = new Set();
   const validated = new Map();
   function remember(row, seal) {
-    known.set(row.id, { revision: row.revision, stamp: row.stamp, name: row.config?.name,
+    known.set(row.id, { revision: row.revision, stamp: row.stamp,
       seal, serialized: JSON.stringify(row) });
   }
 
-  async function replace(data, undo = false) {
+  function summary(row) {
+    const workout = workoutOf(row.tracking);
+    return (row.config.name || row.id) + " (" + row.id.slice(0, 8) + "), revision " + row.revision +
+      ", " + row.entries.length + " journal entries, " + (workout ? workout.status + " workout" : "no current workout") +
+      (row.pending ? ", pending review" : "");
+  }
+
+  async function replace(data, kind, selectedId) {
     const previous = known.get(data.id);
-    if (!confirm(previous
-      ? "Replace all local data for " + (previous.name || data.id) +
-        (undo ? " with the previous journal? This replaces all intervening edits and any current workout."
-          : " with this backup, including any current workout?")
-      : "Restore " + data.config.name + " as a local athlete?")) return;
+    const undo = kind !== "restore";
+    const current = previous && !damaged.has(data.id) ? JSON.parse(previous.serialized) : null;
+    if (current && !undo) {
+      // Ordinary saves can skip cold-start validation. Prove the copy can be
+      // reopened before promising undo, then compare the exact row in commit.
+      try {
+        validateAthlete(current);
+        checkRuntime(current);
+        check(previous.seal === await checksum(current));
+      } catch {
+        throw new Error("Cannot verify the current journal for undo. No data was replaced. Export it and reload.");
+      }
+    }
+    const warning = !previous ? "Add a separate athlete? There is no previous journal to undo."
+      : damaged.has(data.id) ? "Replace isolated record " + data.id + "? Its raw data will be kept for download only."
+      : "Replace " + summary(current) + "? " +
+        (undo ? "This consumes the undo copy and replaces all intervening edits, including any current workout."
+          : "This replaces the entire journal and earlier undo copies. You can undo this restore once.");
+    if (!confirm(warning + "\nIncoming data: " + summary(data) +
+        "\nOther athletes are unchanged. Cancel to export first.")) return;
     const revision = Number.isSafeInteger(previous?.revision) ? previous.revision + 1 : 1;
-    await commit(data.id, previous, { ...data, stamp: crypto.randomUUID(), revision }, "restore");
-    return data.id;
+    await commit(data.id, previous, { ...data, stamp: crypto.randomUUID(), revision }, kind, selectedId);
+    return undo && selectedId && known.has(selectedId) && !damaged.has(selectedId) ? selectedId : data.id;
+  }
+
+  async function recoveryCopy(id, history) {
+    const key = history ? [id, "history"] : id;
+    const copy = await read(db.transaction("recovery").objectStore("recovery").get(key));
+    check(copy?.athlete?.id === id && copy.digest === await checksum(copy.athlete));
+    validateAthlete(copy.athlete);
+    checkRuntime(copy.athlete);
+    return copy;
   }
 
   // Engine calls may span multiple promises. Stage their tracking changes
@@ -193,15 +231,17 @@ export async function openStore(checkRuntime) {
         valid.push(row);
         if (row.tracking) staged.set(row.id, row.tracking);
       }
-      this.backups = new Map(backups.map(key => [Array.isArray(key) ? key[0] : key, key]));
+      this.recoveryKeys = backups;
+      if (valid.length) protectJournal();
       return valid;
     },
-    async undo(id) {
-      const copy = await read(db.transaction("recovery").objectStore("recovery").get(this.backups.get(id)));
-      check(copy?.athlete.id === id && copy.digest === await checksum(copy.athlete));
-      validateAthlete(copy.athlete);
-      checkRuntime(copy.athlete);
-      return replace(copy.athlete, true);
+    recoveryCopy,
+    async undo(id, history) {
+      const copy = await recoveryCopy(id, history);
+      return replace(copy.athlete, history ? "undoHistory" : "undoRestore", copy.selectedId);
+    },
+    async isolated(id) {
+      return read(db.transaction("recovery").objectStore("recovery").get([id, "isolated"]));
     },
     async export(id) {
       const row = await read(db.transaction("athletes").objectStore("athletes").get(id));
@@ -223,13 +263,13 @@ export async function openStore(checkRuntime) {
       athlete.stamp = next.stamp;
       if (!athlete.workoutId) staged.delete(athlete.id);
     },
-    async restore(file) {
+    async restore(file, selectedId) {
       let data;
       try {
         data = await decodeBackup(file);
         checkRuntime(data);
       } catch { throw new Error("Invalid or incompatible Caudex backup. No data was replaced."); }
-      return replace(data);
+      return replace(data, "restore", selectedId);
     },
     remove: athlete => commit(athlete.id, athlete, null),
   };
@@ -307,6 +347,7 @@ function checkRotation(rotation, customIds, programs) {
   check([1, 2].includes(selection.version) && selection.version === before.definition.version && typeof selection.equipment === "string" &&
     typeof selection.id === "string" && selection.id === before.definition.id.bytes &&
     before.instance_id.bytes && before.instance_id.bytes === next.instance_id.bytes &&
+    next.definition.id.bytes === selection.id && next.definition.version === selection.version &&
     before.definition.fingerprint === next.definition.fingerprint &&
     Number.isSafeInteger(before.revision) && before.revision >= 0 && next.revision === before.revision + 1 &&
     Number.isInteger(rotation.minutes) && rotation.minutes >= 1 && rotation.minutes <= 240 &&
@@ -331,8 +372,19 @@ function checkRotation(rotation, customIds, programs) {
         : !lift.programming && JSON.stringify(lift.sets) === JSON.stringify(original.sets)));
     }
   }
-  check(members.length === prescription.exercises.length && members.every((m, i) =>
-    m.membershipId && m.exerciseId === prescription.exercises[i].exerciseId));
+  const memberships = new Set();
+  const setIds = new Set();
+  check(Array.isArray(members) && members.length === prescription.exercises.length);
+  for (const [i, member] of members.entries()) {
+    const lift = prescription.exercises[i];
+    check(typeof member.membershipId === "string" && member.membershipId && !memberships.has(member.membershipId) &&
+      member.exerciseId === lift.exerciseId && Array.isArray(member.sets) && member.sets.length === lift.sets.length);
+    memberships.add(member.membershipId);
+    for (const { setId } of member.sets) {
+      check(typeof setId === "string" && setId && !setIds.has(setId));
+      setIds.add(setId);
+    }
+  }
   if (accepted) check(decision === "advance" && evaluation?.ok && evaluation.progressionStateProposals.length);
   for (const { stateId, state } of evaluation?.progressionStateProposals ?? []) {
     check(prescription.exercises.some(e => e.programming?.stateId === stateId &&
@@ -359,13 +411,24 @@ function checkTiming(workout, record) {
   const source = value => value === "manual" || value === "measured";
   for (const value of Object.values(record?.durationSources ?? {})) check(source(value));
   const draft = record?.draft;
-  if (draft?.effortStartedAt != null) {
-    check(workout?.status === "active" && Number.isSafeInteger(draft.effortStartedAt) &&
-      Array.isArray(draft.values) && workout.exercises.some(exercise =>
-        exercise.sets.some(set => set.id === draft.setId && set.status === "open")));
+  if (!draft && record?.setDrafts === undefined) return;
+  const sets = new Map(workout.exercises.flatMap(exercise => exercise.sets.map(set => [set.id, set.status])));
+  function checkDraft(saved, id) {
+    check(saved.setId === id && sets.has(id) && sets.get(id) !== "skipped" &&
+      Array.isArray(saved.values) && saved.values.every(value => typeof value === "string") &&
+      (saved.durationSource === undefined || source(saved.durationSource)) &&
+      (saved.prefill === undefined || Array.isArray(saved.prefill)));
   }
-  for (const saved of Object.values(record?.setDrafts ?? {})) {
-    check(saved.effortStartedAt == null && Array.isArray(saved.values));
+  if (draft) {
+    checkDraft(draft, draft.setId);
+    if (draft.effortStartedAt != null) {
+      check(workout.status === "active" && sets.get(draft.setId) === "open" &&
+        Number.isSafeInteger(draft.effortStartedAt));
+    }
+  }
+  for (const [id, saved] of Object.entries(record.setDrafts ?? {})) {
+    check(id !== draft?.setId && saved.effortStartedAt == null);
+    checkDraft(saved, id);
   }
 }
 
@@ -501,6 +564,8 @@ function validateAthlete(athlete) {
   }
   // Never replay proposals into the journal. Verify the supplied accepted
   // state against the same decision history used by corrections.
+  const volume = entries.findLast(entry => entry.cycle === athlete.cycle && entry.volumeDecision);
+  check(JSON.stringify(athlete.volume) === JSON.stringify(volume?.volumeDecision.accepted));
   const accepted = acceptedLoads(entries);
   check(Object.keys(lanes).length === accepted.size);
   for (const [key, state] of accepted) {
@@ -558,8 +623,11 @@ function validateAthlete(athlete) {
     check(tracking.snapshot.workouts.length === 1 && typeof workoutId === "string" && !pending &&
       !ids.has(workoutId) && tracking.hostScopeKey === id && tracking.workoutId === workoutId &&
       workout.scope.hostScopeKey === id && (workout.scope.athleteId ?? id) === id && Number.isSafeInteger(workout.revision) && workout.revision >= 0);
-    check(["active", "paused", "completed", "abandoned"].includes(workout.status));
-    check(Array.isArray(athlete.training?.extras ?? []) && Number.isFinite(athlete.training?.restUntil ?? 0));
+    check(["active", "paused", "completed", "abandoned"].includes(workout.status) &&
+      Number.isFinite(Date.parse(workout.startedAt)));
+    const { extras = [], restUntil = 0, autoRest = 0 } = athlete.training ?? {};
+    check(Array.isArray(extras) && Number.isSafeInteger(restUntil) &&
+      Number.isInteger(autoRest) && autoRest >= 0 && autoRest <= 1800);
     checkTiming(workout, athlete.training);
     checkIndependentTargets(athlete.training);
     checkExercises(workout.exercises, true);
@@ -568,29 +636,29 @@ function validateAthlete(athlete) {
       checkRotation(athlete.training.rotation, customIds, programs);
       check(!preview && !athlete.training.rotation.decision);
     }
-  } else check(!tracking);
+  } else check(!tracking && !athlete.training);
   return athlete;
 }
 
 export function dataControls(parent, store, athlete, run, render) {
   const section = document.createElement("section");
   parent.append(section);
-  function element(tag, text) {
+  function element(tag, text, container = section) {
     const node = document.createElement(tag);
     node.textContent = text;
-    section.append(node);
+    container.append(node);
     return node;
   }
-  function action(label, callback, style = "secondary") {
-    const button = element("button", label);
+  function action(label, callback, style = "secondary", container = section) {
+    const button = element("button", label, container);
     button.type = "button";
     button.className = style;
     button.onclick = () => run(callback);
   }
   element("h3", "Local data");
   element("p", "This browser holds your records. Clearing site data or storage eviction can erase them. Keep a private backup of each athlete.");
-  async function download(id, isolated = false) {
-    const saved = await store.export(id);
+  async function download(id, isolated = false, archived = false) {
+    const saved = archived ? await store.isolated(id) : await store.export(id);
     const backup = isolated ? { format: "caudex-isolated-record", version: 1, athlete: saved }
       : { format: "caudex-training", version: 2, athlete: saved, sha256: await checksum(saved) };
     const blob = new Blob([JSON.stringify(backup)], { type: "application/json" });
@@ -605,18 +673,28 @@ export function dataControls(parent, store, athlete, run, render) {
   for (const key of store.damaged) {
     element("p", "Save a private copy for troubleshooting before replacing isolated data. This copy cannot be restored as a backup.");
     action("Download isolated record · " + key, () => download(key, true));
-    if (store.backups.has(key)) action("Recover previous journal · " + key, async () => {
-      const id = await store.undo(key);
-      if (id) await render(id);
-    });
   }
-  if (athlete && store.backups.has(athlete.id)) {
-    const history = Array.isArray(store.backups.get(athlete.id));
-    action(history ? "Undo last history change" : "Undo last restore", async () => {
-      const id = await store.undo(athlete.id);
-      if (id) await render(id);
-    });
+  for (const key of store.recoveryKeys) {
+    const [id, kind] = Array.isArray(key) ? key : [key, "restore"];
+    if (id !== athlete?.id && !store.damaged.has(id)) continue;
+    if (kind === "isolated") {
+      action("Download displaced isolated record · " + id, () => download(id, true, true));
+      continue;
+    }
+    const history = kind === "history";
+    if (!history && kind !== "restore") continue;
+    const controls = element("div", "Checking recovery copy…");
+    store.recoveryCopy(id, history).then(copy => {
+      controls.textContent = "Previous journal for " + copy.athlete.config.name + ", revision " + copy.athlete.revision +
+        ". Undo replaces every later edit and current workout. Export first to keep them.";
+      const title = history ? "Undo last history change" : "Undo last restore";
+      action(store.damaged.has(id) ? title + " · " + id : title, async () => {
+        const selected = await store.undo(id, history);
+        if (selected) await render(selected);
+      }, "secondary", controls);
+    }, () => { controls.textContent = "Recovery copy unavailable or incompatible. Use an exported backup."; });
   }
+  element("p", "Backups contain one athlete. Matching IDs replace the whole journal. Undo survives reopening until used, another restore for that athlete, deletion or loss of site data.");
   const label = element("label", "Restore backup");
   const file = document.createElement("input");
   file.type = "file";
@@ -626,21 +704,76 @@ export function dataControls(parent, store, athlete, run, render) {
     const selected = file.files[0];
     file.value = "";
     if (!selected) return;
-    const id = await store.restore(selected);
+    const id = await store.restore(selected, athlete?.id);
     if (id) await render(id);
   });
-  if (navigator.storage?.persist) {
-    const status = element("p", "");
-    status.role = "status";
-    action("Request persistent storage", async () => {
-      status.textContent = await navigator.storage.persist()
-        ? "Persistent storage granted. Keep backups in case you clear site data."
-        : "Persistent storage unavailable. Export backups regularly.";
-    });
-  }
+  storageControls(element);
   if (athlete) action("Delete athlete", async () => {
     if (!confirm("Delete " + athlete.config.name + " (" + athlete.id.slice(0, 8) + ")? This permanently removes their workouts, including any active workout, history, programs, equipment, settings and recovery copies from this device. Exported files and other athletes are unaffected. This cannot be undone.")) return;
     await store.remove(athlete);
     await render(null);
   }, "destructive");
+}
+
+const protectionKey = "caudex-eviction-requested";
+let pendingProtection;
+let attempted = false;
+let requestFailed = false;
+
+async function requestProtection(manual) {
+  if (!manual) {
+    // Without a durable attempt marker leave the decision to a user gesture.
+    try {
+      if (localStorage.getItem(protectionKey) || await navigator.storage.persisted()) return;
+      if (localStorage.getItem(protectionKey)) return;
+    } catch { return; }
+  }
+  try { localStorage.setItem(protectionKey, "1"); } catch { if (!manual) return; }
+  try {
+    const granted = await navigator.storage.persist();
+    requestFailed = false;
+    return granted;
+  } catch {
+    requestFailed = true;
+  }
+}
+
+function protectJournal(manual = false) {
+  if (pendingProtection) return pendingProtection;
+  if (!manual && (attempted || !navigator.storage?.persist || !navigator.storage.persisted)) return;
+  attempted = true;
+  // A permission prompt must never delay loading or saving a workout.
+  pendingProtection = requestProtection(manual).finally(() => { pendingProtection = undefined; });
+  return pendingProtection;
+}
+
+function storageControls(element) {
+  element("p", "Eviction protection reduces the risk of losing records when space runs low. It cannot prevent clearing site data or replace a backup.");
+  const status = element("p", "Checking eviction protection…");
+  status.role = "status";
+  const retry = element("button", "Ask browser for eviction protection");
+  retry.type = "button";
+  retry.className = "secondary";
+  retry.hidden = true;
+  async function refresh(manual) {
+    retry.hidden = true;
+    const storage = navigator.storage;
+    if (!storage?.persisted && !storage?.persist) {
+      status.textContent = "Eviction protection unavailable in this browser.";
+      return;
+    }
+    status.textContent = manual || pendingProtection ? "Waiting for browser decision…" : "Checking eviction protection…";
+    let granted;
+    try {
+      granted = await (manual ? protectJournal(true) : pendingProtection);
+      if (storage.persisted) granted = await storage.persisted();
+    } catch { /* Preserve a direct grant if the status query failed. */ }
+    status.textContent = granted ? "Eviction protection granted."
+      : requestFailed ? "Eviction protection request failed. Check browser settings and try again."
+      : granted === false ? "Eviction protection not granted. The browser may remove records when space runs low."
+      : "Eviction protection status unknown.";
+    retry.hidden = !!granted || !storage.persist;
+  }
+  retry.onclick = () => refresh(true);
+  void refresh(false);
 }

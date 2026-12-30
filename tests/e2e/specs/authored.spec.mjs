@@ -269,6 +269,7 @@ test("a restored rotation replays the same visit after its source template is de
     page.once("dialog", dialog => dialog.accept());
     await click("Delete template");
     await page.goto("./#settings");
+    const saved = await athlete();
     const backup = info.outputPath("program.json");
     const download = page.waitForEvent("download");
     await click("Export backup");
@@ -277,12 +278,22 @@ test("a restored rotation replays the same visit after its source template is de
     await expect(coach.getByText(/source deleted/)).toBeVisible();
     await start("10");
     await finish("Complete scheduled visit");
-    const original = (await athlete()).entries[1].rotation;
+    const displaced = await athlete();
+    const original = displaced.entries[1].rotation;
     await page.goto("./#settings");
     page.once("dialog", dialog => dialog.accept());
     await coach.getByLabel("Restore backup").setInputFiles(backup);
     await expect.poll(async () => (await athlete()).entries.length).toBe(1);
+    const restored = await athlete();
+    expect(restored).toEqual({ ...saved, stamp: restored.stamp, revision: restored.revision });
     await page.reload();
+    page.once("dialog", dialog => dialog.accept());
+    await click("Undo last restore");
+    const undone = await athlete();
+    expect(undone).toEqual({ ...displaced, stamp: undone.stamp, revision: undone.revision });
+    page.once("dialog", dialog => dialog.accept());
+    await coach.getByLabel("Restore backup").setInputFiles(backup);
+    await expect.poll(async () => (await athlete()).entries.length).toBe(1);
     await page.goto("./#program");
     await start("10");
     const replay = (await athlete()).training.rotation;
@@ -301,7 +312,14 @@ test("restore rejects mismatched program pins, modes, lanes and cursors before r
     await page.goto("./#settings");
     const original = await athlete();
     for (const damage of [
+      row => { row.templates[0].exercises[0].exerciseId = "missing-lift"; },
       row => { row.authoredPrograms[0].roles[0].template.revision++; },
+      row => {
+        row.templates[0].exercises[0].sets[0].targetMetrics[0].value.amount = "12";
+        row.authoredPrograms[0].roles[0].template = structuredClone(row.templates[0]);
+      },
+      row => { row.entries[0].rotation.members[0].sets = []; },
+      row => { row.entries[0].rotation.next.definition.id.bytes = "wrong-program"; },
       row => { row.authoredPrograms[0].roles[1].modes[0] = "unknown"; },
       row => { row.entries[0].rotation.next.session_cursor = 100; },
       row => { row.authoredPrograms[0].roles[0].modes[0] = "fixed"; },

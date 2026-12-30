@@ -471,7 +471,7 @@ Updates check both revision and write stamp. If another window changed the
 athlete, reload to review its work before entering more data. There is no
 automatic merge between windows or devices.
 
-Journal schema 3 adds integrity checks and a local recovery copy. Close
+Journal schema 3 supports integrity checks and local recovery copies. Close
 older tabs if an upgrade is blocked. Existing profiles (including old
 playground samples) are checked with the installed engine before use.
 Referenced workouts from the original split database are copied without
@@ -490,18 +490,39 @@ This raw copy cannot be imported as a verified backup.
    checksum, references, workout history and runtime compatibility before
    confirmation. The limit is 128 MiB per file. Files are unencrypted.
    Checksums detect accidental damage. Only load files you trust.
-3. Confirm the athlete and check Today and History. A matching athlete ID
-   replaces that entire journal, including active work. Different IDs stay
-   separate. **Undo last restore** swaps back the previous healthy journal,
-   replacing any intervening edits. Export those edits first. Only one
-   previous copy per athlete is retained. **Delete athlete** permanently
-   removes the current journal and its recovery copy after confirmation.
+3. Check both journal summaries before confirming. A new ID adds a
+   separate athlete without an undo copy. A matching ID replaces the whole
+   journal, including a running workout or pending review. The restored
+   athlete becomes selected. No records are merged. Cancel and export the
+   affected athlete first if you need a permanent copy.
+4. **Undo last restore** returns that athlete to the last committed state
+   immediately before replacement, including active work. It replaces all
+   subsequent edits to that athlete. Export them first. Undo returns to
+   the previously selected athlete if still available. Other journals stay
+   untouched. Check Today and History after either action.
 
-Browser and installed-app storage may be separate. Quotas, private browsing,
-eviction or clearing site data can remove the journal, recovery copies and
-cached app. **Request persistent storage** can reduce eviction risk. It
-cannot guarantee retention. There is no cloud copy. To erase legacy and
-sandbox copies too, clear site data after backing up all other athletes.
+One verified restore copy per athlete survives closing the app. A later
+successful replacement supersedes it. History edits have their own undo
+copy. Restoring or undoing a restore clears history undo for that athlete.
+Undo is single-use. Deleting the athlete or clearing site data removes
+recovery too. An isolated predecessor is retained as a raw troubleshooting
+download only. A failed validation, stale write, storage quota failure or
+transaction abort leaves committed data and recovery unchanged.
+
+### Browser eviction protection
+
+After loading a valid journal, Caudex checks the browser's protection
+status and can ask once automatically. The browser decides whether to
+grant it. Settings checks again when opened and offers **Ask browser for
+eviction protection** when available and unconfirmed. Ordinary journal
+saves still use IndexedDB if protection is unavailable or denied.
+
+Protection reduces the risk of automatic eviction under storage pressure.
+It cannot increase free space, guarantee retention or prevent deliberate
+clearing. Private browsing and separate browser or installed-app profiles
+can have different lifetimes and storage. Keep exported backups outside
+the browser. There is no cloud copy. Clearing site data removes the cached
+app and can also erase sandbox and legacy journals.
 
 ## Developer playground and sandbox journal
 
@@ -551,7 +572,10 @@ this device's records. There is no account, server backup or synchronization.
 ## Programming laboratory
 
 Select a public operation to load and run its example. Pin a baseline, edit
-the JSON and run again to see the first 100 differences. For counterfactuals,
+the JSON and run again to see up to 100 differences. Response and error
+changes appear before input differences. The status distinguishes an unchanged
+response from an unrun edit. Editing clears the result, trace and comparison
+until the next run. The pinned baseline survives edits. For counterfactuals,
 select `adaptVolume` and `compare`. Expand the athlete inspector to load a
 recent call into the editor. Running a replay does not commit its result.
 Importing a replay fixture or diagnostic uses the saved response as a baseline.
@@ -580,9 +604,13 @@ startup fails, use **Reload playground** beneath the button to retry.
 The editor runs once on load. **Run recommendation** recalculates the request
 and shows a run number beneath the button, even when the result is unchanged.
 The request recommendation appears first. The separate session demo below
-uses its own exercise slots and applies the edited training context.
+uses its own catalog, slots, methods and duration estimates. It receives the
+request date, resolved equipment, session time and exercise bounds, required
+and excluded IDs and session preferences. Inspect `compositionInput` for
+the exact projection. Edits clear both panels until Run. Copy and Download
+always use the current editor.
 
-Both selectors execute their first-party methodology in the packaged runtime.
+Both methodology presets execute in the packaged runtime.
 The session composer uses the same public `caudex.composeSession` operation as
 other consumers: changing its temporary equipment or time constraints changes
 the composed plan while leaving the intent snapshot untouched. Its output can
@@ -592,7 +620,9 @@ host accepts it.
 The result panel also calls the public `caudex.findSubstitutes()` operation for
 the composed primary exercise. Ranked swaps and their reason codes come from
 the engine, while today's temporary equipment and exclusions change the viable
-choices without embedding equivalence rules in the browser.
+choices without embedding equivalence rules in the browser. Swapping records
+a local `acceptedSwap` preview only. The original engine prescription and
+state remain intact. Running again resets the preview.
 
 The Muscle-volume state panel is another thin public-API consumer. It calls
 `caudex.calculateVolume()` for an explicit interval and renders prescribed,

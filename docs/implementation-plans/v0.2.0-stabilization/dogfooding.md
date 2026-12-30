@@ -14,8 +14,8 @@ W10 verified locally on 2026-12-29.
 W11 verified locally on 2026-12-29.
 W12 verified locally on 2026-12-30.
 W13 verified locally on 2026-12-30.
-Next is W14, developer tools, persistence, and backup integrity.**
-W14–W15 remain open.
+W14 verified locally on 2026-12-30.**
+Next is W15, integrated regression and release qualification.
 Preserve the original probes below for W15.
 
 Use this sequence for dogfooding. Reuse the [stabilization roadmap](roadmap.md)
@@ -961,43 +961,93 @@ distinction between workout time, decision time and a planning budget.
 
 ### W14 — Developer tools, persistence, and backup integrity
 
-Use [roadmap §3](roadmap.md#3-harden-data-portability-and-recovery).
-`store.js` owns browser durability. W03 brought forward backup v2 validation and legacy restore.
-Repeat recovery checks before W09 destructive operations and against all new data.
+**DF44 · resolved.** IndexedDB saves never requested persistence. The
+old button called `persist()` and discarded the result on navigation.
+[store.js](../../../examples/browser/store.js) now checks `persisted()`
+after loading a valid personal journal, including creation, import and
+existing installations. An unprotected origin can request once in the
+background. A shared in-flight promise and localStorage attempt marker
+suppress repeats. Without readable status or a writable marker the app
+avoids an automatic prompt. Settings queries current status again and
+offers a user gesture where supported. Saving does not wait for permission.
 
-- **DF44 · unexplained permission.** dataControls offers persist() when
-  available, reports the boolean transiently and never checks persisted().
-  Ordinary IndexedDB writes do not establish an eviction-protection grant.
-  Clearing site data can still remove it. → Explain scope and export need,
-  show current status on revisit. Mock unsupported, granted, denied and
-  rejected requests in `athlete-storage` alongside offline restart tests.
-- **DF45 · broad failure unconfirmed.** `app.js` runRecommendation submits
-  editor JSON to recommendSession on Run. Method changes clear method state.
-  renderRecommendation emphasizes the first exercise. Composition projects
-  context, equipment and preferences into fixed slots. Swap changes local
-  acceptedSwap and display. Volume demo uses a fixed sample. Program demo
-  has separate in-memory state. `lab.js` mountLab retains prior output until
-  Run. Diffs include inputs, so a changed diff alone proves little.
-  `programming` exercises adaptation with low stimulus, acceptance and
-  45 minutes yielding four fly sets versus three on rejection or at 32
-  minutes with a time limit. → Label independent demos and stale results.
-  For each control compare request and consequential output or explain an
-  invariant. Include non-first lifts, swap scope, budget boundaries, import
-  then rerun, error recovery and no personal journal mutation (`journal`,
-  `lifecycle`, `programming`). Capture exact input/build for residual reports.
-- **DF46 · legitimate replacement with loss risk.** decodeBackup checks v1
-  size (128 MiB), checksum and structure. Restore validates runtime data.
-  replace/commit guards identity, revision and integrity in a strict IndexedDB
-  transaction across athletes, integrity and recovery. A healthy same-ID
-  predecessor including active work occupies one recovery slot. New IDs have
-  no predecessor. Damaged data is isolated. Undo validates and replaces the
-  entire athlete, displacing intervening edits. A healthy displaced copy
-  becomes the next recovery candidate, so repeated undo can toggle versions.
-  Deleting the athlete clears recovery. → Preview which version and edits
-  will be displaced, offer export and confirm. Extend `athlete-storage`
-  restart/undo, damage and stale-tab cases with fresh import, cancellation,
-  repeated undo after edits, corrupt recovery, quota and transaction abort
-  during both operations. Failures must preserve both committed copies.
+The browser decides. A grant reduces automatic eviction under storage
+pressure. It provides neither extra capacity nor recovery from clearing
+site data, profile or device loss. Keep private exports elsewhere.
+`eviction.spec.mjs` mocks unsupported, already granted, grant, denial,
+request failure and status failure, including reload, retry and journal
+equality. These tests verify app behavior, not a particular browser policy.
+
+**DF45 · resolved.** The [control-by-control audit](../../../examples/browser/coverage.md#developer-inspection-audit)
+records the inputs, refresh triggers, outputs and limits of the sandbox,
+inspector, public operations, diagnostics and examples. The broad engine
+failure was not reproduced. We found retained responses after edits,
+input-only differences that looked like changed decisions, first-lift
+emphasis, partial constraint projection and independent examples that
+appeared connected. The audit exercised 37 operations and ten adaptive
+samples against the packaged browser engine.
+
+- `app.js` and `index.html` clear edited results, show sets per exercise,
+  expose the composition request using resolved equipment and label the
+  fixed volume fixture, separate program cursor and host-only swap.
+  The original prescription remains visible. No swap advances progression.
+- `lab.js` disables pinning and clears stale output and traces after
+  edits or imports. Rerun to compare the engine response before request differences.
+  Recorded calls and personal backup inspection stay separate from writes.
+  See the inspector for custom catalog facts, collection references,
+  original and corrected history, timers, authored pins and program receipts.
+  The sandbox uses its own scenarios and never edits that personal copy.
+- `developer`, `lifecycle`, `journal`, `adversarial` and `programming` cover
+  stale and invalid inputs, imported reruns, method state, consent,
+  third-lift exclusion with unchanged primary work, three versus four
+  exercises at 39/40 minutes, unchanged credit after renaming, and four
+  versus three fly sets on acceptance, rejection or time pressure.
+
+**DF46 · resolved.** The original restore already saved a same-ID
+predecessor, but undo could toggle and history edits could take its slot.
+The [recovery guide](../../../examples/browser/README.md#move-or-restore-an-athlete)
+defines the current per-athlete contract under [roadmap §3](roadmap.md#3-harden-data-portability-and-recovery).
+The unencrypted v2 JSON contains the entire committed athlete. v1 remains
+readable. Neither format merges records or includes other athletes,
+browser permissions, sandbox databases or recovery copies. A new ID adds
+and selects a journal without undo. A matching ID previews both versions,
+including active work and pending review, before replacement. Cancel to
+export first. Damaged predecessors are retained for isolated download only.
+
+A strict IndexedDB transaction checks exact contents, stamp, revision and
+seal before committing the new journal, digest and recovery changes.
+Undo validates the copy before display and again on use. It restores the
+immediately preceding journal with fresh concurrency metadata and consumes
+the copy, discarding subsequent edits. A later successful restore replaces
+that slot. History edits have a separate slot cleared on restore or restore
+undo. Recovery survives closing and reopening until consumed, superseded,
+deleted with the athlete or lost with site data. Selection returns to the
+prior athlete if available. Last selection remains a best-effort browser
+preference written after commit. An interrupted selection update cannot
+partially replace a workout.
+
+`athlete-storage`, `backup-integrity`, `portable-journey`, `authored`,
+`library`, `equipment` and `training` exercise split-database migration,
+legacy inventory and exercise facts, complete journal comparisons except
+fresh stamp and revision, paused and running work, draft and timer links,
+program fingerprints, template pins, corrected evidence, accepted lanes
+and volume, replay and subsequent progression. Recomputed checksums do
+not excuse broken references. Cancellation, stale tabs, quota, transaction
+abort and unusable recovery data are covered separately. Failures leave
+both committed versions intact.
+
+**Local verification, 2026-12-30.** `zig build check --summary failures`
+passed. The final `node tests/e2e/run.mjs local --reuse --workers=4`
+passed all 148 Chromium cases on the freshly verified package. The first
+WebKit run exposed a test double that failed to override browser storage
+methods. Substituting the storage object gave 28/28 on desktop Chromium
+and mobile WebKit with the same assertions. The working tree at
+`18b0de0` produced npm tarball SHA-256
+`1e6c184733dc901c95750a006f248917b0c64731884f10044d5fb84f015ab784`.
+This is local development evidence, not release qualification.
+
+**W15 handoff.** Repeat on the candidate with physical browser permission
+and eviction behavior, offline restart and the full cross-browser matrix.
 
 ### W15 — Integrated regression and release qualification
 

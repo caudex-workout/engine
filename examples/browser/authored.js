@@ -14,6 +14,17 @@ export const laneId = (role, slot) => "role-" + role + "-lift-" + slot;
 
 export function validPrograms(athlete) {
   const ids = new Set();
+  // Deleted and superseded sources are allowed. The same pinned revision
+  // must describe the same template everywhere it is still referenced.
+  const revisions = new Map();
+  function consistent(template) {
+    const key = JSON.stringify([template.id, template.revision]);
+    const value = JSON.stringify(template);
+    if (revisions.has(key)) return revisions.get(key) === value;
+    revisions.set(key, value);
+    return true;
+  }
+  for (const template of athlete.templates ?? []) consistent(template);
   return athlete.authoredPrograms === undefined || (Array.isArray(athlete.authoredPrograms) &&
     athlete.authoredPrograms.every(({ id, name, roles }) => {
       if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id) || ids.has(id) ||
@@ -21,7 +32,8 @@ export function validPrograms(athlete) {
           !Array.isArray(roles) || !roles.length || roles.length > maxRoles) return false;
       ids.add(id);
       return roles.every(({ template, modes }) => {
-        if (!validateTemplates({ customExercises: athlete.customExercises, templates: [template] })) return false;
+        if (!validateTemplates({ customExercises: athlete.customExercises, templates: [template] }) ||
+            !consistent(template)) return false;
         const lifts = template.exercises;
         return lifts.length && lifts.length <= maxExercises && Array.isArray(modes) && modes.length === lifts.length &&
           new Set(lifts.map(e => e.exerciseId)).size === lifts.length &&

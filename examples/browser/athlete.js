@@ -161,7 +161,22 @@ export async function mountAthlete(root, inspect, methods) {
   const engine = await createCaudex({ persistence, clock, wasmUrl: `../wasm/caudex.wasm${new URL(import.meta.url).search}` });
   function checkRuntime(data) {
     // Probe the installed engine without committing any transition or regenerating the plan.
-    for (const program of data.authoredPrograms ?? []) compileProgram(engine, program);
+    const definitions = new Map();
+    for (const program of data.authoredPrograms ?? []) definitions.set(program.id, compileProgram(engine, program));
+    const fingerprints = new Map();
+    for (const record of [...data.entries, data.training]) {
+      const rotation = record?.rotation;
+      if (!rotation || !definitions.has(rotation.selection.id)) continue;
+      const id = rotation.selection.id;
+      if (!fingerprints.has(id)) {
+        const saved = engine.instantiateProgram({ definition: definitions.get(id),
+          instanceId: rotation.before.instance_id.bytes, athleteId: data.id, lifecycle: "active", configuration: {} });
+        fingerprints.set(id, saved.state.definition.fingerprint);
+      }
+      if (rotation.before.definition.fingerprint !== fingerprints.get(id)) {
+        throw new Error("Rotation does not match its saved program.");
+      }
+    }
     if (data.pending?.volume) {
       decideVolume((operation, input) => engine[operation](input), data.pending.volume, "reject");
     }

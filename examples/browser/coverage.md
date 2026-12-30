@@ -109,3 +109,37 @@ repository checks.
   requests to test individual transitions without writing to an athlete.
 - Native ABI and memory management, SQLite, CLI/TUI, device integrations,
   account management and synchronization are outside the browser consumer.
+
+## Developer inspection audit
+
+W14 traced the controls below to their host or public operation. The
+[operation inventory](#public-operations) and [adaptive examples](#adaptive-programming)
+identify each editable JSON API and its expected result. All selectors were
+exercised against a packaged browser build. The bounds example deliberately
+requests nine repetitions under a limit of eight to show a diagnostic.
+
+| Developer control or panel | Source, refresh and interpretation |
+| --- | --- |
+| Developer navigation, build identity and reload | Hash links jump between sandbox, lab and examples. Entering or leaving the sandbox reloads the application. The manifest identifies the served build. Reload retries startup and resets in-memory examples. |
+| Local athlete, starting scenario, Create, scenario file, Download and Reset as fresh copy | The picker reloads sandbox state. Presets fill name, goal, equipment, program, sessions per role and initial bench estimate, with optional seed history. Creation, reset and import make new identities. Scenario download contains settings and seed choice only. |
+| Edit profile, Save profile and cycle summary | Saving replaces the goal and usual equipment in the profile for subsequent requests. Goal describes intent and need not change a fixed role. The program determines the cycle, phase and role. Initial estimates can be superseded by accepted progression. |
+| Minutes, unavailable equipment, readiness, recovery, simulated days and Generate | Generation samples the controls and sandbox clock. Low readiness can remove support work. Prior chest evidence can first require volume review. Time and equipment are temporary. Simulated days persist. The preview reports the engine plan, estimate, realized accessory work, every target and raw trace. |
+| Accept or reject volume, Substitute fly, Change constraints, Accept & start | Review exposes evidence, target range and reason. The host resolves a proposal before recomposing. Fly substitution recomposes with an exclusion. Changing constraints drops the preview. Starting creates a tracked workout. |
+| Actual metrics, outcome, Record set, Abandon, stimulus, performance, conditions and Finish & review | Set commands refresh the tracked revision and actuals. Abandon returns to the scheduled session. Finish evaluates completion and proposes advancement. Self-reports are sandbox feedback for later volume review, independent of the method evaluation. |
+| Review, Save workout, Save and keep targets, Mark missed, Confirm, Return and next cycle | Review shows revision, issues, explanations and per-lane proposals. Both saves advance, only the former accepts available targets. Confirmed misses advance without work. Return cancels a miss. A new cycle retains lanes and history. Expand Training history and Feedback and decisions for the saved facts. |
+| Inspect backup, current athlete JSON, recorded call and Load | A decoded personal copy temporarily replaces the inspector. Sandbox refresh replaces it. Inspect raw custom exercises, equipment references, templates, authored programs, rotations, tracking timestamps, corrections and superseded decisions there. Recorded inputs preserve the original decision time. Replay does not reconstruct corrected history. Derived plateau reviews are labeled separately and excluded from the recorded log. Only replayable calls appear. |
+| Public operation, adaptive sample, Restore sample, JSON and Run | Selection and reset load and run a fixture. A file or recorded call loads only. Edits clear stale results, diff and trace. Run invokes the selected facade or helper. Discovery lists require null. Errors remain visible alongside the exact editor input. Check the returned discriminant for domain rejection even on a successful call. |
+| Pin, Clear, comparison, trace and response | Pin retains the current run across edits. Clear removes the comparison. Response and error changes take precedence over input differences in the 100-row display. An unchanged result can follow an edit to descriptive metadata. The expandable trace shows returned trace or explanations when supplied. Raw JSON remains authoritative. |
+| Import, fixture export, diagnostics, private data and history checkboxes | Replay files supply an input and optional baseline. Export requires a current run. Edited or recorded fixtures require consent. Diagnostics include build identity, with run details and the separate inspector snapshot controlled independently. Changing input or inspector resets consent. |
+| Recommendation JSON, methodology, Copy, Download, Run, summary, explanation count and raw result | Switching method replaces configuration and removes method state. Copy and download use editor text. Run sends the request to the engine and reports unchanged exercises and targets. The summary groups every set by lift. JSON carries the resolved context and separate composition input, result and ranked substitutes. |
+| Session demo and Swap primary exercise | Fixed slots consume the projection documented in the [browser guide](README.md). A row exclusion can change only the third lift. The swap records a host preview until rerun. Original targets stay labeled by their source exercise. |
+| Structural preset, Restart, Accept completion, status and JSON | Selecting or restarting creates in-memory planning state. Acceptance alone advances revision. Inspect definition, instance, accepted state, intent and proposal. These presets do not edit user-authored programs. |
+| Volume interval, progress, estimate and JSON | A fixed August fixture runs once on startup. Skips earn no credit. Three prospective bench sets earn 1.5 indirect triceps sets. Use the lab for editable requests. |
+| Stimulus, host decision, minutes, Compose, realization and evidence | Changes invalidate any pending or displayed result. Compose runs prepare, evaluate, resolve and compose against two fixed exposures. Low stimulus plus acceptance yields four fly sets at 45 minutes and three at 32. Rejection keeps three even at 45. |
+
+The focused browser evidence is in `developer`, `lifecycle`, `programming`,
+`journal`, `athlete`, `smoke` and `adversarial` under
+[the browser specs](../../tests/e2e/specs/). The sandbox retains its small
+guided scenarios. A personal backup is inspection input only. Personal
+collection editing, custom program authoring, active timers and historical
+reconciliation belong to the personal journal.
