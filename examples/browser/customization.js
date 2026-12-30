@@ -9,7 +9,7 @@ function draft(preview) {
   return preview.changes ?? preview.result.recommendation.exercises.map(() => ({}));
 }
 
-function planned(preview, rows) {
+export function planned(preview, rows = draft(preview)) {
   return rows.map((row, i) => row.custom ?? preview.result.recommendation.exercises[i]);
 }
 

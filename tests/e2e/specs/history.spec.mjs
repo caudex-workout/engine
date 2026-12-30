@@ -55,6 +55,13 @@ test("correcting a reviewed workout rolls back decisions and regenerates from co
   expect(entry.tracked.exercises[0].sets[0].actualMetrics).toEqual(actual);
   await page.goto("./#progress");
   await expect(root).toContainText("3 reps");
+  await expect(root).toContainText("Actual repetitions");
+  await expect(root).toContainText("Actual load · lb");
+  await expect(root.locator(".bar.comparison").filter({ hasText: "Prescribed" })).toContainText(
+    "Actual " + lifts.reduce((total, lift) => total + lift.sets.length, 0) + " · Prescribed ");
+  await expect(root.locator(".bar.comparison").filter({ hasText: "Elapsed" })).toContainText(
+    "Planned estimate " + before.entries[0].estimatedDurationMinutes + " min");
+  await expect(root.getByLabel("Muscle group")).toBeVisible();
   await expect(root).toContainText("Estimated max");
   await expect(root).toContainText("confidence");
   await page.goto("./#today");
@@ -102,9 +109,25 @@ test("editing an older manual session replaces its evidence once and preserves l
   await page.goto("./#progress");
   await expect(root).toContainText("Heaviest set · 125 lb × 6");
   await expect(root).toContainText("Quadriceps · 2");
+  await expect(root.locator("article .bar").filter({ hasText: "100 lb" }).first()).toBeVisible();
+  await expect(root.locator(".bar").filter({ hasText: "150 lb" })).toHaveCount(0);
+  await page.clock.setFixedTime(Date.now() + 35 * 86400000);
+  await page.reload();
+  await root.getByLabel("Time range").selectOption("4");
+  await expect(root).toContainText("No completed workouts in this range");
+  await root.getByLabel("Time range").selectOption("12");
+  await expect(root).toContainText("Heaviest set · 125 lb × 6");
+  expect((await stored(page))[0]).toEqual(after);
   await root.getByText("All recorded sets").click();
   await expect(root).toContainText("100 lb");
   await expect(root).not.toContainText("150 lb");
+  await page.goto("./#settings");
+  await root.getByLabel("Display loads").first().selectOption("kg");
+  await click("Save preferences");
+  await page.goto("./#progress");
+  await expect(root).toContainText("Actual load · kg");
+  await expect(root.locator("article .bar").filter({ hasText: "45.36 kg" })).toHaveCount(1);
+  await expect(root).toContainText("Heaviest set · 56.7 kg × 6");
 });
 
 function journal(page) {
@@ -307,6 +330,10 @@ test("invalid backfills do not consume a turn and deleting an accepted workout r
   expect(after.entries[0].completion).toBeUndefined();
   expect(after.entries[0].prescription).toEqual(saved.entries[0].prescription);
   expect(after.entries[1].completion).toEqual(later.entries[1].completion);
+  await page.goto("./#progress");
+  await expect(root).toContainText("1 of 2 resolved program sessions completed");
+  await expect(root).toContainText("Workouts without elapsed time are omitted");
+  await expect(root.locator(".bar.comparison")).toHaveCount(0);
 });
 
 test("a backfilled build workout informs volume without fabricating set times or a prescription", async ({ page }) => {
@@ -346,4 +373,22 @@ test("a backfilled build workout informs volume without fabricating set times or
   expect(revised.originalVolumeDecision).toEqual(next.entries[0].volumeDecision);
   expect(revised.supersededVolumeDecisions).toHaveLength(1);
   expect(revised.volumeDecision).toBeTruthy();
+});
+
+test("frequency follows completion while a backfilled turn counts when accepted", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-06-01T09:00:00Z"));
+  await page.goto("./");
+  const { root, click, confirm, previous } = journal(page);
+  await click("Create athlete & start guided program");
+  await page.clock.setFixedTime(new Date("2026-07-06T14:00:00Z"));
+  await previous("2026-06-01", "current");
+  await confirm("Save previous session");
+  await page.goto("./#progress");
+  await root.getByLabel("Time range").selectOption("4");
+  await expect(root).toContainText("No completed workouts in this range");
+  await expect(root).toContainText("1 of 1 resolved program sessions completed");
+  await expect(root.locator(".bar").last()).toContainText("0 workouts · Program 1/1");
+  await root.getByLabel("Time range").selectOption("12");
+  await expect(root).toContainText("120 lb");
+  await expect(root.locator(".bar").filter({ hasText: "1 workout" })).toHaveCount(1);
 });

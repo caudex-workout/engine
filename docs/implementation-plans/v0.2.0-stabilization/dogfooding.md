@@ -13,8 +13,9 @@ W09 verified locally on 2026-12-29.
 W10 verified locally on 2026-12-29.
 W11 verified locally on 2026-12-29.
 W12 verified locally on 2026-12-30.
-Next is W13, upcoming workouts and progress visualization.**
-W13–W15 remain open.
+W13 verified locally on 2026-12-30.
+Next is W14, developer tools, persistence, and backup integrity.**
+W14–W15 remain open.
 Preserve the original probes below for W15.
 
 Use this sequence for dogfooding. Reuse the [stabilization roadmap](roadmap.md)
@@ -894,21 +895,69 @@ and avoid promising future target changes before evaluation and acceptance.
 
 ### W13 — Upcoming workouts and progress visualization
 
-Use W05 projection and W09 reconciled evidence. Keep navigation and visuals
-in the host. Follow roadmap §2 for analytics definitions.
+**DF34 resolved · Training → History and Upcoming.** The bottom tab keeps
+History one tap away at `#history`, preserving repeat, edit and deep links.
+Today and Program link to `#upcoming`. Program retains a two-turn summary,
+enrollment and rotation controls. Progress remains a separate destination.
 
-- **DF34 · partial discovery.** `athlete.js` Program → Coming up simulates
-  up to six guided roles on copied state using resolveNextSession and assumed
-  completion. Preferred days are reminders. `rotations.js` previews visits
-  separately. → Provide a discoverable upcoming view distinguishing projected
-  order from dates, manual mode and readiness-dependent uncertainty. Test
-  no state writes, hold, skip and cycle end (`athlete`, `mobile-workout`).
-- **DF35 · partial visualization.** `progress.js` bars already shows recent
-  completed sets, muscle credit and conditional estimated-max trends. Data
-  and qualifying lifts determine what appears. → Verify discoverable dated
-  trends with units, text equivalents, sparse/omitted data and corrected
-  history. Decide which additional trends matter after testing populated
-  profiles (`history`, `equipment`, `training`).
+- Guided plans show up to six roles, phase, cycle, main lifts, preferred
+  reminders, time budget and confirmed misses for the current instance.
+  A saved preview shows its customized starting structure. Projections use
+  `resolveNextSession` and completion proposals on a local cursor and stop at
+  cycle end. A hold keeps the turn. A confirmed skip consumes it. Rest days
+  are flexible. None of these rolling plans assigns future calendar dates.
+- Library kits and pinned authored rotations use the same prepare and compose
+  paths as Program, including saved positions, constraints and accepted lanes.
+  Inspect up to four projected visits, stopping on completion or an unmet
+  constraint. A readiness-dependent role is one possibility without a new
+  check-in. An unsaved example, open visit, pending decision and projected
+  follow-up are labeled separately. First-set targets and minutes can change.
+  Inspection records no diagnostic calls, decisions or journal revisions.
+
+**DF35 resolved · Progress.** The host selects dates and renders labeled,
+zero-based bars with text values. All history, four-week and twelve-week
+filters rebuild from reconciled records. Plateau review retains its own
+program window. No new engine, schema or persistence dependency was needed.
+
+- Start with the most recently trained exercise. Plot the first completed
+  non-warmup set carrying each measure per workout, up to 12 readings.
+  Convert load and assistance separately to display units. Keep distance
+  units separate and duration in time format. Missing readings are omitted.
+  The heaviest loaded set is an observation. Estimated max, confidence,
+  trend and contributing estimates come from adaptive capability over up
+  to 32 exercise sessions and 4,096 sets within the range.
+- Compare raw completed sets including warmups and extras against original
+  prescribed set counts where available. The last 12 workouts also show
+  `calculateVolume` muscle credits divided by one million, using captured
+  definitions and fractional secondary credit. Incompatible workouts are
+  disclosed and omitted. Elapsed time includes pauses. Compare it with
+  saved original plan estimates. Legacy time limits remain labeled budgets.
+  Missing elapsed time has no bar.
+- Frequency counts actual completions in rolling seven-day windows. All
+  history shows the latest four weeks alongside the full adherence count.
+  [Adherence](../../contracts/analytics-occurrences.md) uses the same
+  resolved turns as plateau review, pooled across programs. Completed
+  advances earn credit. Confirmed misses and deleted advances stay in the
+  denominator. Holds, independent work and pending turns create no obligation.
+  Use acceptance time for rolling turns and finish time for performance.
+  A replacement retains the original miss attribution. Older entries fall
+  back to available miss, recording or journal dates.
+
+**Regression coverage.** Packed desktop and mobile Chromium tests exercise
+guided preview, hold, skip, cycle end, narrow navigation, offline authored
+templates, kit resumption, readiness and unchanged stored journals. History,
+training and equipment cases cover corrected and deleted evidence, backfill
+across windows, sparse and untimed work, custom muscle credits, assistance,
+timed sets, exercise and range selection, unit conversion, original plans
+and plateau review. The final focused run passed 30 desktop and mobile
+Chromium cases. Five mobile WebKit cases also passed for guided and authored
+plans, corrected loads, date windows and navigation. `zig build check`
+passed. Physical devices were outside this local pass.
+
+**W14 handoff.** Exercise backup and restore with optional
+`estimatedDurationMinutes` and `resolvedAt` on guided entries and rotation
+receipts, including older journals without these fields. Preserve the
+distinction between workout time, decision time and a planning budget.
 
 ### W14 — Developer tools, persistence, and backup integrity
 

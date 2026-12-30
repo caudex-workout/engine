@@ -96,6 +96,15 @@ test("a pinned split progresses offline, respects equipment and rolls back corre
     await expect(coach.getByLabel("Reps", { exact: true })).toHaveValue("8");
     expect((await athlete()).authoredPrograms).toEqual([program]);
     await finish("Count as extra workout");
+    const held = await athlete();
+    await page.goto("./#upcoming");
+    await expect(coach).toContainText("No guided schedule");
+    await expect(coach.getByLabel("Inspect rotation")).toHaveValue(program.id);
+    await expect(coach).toContainText("Next · Visit 1");
+    await expect(coach).toContainText("Projected · Visit 2");
+    await expect(coach).toContainText("Bench cable fly");
+    expect(await athlete()).toEqual(held);
+    await page.goto("./#program");
     await start("8");
     await finish("Complete scheduled visit");
     const [, first] = (await athlete()).entries;

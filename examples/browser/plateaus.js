@@ -35,6 +35,16 @@ function projectLift(engine, id, observations) {
   });
 }
 
+// Held visits are extra training. A deleted advance still resolves a turn.
+export function resolvedTurn(entry) {
+  return entry.rotation ? entry.rotation.decision === "advance" : entry.advanced === true;
+}
+
+export function programAdherence(entries) {
+  const turns = entries.filter(resolvedTurn);
+  return { numerator: turns.filter(entry => entry.completion).length, denominator: turns.length };
+}
+
 export function plateauRequests(athlete, engine) {
   const rotation = athlete.entries.findLast(e => e.rotation?.decision === "advance")?.rotation;
   const requests = [];
@@ -43,17 +53,17 @@ export function plateauRequests(athlete, engine) {
     const recent = [];
     for (let i = athlete.entries.length - 1; i >= 0 && recent.length < 32; i--) {
       const entry = athlete.entries[i];
-      if (entry.rotation ? entry.rotation.decision === "advance" && entry.rotation.next.instance_id.bytes === instance
-        : entry.advanced && entry.intent?.instanceId === instance) recent.push(entry);
+      if (resolvedTurn(entry) && (entry.rotation?.next.instance_id.bytes ?? entry.intent?.instanceId) === instance) {
+        recent.push(entry);
+      }
     }
     if (!recent.length) continue;
     const lifts = new Map();
-    const adherence = { numerator: 0, denominator: recent.length };
+    const adherence = programAdherence(recent);
     let revision;
     for (const entry of recent.reverse()) {
       revision = entry.rotation?.next.revision ?? entry.proposal.occurrence.afterRevision;
       if (!entry.completion) continue;
-      adherence.numerator++;
       for (const lift of entry.prescription?.exercises ?? []) {
         const projected = representative(entry, lift);
         if (!projected) continue;
@@ -94,8 +104,10 @@ export function plateauReview(parent, athlete, { engine, names, add, details }) 
     for (const request of plateauRequests(athlete, engine)) {
       const report = engine.reviewPlateaus(request);
       const guided = request.instance_id.bytes === athlete.planning?.instance.id;
-      const panel = details(parent, "Plateau review · " + (guided ? athlete.planning.definition.displayName : "First-party rotation"));
-      add(panel, "p", "Compares the first prescribed top or working set across up to 32 advanced sessions. This review does not change your plan.");
+      const name = guided ? athlete.planning.definition.displayName :
+        athlete.entries.findLast(e => e.rotation?.next.instance_id.bytes === request.instance_id.bytes)?.rotation.name;
+      const panel = details(parent, "Plateau review · " + (name ?? "Rotation"));
+      add(panel, "p", "Compares the first prescribed top or working set across up to 32 advanced sessions regardless of the chart range. This review does not change your plan.");
       for (const finding of report.findings) {
         const id = finding.exercise_id.bytes;
         add(panel, "h3", (names[id] ?? id) + " · " + finding.comparable + " comparable sessions");

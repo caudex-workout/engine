@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Inspect guided, library and authored workouts under **Training → Upcoming**
+  without advancing a program. **Training → History** retains existing links.
+  [Progress](examples/browser/README.md#history-and-progress) adds dated
+  exercise, volume, duration, frequency and adherence comparisons.
+
 - Manage [named equipment collections](examples/browser/README.md#exercises-templates-and-equipment)
   in the browser. Copy a setup between athletes, set load limits and switch
   environments for one workout while retaining progression and history.

@@ -104,7 +104,7 @@ function recentWork(athlete, base, exercises) {
   return { workouts: workouts.reverse() };
 }
 
-function resolve(program, athlete, ui, clock, minutes, state) {
+export function resolveAuthored(program, athlete, ui, clock, minutes, state) {
   if (!Number.isInteger(minutes) || minutes < 1 || minutes > 240) throw new Error("Enter 1–240 minutes.");
   const { engine } = ui;
   const saved = engine.instantiateProgram({ definition: compileProgram(engine, program),
@@ -189,6 +189,7 @@ function resolve(program, athlete, ui, clock, minutes, state) {
   return { session, adjusted, rotation: { selection: { id: program.id, version: 1, equipment: "authored" },
     name: program.name, role: template.displayName, templateId: template.id, templateRevision: template.revision,
     nextRole: next.complete ? undefined : program.roles[next.session_cursor].template.displayName,
+    estimatedDurationMinutes: session.plan.metrics.estimated_duration_minutes,
     before, next, minutes, catalog, prescription } };
 }
 
@@ -216,7 +217,7 @@ export function authored(root, athlete, ui, clock, start) {
     const action = button(panel, "Preview program workout", () => {
       preview.replaceChildren();
       try {
-        const { rotation, session, adjusted } = resolve(program, athlete, ui, clock, +minutes.value, state);
+        const { rotation, session, adjusted } = resolveAuthored(program, athlete, ui, clock, +minutes.value, state);
         add(preview, "h3", "Visit " + (rotation.before.revision + 1) + " · " + rotation.role);
         add(preview, "p", "Estimated " + session.plan.metrics.estimated_duration_minutes +
           " min · systemic recovery " + session.recovery.systemic.status + ". All exercises are required. Postpone if you need more rest.");

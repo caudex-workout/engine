@@ -14,8 +14,9 @@ The test runner itself uses a temporary port and fresh browser profiles.
 ## Training on this device
 
 **Today** opens your active workout or shows your next planned session.
-**Program** shows upcoming sessions and links to **Templates**. Use
-**History** to repeat or correct a workout, **Progress** for trends, and
+**Program** manages programs and links to **Templates**. Use **Training →
+Upcoming** to inspect future workouts, **Training → History** to repeat or
+correct a workout, **Progress** for trends, and
 **Exercises** to find a movement. Open **Settings → Developer playground**
 for the separate laboratory, including requests, traces and comparisons.
 
@@ -371,6 +372,19 @@ above the set list.
 
 ### History and progress
 
+**Training** opens **History** and keeps the existing `#history` links.
+Choose **Upcoming** or follow **Upcoming sessions** from Today to see up
+to six guided turns. Preferred weekdays are reminders. Rest days do not
+move a rolling program forward or create misses. Later turns assume you
+complete each one. The view stops at the end of the current cycle.
+
+Use **Inspect rotation** to see a saved program or explore a possible start.
+Each library kit keeps its own position. Authored programs use their pinned
+templates. Expand a visit to see possible exercises, set counts, first-set
+targets and estimated minutes. You can inspect up to four projected visits.
+A readiness-based program shows one possibility until you check in. Review
+or start a rotation on **Program**. Looking ahead never accepts targets.
+
 History shows the newest sessions first. Filter by exercise or template name,
 session type and inclusive local dates. Expand a session for its sets, targets,
 original prescription and decisions. Notes leave results unchanged.
@@ -406,11 +420,26 @@ Original decisions remain visible as superseded. Program position stays put.
 Generate again on Today to use corrected evidence and review new proposals.
 The app never accepts replacement decisions automatically.
 
-**Progress** shows recent attendance, completed sets, engine muscle credits
-and exercise logs, including timed efforts. For eligible loaded work, compare
-the heaviest recorded set with the engine’s estimated max, trend, confidence
-and estimated load range. These estimates use up to 32 recent exercise sessions.
-Open Today for a program prescription or Exercises for a next-load suggestion.
+**Progress** opens on the most recently trained exercise. Choose another
+exercise or narrow the report to four or twelve weeks. Each dated bar shows
+its value in text. Compare the first completed non-warmup set with each
+measurement across sessions, then open **All recorded sets** for context.
+Assistance, load and timed work have separate scales. Eligible lifts show
+engine estimates from up to 32 recent exercise sessions in the range.
+
+Compare raw completed sets, including warmups and extras, with the original
+prescription. Compare elapsed workout time, including pauses, with the
+original estimated minutes. A time limit is a budget. Markers show the
+prescription or estimate when available. Choose a muscle to inspect credited
+working sets by session. These charts show up to 12 recent workouts or
+readings. A missing measurement contributes no reading.
+
+Frequency counts workouts by finish time. Adherence counts completed turns
+out of resolved turns across programs. A confirmed miss or deleted advance
+stays in the denominator. Independent and held workouts affect frequency
+only. A backfilled turn can be resolved in a later week than the workout.
+With all history selected the weekly chart shows the last four weeks.
+Plateau review uses the current program independently of these filters.
 
 ## Install, update and protect your journal
 

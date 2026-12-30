@@ -1,10 +1,10 @@
 import { releaseScreen } from "./wake.js";
 import { chestMain, guided, mainLifts, laneId, liftMethod, liftPolicy, validProgressions } from "./guided.js";
 import { progressionChanges } from "./decisions.js";
-import { addToPreview, customize, startCustomized } from "./customization.js";
+import { addToPreview, customize, planned, startCustomized } from "./customization.js";
 import { capturedExercise, recommendWithHistory } from "./history-input.js";
 import { compileProgram } from "./authored.js";
-import { rotations } from "./rotations.js";
+import { rotations, upcomingRotations } from "./rotations.js";
 import { historyPage } from "./history.js";
 import { progress } from "./progress.js";
 import { correctSet, changeWorkout } from "./corrections.js";
@@ -314,6 +314,7 @@ export async function mountAthlete(root, inspect, methods) {
     add(root, "p", planning
       ? "Today follows your guided program, " + planning.definition.displayName + ". Your rotations and library programs have separate schedules and targets. Workouts from both appear in History."
       : "You track independently on Today. Build your own program, start a library rotation here or choose a guided program in Settings.");
+    add(root, "a", "Inspect upcoming workouts").href = "#upcoming";
     rotations(root, athlete, ui, call, clock, rotation => manual({ rotation }));
     if (Object.keys(athlete.lanes).length) {
       add(root, "h3", "Accepted guided targets");
@@ -330,33 +331,66 @@ export async function mountAthlete(root, inspect, methods) {
       add(root, "p", names[id] + " · " + (liftPolicy(config, id).method === "double" ? "Double progression" : "RPE top set with backoffs"));
     }
     add(root, "h3", "Coming up");
+    guidedSchedule(2);
+    add(root, "a", "Change preferences").href = "#settings";
+  }
+  function upcoming() {
+    const { planning, config } = athlete;
+    if (planning) {
+      add(root, "h2", planning.definition.displayName + " · cycle " + athlete.cycle);
+      add(root, "p", (config.frequency ?? 3) + " sessions per week · " + (config.minutes ?? 45) + " min budget");
+      if (config.days?.length) add(root, "p", "Preferred days · " + config.days.join(", ") + " (reminders only)");
+      add(root, "p", "Take rest days as needed. Only completing a turn or confirming a miss moves this order forward. Later sessions assume completion. Exercises and targets can change.");
+      const misses = athlete.entries.filter(e => e.intent?.instanceId === planning.instance.id &&
+        e.advanced && !e.completion && !e.deleted);
+      if (misses.length) {
+        const last = misses.at(-1);
+        add(root, "p", "Confirmed misses this cycle · " + misses.length + " · last " +
+          last.intent.roleId + " on " + new Date(last.date).toLocaleDateString());
+      }
+      guidedSchedule(6);
+    } else {
+      add(root, "p", "No guided schedule. Choose your next workout on Today or inspect a rotation below.");
+      add(root, "a", "Open Today").href = "#today";
+    }
+    upcomingRotations(root, athlete, ui, clock);
+    add(root, "a", "Manage programs and start rotations").href = "#program";
+  }
+  function guidedSchedule(limit) {
+    const { planning, preview, pending } = athlete;
     const schedule = add(root, "ol", null, "schedule");
     const future = { ...planning };
-    for (let i = 0; i < 6 && !future.state.completed; i++) {
-      const intent = resolveNextSession({ ...future, occurrence: { id: crypto.randomUUID() } });
+    for (let i = 0; i < limit && !future.state.completed; i++) {
+      const intent = resolveNextSession({ ...future, occurrence: { id: "projection-" + i } });
       const lifts = intent.program.exercises.map(e => names[e.exerciseId]).join(", ") || "Bench and optional fly work";
       const item = add(schedule, "li");
-      add(item, "strong", (future.state.revision + 1) + " · " + intent.roleId + " · " + intent.phase);
-      add(item, "div", lifts);
+      const status = pending ? "Awaiting review" : preview ? athlete.workoutId ? "In progress" : "Preview" : "Next";
+      add(item, "strong", (i ? "Projected" : status) + " · " + (future.state.revision + 1) + " · " + intent.roleId + " · " + intent.phase);
+      const selected = !i && preview && planned(preview);
+      if (selected && athlete.workoutId) add(item, "small", "Starting plan · live edits on Today");
+      add(item, "div", selected ? selected.map(e => (ui.names[e.exerciseId] ?? e.exerciseId) +
+        " · " + e.sets.length + " sets").join(", ") : lifts);
       if (!i && !athlete.workoutId) add(item, "a", "Open on Today").href = "#today";
       future.state = acceptProgramAdvancement(future.state, proposeProgramAdvancement({ ...future, intent, status: "completed" }));
     }
     if (planning.state.completed) add(root, "p", "Cycle complete. Start your next one on Today.");
-    add(root, "a", "Change preferences").href = "#settings";
+    else if (future.state.completed) add(root, "p", "End of cycle after this sequence.");
   }
   function personal(list) {
     const page = route();
-    const pages = { today: "Today", settings: "Settings", program: "Program", history: "History", progress: "Progress", exercises: "Exercises", templates: "Templates" };
+    const pages = { today: "Today", settings: "Settings", program: "Program", history: "History", upcoming: "Upcoming", progress: "Progress", exercises: "Exercises", templates: "Templates" };
+    const tab = page === "templates" ? "program" : page === "upcoming" ? "history" : page;
     for (const link of document.querySelectorAll("#tabs a, .settings")) {
-      link.setAttribute("aria-current", link.hash === "#" + (page === "templates" ? "program" : page) ? "page" : "false");
+      link.setAttribute("aria-current", link.hash === "#" + tab ? "page" : "false");
     }
     athleteHeader(list);
     add(root, "h1", Object.hasOwn(pages, page) ? pages[page] : "Today");
     if (athlete?.workoutId && page !== "today") add(root, "a", "Return to workout", "resume").href = "#today";
-    if (athlete && (page === "templates" || page === "program")) {
+    const training = page === "history" || page === "upcoming";
+    if (athlete && (training || page === "templates" || page === "program")) {
       const switcher = add(root, "nav", null, "plan-switch");
-      switcher.ariaLabel = "Training plans";
-      for (const key of ["program", "templates"]) {
+      switcher.ariaLabel = training ? "Training" : "Training plans";
+      for (const key of training ? ["history", "upcoming"] : ["program", "templates"]) {
         const link = add(switcher, "a", pages[key]);
         link.href = "#" + key;
         if (key === page) link.setAttribute("aria-current", "page");
@@ -392,6 +426,7 @@ export async function mountAthlete(root, inspect, methods) {
       dataControls(details(root, "Restore from a backup"), journal, athlete, run, render);
     } else if (page === "program") programPage();
     else if (page === "templates") templates(root, ui, athlete, startTemplate);
+    else if (page === "upcoming") upcoming();
     else if (page === "history") {
       const history = { athlete, engine, catalog, metrics, clock, save: async next => {
         await journal.save(next, { history: true });
@@ -618,7 +653,7 @@ export async function mountAthlete(root, inspect, methods) {
     } else {
       today(work);
       if (!sandbox) {
-        add(work, "a", "Upcoming sessions").href = "#program";
+        add(work, "a", "Upcoming sessions").href = "#upcoming";
         manualActions(work);
       }
     }
@@ -1097,9 +1132,12 @@ export async function mountAthlete(root, inspect, methods) {
     const accept = async (progress, advance = true) => {
       if (advance) planning.state = acceptProgramAdvancement(planning.state, proposal);
       if (progress) for (const lane of evaluation.progressionStateProposals) athlete.lanes[lane.stateId] = lane.state;
-      athlete.entries.push({ ...pending, cycle: athlete.cycle, phase: intent.phase, advanced: advance, date: completion?.completedAt ?? clock.now(),
+      const decisionTime = clock.now();
+      athlete.entries.push({ ...pending, cycle: athlete.cycle, phase: intent.phase, advanced: advance,
+        date: completion?.completedAt ?? decisionTime, ...(advance && { resolvedAt: decisionTime }),
         prescription: athlete.preview?.result.recommendation, acceptedProgression: progress,
-        ...(!sandbox && athlete.preview ? { historyWarning: athlete.preview.historyWarning, context: athlete.preview.context, realization: athlete.preview.realization,
+        ...(!sandbox && athlete.preview ? { estimatedDurationMinutes: athlete.preview.estimate?.estimatedDurationMinutes,
+          historyWarning: athlete.preview.historyWarning, context: athlete.preview.context, realization: athlete.preview.realization,
           explanations: athlete.preview.result.explanations, metadata: athlete.preview.result.metadata } : {}) });
       if (completion) delete athlete.temporaryCollectionId;
       delete athlete.pending;

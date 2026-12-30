@@ -244,13 +244,15 @@ test("manual tracking saves valid rest defaults and rejects out-of-range duratio
   }
 });
 
-test("upcoming training and templates share a tab while diagnostics stay in Settings", async ({ page }) => {
+test("Today links to Upcoming and Program keeps templates while diagnostics stay in Settings", async ({ page }) => {
   await openTraining(page);
   const coach = page.locator("#coach");
   await coach.getByRole("button", { name: "Create athlete & start guided program" }).tap();
   await expect(page.getByRole("link", { name: "Developer playground" })).toHaveCount(0);
   await coach.getByRole("link", { name: "Upcoming sessions" }).tap();
   await expect(coach.getByRole("listitem").first()).toContainText("Open on Today");
+  await expect(page.locator("#tabs [aria-current=page]")).toHaveText("Training");
+  await coach.getByRole("link", { name: "Manage programs and start rotations" }).tap();
   await coach.getByRole("link", { name: "Templates" }).tap();
   await expect(coach.getByRole("button", { name: "Create template" })).toBeVisible();
   await expect(page.locator("#tabs [aria-current=page]")).toHaveText("Program");
@@ -413,4 +415,45 @@ test("the settings gear and athlete selector fit a narrow training header", asyn
   await selector.selectOption({ label: "M".repeat(60) });
   await expect(coach.getByRole("button", { name: "Start empty workout" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("Training projects guided turns without consuming them or inventing dates", async ({ page }) => {
+  await openTraining(page);
+  const coach = page.locator("#coach");
+  const tap = async name => {
+    await coach.getByRole("button", { name, exact: true }).tap();
+    await expect(coach).not.toHaveAttribute("inert", "");
+  };
+  await coach.getByRole("combobox", { name: "Program", exact: true }).selectOption("split");
+  await coach.getByText("Schedule, exercises & progression").tap();
+  await coach.getByLabel("Build sessions per role").fill("1");
+  await coach.getByLabel("monday").check();
+  await tap("Create athlete & start guided program");
+  const before = await stored(page);
+  await page.locator("#tabs").getByText("Training").tap();
+  await coach.getByRole("link", { name: "Upcoming" }).tap();
+  await expect(page.locator("#tabs [aria-current=page]")).toHaveText("Training");
+  await expect(coach).toContainText("monday (reminders only)");
+  const turns = coach.locator("ol.schedule").first();
+  await expect(turns.locator("li")).toHaveCount(3);
+  await expect(turns).toContainText("Next · 1 · upper");
+  await expect(turns).toContainText("Projected · 2 · lower");
+  await expect(turns).toContainText("Projected · 3 · upper · deload");
+  await expect(turns).not.toContainText(/\d{4}-\d{2}-\d{2}/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  expect(await stored(page)).toEqual(before);
+  for (let i = 1; i <= 3; i++) {
+    await page.goto("./#today");
+    await tap("Mark session as missed");
+    await tap("Confirm missed session");
+    const resolved = await stored(page);
+    await page.goto("./#upcoming");
+    await expect(coach).toContainText("Confirmed misses this cycle · " + i);
+    await expect(turns.locator("li")).toHaveCount(3 - i);
+    expect(await stored(page)).toEqual(resolved);
+  }
+  await expect(coach).toContainText("Cycle complete");
+  await page.goto("./#progress");
+  await expect(coach).toContainText("0 of 3 resolved program sessions completed");
+  await expect(coach).toContainText("No completed workouts in this range");
 });

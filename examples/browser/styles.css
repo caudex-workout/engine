@@ -179,7 +179,19 @@ body:has(#training:not([hidden])) {
 #coach [role=alert] { color: var(--error); font-size: 1rem; }
 #coach .bar {
   padding: .7rem; margin-block: .35rem; border-radius: .35rem; font-variant-numeric: tabular-nums;
-  background: linear-gradient(to right, var(--acid-soft) var(--width), var(--raised) var(--width));
+  background:
+    linear-gradient(to right, var(--acid) var(--width), transparent var(--width)) bottom / 100% 3px no-repeat,
+    linear-gradient(to right, var(--acid-soft) var(--width), var(--raised) var(--width));
+}
+#coach .bar.comparison {
+  position: relative;
+}
+#coach .bar.comparison::after {
+  content: "";
+  position: absolute;
+  inset: auto auto 0 clamp(0px, var(--plan), calc(100% - 3px));
+  height: .65rem;
+  border-left: 3px solid currentColor;
 }
 #coach :focus-visible, #tabs :focus-visible { outline: 3px solid var(--acid); outline-offset: 2px; }
 #coach:has(.training) :is(h1, .eyebrow) { display: none; }

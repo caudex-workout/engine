@@ -261,16 +261,20 @@ export function recordedNames(entry, names) {
 }
 
 export const label = (id, names) => names[id] ?? recordById.get(id)?.name ?? id;
+export function elapsedMilliseconds(completion, entry) {
+  return entry?.tracked?.timing?.elapsedMs ?? (entry?.historical ? entry.elapsedMs :
+    Date.parse(completion.completedAt) - Date.parse(completion.startedAt));
+}
+
 export function summary(parent, completion, { add, names: current, metrics }, entry) {
   const names = recordedNames(entry, current);
   const tracked = entry?.tracked;
   if (entry?.templateName) add(parent, "small", "Template · " + entry.templateName);
   const count = completion.exercises.reduce((n, e) => n + e.sets.filter(s => s.status !== "skipped").length, 0);
-  const span = Date.parse(completion.completedAt) - Date.parse(completion.startedAt);
   const time = ms => Number.isFinite(ms) && ms >= 0
     ? formatDuration({ amount: String(Math.floor(ms / 1000)), unit: "s" }) : "unavailable";
   add(parent, "p", count + " sets logged · Active " + time(tracked?.timing?.activeMs ?? entry?.activeMs) +
-    " · Elapsed " + time(tracked?.timing?.elapsedMs ?? (entry?.historical ? entry.elapsedMs : span)));
+    " · Elapsed " + time(elapsedMilliseconds(completion, entry)));
   for (const [index, exercise] of completion.exercises.entries()) {
     add(parent, "h3", label(exercise.exerciseId, names));
     const member = tracked?.exercises[index];

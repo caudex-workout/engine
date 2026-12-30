@@ -296,7 +296,13 @@ export async function decodeBackup(file) {
   return validateAthlete(athlete);
 }
 
+function checkPlanReceipt({ estimatedDurationMinutes: minutes, resolvedAt }) {
+  if (minutes != null) check(Number.isInteger(minutes) && minutes >= 1 && minutes <= 240);
+  if (resolvedAt !== undefined) check(typeof resolvedAt === "string" && Number.isFinite(Date.parse(resolvedAt)));
+}
+
 function checkRotation(rotation, customIds, programs) {
+  checkPlanReceipt(rotation);
   const { before, next, selection, accepted, decision, evaluation, prescription, members } = rotation;
   check([1, 2].includes(selection.version) && selection.version === before.definition.version && typeof selection.equipment === "string" &&
     typeof selection.id === "string" && selection.id === before.definition.id.bytes &&
@@ -446,6 +452,7 @@ function validateAthlete(athlete) {
   const customIds = new Set((athlete.customExercises ?? []).map(e => e.id));
   const ids = new Set();
   for (const entry of [...entries, ...(pending?.completion ? [pending] : [])]) {
+    checkPlanReceipt(entry);
     if (entry !== pending) check(Number.isFinite(Date.parse(entry.date)));
     check(Array.isArray(entry.corrections ?? []) && (entry.corrections ?? []).every(note =>
       Number.isFinite(Date.parse(note.date)) && typeof note.text === "string" && note.text.length <= 500));
@@ -501,6 +508,7 @@ function validateAthlete(athlete) {
       Object.hasOwn(state, "data") && JSON.stringify(lanes[key]) === JSON.stringify(state));
   }
   if (preview) {
+    if (preview.estimate) checkPlanReceipt(preview.estimate);
     check(preview.result.ok && Array.isArray(preview.result.recommendation.exercises) && preview.context.intent &&
       Number.isFinite(Date.parse(preview.context.asOf)) && preview.context.intent.instanceId === planning.instance.id);
     check(preview.context.intent.planningStateRevision === planning.state.revision);

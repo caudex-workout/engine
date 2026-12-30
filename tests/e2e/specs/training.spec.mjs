@@ -32,6 +32,7 @@ test("plateau review compares accepted occurrences with original targets without
   }
   const before = await stored(page);
   await page.goto("./#progress");
+  await expect(coach).toContainText("3 of 3 resolved program sessions completed");
   await expect(coach).toContainText("Bench press · 3 comparable sessions");
   await expect(coach).toContainText("2 consecutive misses");
   await expect(coach).toContainText("Keep current targets");
@@ -160,6 +161,13 @@ test("switching library programs preserves guided progress and each rotation aft
   await expect(coach).toContainText("Next visit · 1");
   const [after] = await stored(page);
   expect(after.entries[1].rotation.decision).toBe("hold");
+  await page.goto("./#upcoming");
+  await expect(coach.getByLabel("Inspect rotation")).toHaveValue("rolling_recovered");
+  await expect(coach).toContainText(/readiness/i);
+  await coach.getByLabel("Inspect rotation").selectOption(first);
+  await expect(coach).toContainText("Next · Visit 2");
+  expect((await stored(page))[0]).toEqual(after);
+  await page.goto("./#program");
   expect(after.entries[1].rotation.accepted).toBeUndefined();
   expect(after.entries[1].completion).toBeDefined();
   expect(after.planning).toEqual(original.planning);
@@ -349,6 +357,10 @@ test("track, resume and repeat a timed workout offline without a program", async
   expect(logged.actualMetrics).toHaveLength(2);
   expect(logged.actualMetrics).toContainEqual({ code: "duration", value: { amount: "48", unit: "s" } });
   expect(logged.actualMetrics).toContainEqual({ code: "rpe", value: { amount: "8", unit: "rpe" } });
+  await page.goto("./#progress");
+  await expect(coach).toContainText("Actual set duration");
+  await expect(coach.locator("article .bar")).toContainText("0:48");
+  await expect(coach).not.toContainText("Estimated max");
   await page.goto("./#history");
   await coach.locator("summary").filter({ hasText: "Completed" }).click();
   await expect(coach).toContainText("Plank");
@@ -609,6 +621,10 @@ test("swap just the remaining work and save without consuming the program occurr
   expect(after.entries[0].completion.exercises[index + 1].sets[0].actualMetrics).toContainEqual({
     code: "repetitions", value: { amount: "4", unit: "count" },
   });
+  await page.goto("./#upcoming");
+  await expect(coach).toContainText("Next · 1 · upper");
+  expect((await stored(page))[0]).toEqual(after);
+  await page.goto("./#today");
   expect(after.entries[0]).toMatchObject({ advanced: false, attribution: "substituted", performance: "unknown" });
   await page.reload();
   await click("Generate workout");
@@ -931,6 +947,12 @@ test("an assisted set carries editable assistance and effort without converting 
   expect(source.status).toBe("open");
   expect(recorded.actualMetrics).toContainEqual({ code: "assistance", value: { amount: "15", unit: "lb" } });
   expect(recorded.actualMetrics.some(metric => metric.code === "load")).toBe(false);
+  await click("Record set");
+  await click("Finish workout");
+  await page.goto("./#progress");
+  await expect(coach).toContainText("Actual assistance · lb");
+  await expect(coach).not.toContainText("Actual load");
+  await expect(coach).not.toContainText("Estimated max");
 });
 
 test("removing a rotation workout preserves the visit and discards its targets", async ({ page }) => {

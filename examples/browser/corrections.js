@@ -227,6 +227,7 @@ export async function changeWorkout({ athlete, engine, catalog, save, clock }, o
       // Retain the schedule receipt even for a held visit that started a new rotation.
       const { cycle, date, rotation, intent, proposal, phase, advanced, manual, prescription } = entry;
       entries[index] = { cycle, date, rotation, intent, proposal, phase, advanced, manual, prescription,
+        resolvedAt: entry.resolvedAt ?? entry.originalMissDate ?? (advanced ? entry.recordedAt : undefined),
         seeded: entry.seeded, deleted: true, deletedAt: now, superseded: true };
     } else entries.splice(index, 1);
   } else {
@@ -239,6 +240,7 @@ export async function changeWorkout({ athlete, engine, catalog, save, clock }, o
     const id = crypto.randomUUID();
     const linked = link(next, association, date, id);
     const record = { ...linked.record, historical: true, recordedAt: now, performance: "unknown", attribution: "unknown" };
+    if (record.advanced) record.resolvedAt ??= record.originalMissDate ?? now;
     project(record, draft, id, engine, catalog);
     if (linked.index != null) entries.splice(linked.index, 1);
     const position = entries.findIndex(e => Date.parse(e.date) > time);
