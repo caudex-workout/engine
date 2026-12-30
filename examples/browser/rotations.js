@@ -1,6 +1,6 @@
 import { explanations, rotationKilograms, rotationLoad } from "./views.js";
 import { workout } from "./volume-coach.js";
-import { availableEquipment } from "./equipment.js";
+import { availableEquipment, constrainSets, loadIncrement } from "./equipment.js";
 
 const bytes = value => ({ bytes: value });
 const title = id => id.replaceAll("_", " ").replaceAll("-", " ").replace(/^./, c => c.toUpperCase());
@@ -81,8 +81,20 @@ export function rotations(root, athlete, ui, call, clock, start) {
       (!equipment || e.rotation.selection.equipment === equipment))?.rotation;
     const recent = previous();
     const controls = row(body);
+    const available = new Set(availableEquipment(athlete));
+    // Library recipes use generic support IDs and include plates with a barbell.
+    if (available.has("barbell")) available.add("plates");
+    if (available.has("squat-rack")) available.add("rack");
+    if (available.has("flat-bench") || available.has("adjustable-bench")) available.add("bench");
+    const missingGear = example => example.available_equipment_ids.map(e => e.bytes)
+      .filter(id => !available.has(id));
+    const labels = item.equipment.map(equipment => {
+      const { example } = library({ example: { id: item.id, version: 2, equipment } });
+      const absent = missingGear(example);
+      return [equipment, kits[equipment] + (absent.length ? " · Missing " + absent.join(", ") : " · Compatible")];
+    });
     const kit = field(controls, "Equipment kit", recent?.selection.equipment ?? item.default_equipment,
-      Object.fromEntries(item.equipment.map(id => [id, kits[id]])));
+      Object.fromEntries(labels));
     const minutes = field(controls, "Time limit (min)", recent?.minutes ?? athlete.config.minutes ?? item.default_minutes);
     const loads = row(body);
     const unit = athlete.config.unit ?? "lb";
@@ -110,7 +122,7 @@ export function rotations(root, athlete, ui, call, clock, start) {
     const main = loadField("Main load", 20);
     const support = loadField("Assistance load", 5);
     const step = loadField("Increment", 2.5);
-    add(body, "small", "Starting loads are rounded to the increment for each visit. Library programs store loads in kilograms to the nearest gram. Guided progression stays separate.");
+    add(body, "small", "Equipment increments override the rotation increment for matching lifts. Library programs store loads in kilograms to the nearest gram. Guided progression stays separate.");
     const readiness = item.id === "rolling_recovered" ? field(body, "Ready to train", "", {
       "": "No observation", chest: "Chest", quads: "Quadriceps", back: "Back",
     }) : null;
@@ -147,15 +159,11 @@ export function rotations(root, athlete, ui, call, clock, start) {
       const state = current();
       const version = state ? prior.selection.version : 2;
       const selection = { id: item.id, version, equipment };
-      const available = availableEquipment(athlete);
       if (!Number.isInteger(+minutes.value) || +minutes.value < 1 || +minutes.value > 240) throw new Error("Enter 1–240 minutes.");
       const weights = { main: main.kilograms(), support: support.kilograms(), step: step.kilograms() };
       const { example } = library({ example: selection });
-      const missingGear = example.available_equipment_ids.filter(({ bytes: id }) =>
-        !available.includes(id) && !(id === "plates" && available.includes("barbell")) &&
-        !(id === "rack" && available.includes("squat-rack")) &&
-        !(id === "bench" && available.some(key => key.endsWith("-bench"))));
-      if (missingGear.length) throw new Error("Update equipment in Settings or choose another kit. Missing " + missingGear.map(e => e.bytes).join(", "));
+      const absent = missingGear(example);
+      if (absent.length) throw new Error("Switch equipment or choose another kit. Missing " + absent.join(", "));
       const input = { selection, available_equipment_ids: example.available_equipment_ids,
         instance_id: state ? state.instance_id : bytes(crypto.randomUUID()),
         athlete_id: bytes(athlete.id), history: { workouts: [] },
@@ -184,26 +192,41 @@ export function rotations(root, athlete, ui, call, clock, start) {
         if (!rotation?.accepted || rotation.superseded || rotation.before.instance_id.bytes !== saved.instance.id.bytes) continue;
         for (const proposal of rotation.evaluation.progressionStateProposals) lanes.set(proposal.stateId, proposal.state);
       }
+      const catalog = saved.catalog.exercises.map(e => ({ id: e.id.bytes, name: title(e.id.bytes),
+        equipmentIds: e.equipment_ids.map(id => id.bytes), movementTags: (e.movement_tags ?? []).map(id => id.bytes),
+        ...(e.knowledge && { knowledge: e.knowledge }),
+        muscleContributions: e.muscle_contributions.map(m => ({ muscleId: m.muscle_id.bytes, role: m.role })) }));
       for (const slot of compose.slots) {
         const accepted = lanes.get(slot.progression.state_id.bytes);
         if (accepted) slot.progression.method.policy.state = accepted;
         const config = slot.progression.method.policy.config;
         if (!config.initialLoad) continue;
         config.initialLoad.amount = slot.id.bytes === "primary" || (item.id === "novice_linear" && slot.presence === "required") ? String(weights.main) : String(weights.support);
-        config.loadIncrement.amount = String(weights.step);
+        const exercise = catalog.find(e => e.id === slot.selection.fixed.bytes);
+        const increment = loadIncrement(athlete, exercise);
+        const step = increment ? rotationKilograms(increment) : weights.step;
+        if (step < 0.001) throw new Error("Library increments must be at least one gram.");
+        config.loadIncrement.amount = String(step);
       }
       const excluded = Object.keys(athlete.preferences ?? {}).filter(id => athlete.preferences[id] === "excluded");
       compose.constraints.excluded_exercise_ids = excluded.map(id => bytes(aliases.get(id) ?? id));
       const { session } = call("adaptVolume", { version: 1, operation: { compose } }).result;
       if (!session) throw new Error("Check your equipment, time and excluded exercises for this rotation.");
-      const { prescription, plan } = session;
+      const { prescription, plan } = structuredClone(session);
       const role = title(plan.origin.role_id.bytes);
-      const catalog = saved.catalog.exercises.map(e => ({ id: e.id.bytes, name: title(e.id.bytes),
-        equipmentIds: e.equipment_ids.map(id => id.bytes), movementTags: (e.movement_tags ?? []).map(id => id.bytes),
-        ...(e.knowledge && { knowledge: e.knowledge }),
-        muscleContributions: e.muscle_contributions.map(m => ({ muscleId: m.muscle_id.bytes, role: m.role })) }));
+      let adjusted = false;
+      for (const lift of prescription.exercises) {
+        const exercise = catalog.find(e => e.id === lift.exerciseId);
+        if (constrainSets(athlete, exercise, lift.sets)) {
+          adjusted = true;
+          for (const set of lift.sets) for (const metric of set.targetMetrics) {
+            if (metric.code === "load") metric.value.amount = String(rotationKilograms(metric.value));
+          }
+        }
+      }
       preview.replaceChildren();
       add(preview, "h3", "Visit " + (saved.state.revision + 1) + " · " + role + (plan.origin.phase ? " · " + plan.origin.phase : ""));
+      if (adjusted) add(preview, "p", "Loads adjusted for available equipment.");
       const used = plan.metrics.estimated_duration_minutes;
       const reason = session.realization?.binding?.replaceAll("_", " ") ??
         (plan.omitted_slots.some(slot => slot.reason === "no_eligible_candidate") ? "Optional work unavailable"
@@ -230,7 +253,7 @@ export function rotations(root, athlete, ui, call, clock, start) {
           title(saved.program.blocks[0].schedule.rotation.role_ids[next.session_cursor].bytes);
         return start({ selection, name: item.name, role, nextRole, phase: plan.origin.phase, catalog, prescription, before: saved.state, next,
           definitionMinutes: input.minutes, minutes: +minutes.value, ...weights });
-      });
+      }).dataset.rotationPreview = "";
       button(preview, "Dismiss preview", refresh, "secondary");
     }
     const action = button(body, "Preview rotation", () => {

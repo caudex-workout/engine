@@ -1,7 +1,7 @@
 import { validProgressions } from "./guided.js";
 import { acceptedLoads } from "./corrections.js";
 import { validateLibrary, validCustomProjection } from "./library.js";
-import { validateEquipment } from "./equipment.js";
+import { activeCollection, validateCollections, validInventory } from "./collections.js";
 import { validateTemplates } from "./templates.js";
 import { resolveNextSession, validateProgram, proposeProgramAdvancement, seconds } from "@caudex-workout/engine";
 import { IndexedDbPersistenceAdapter } from "@caudex-workout/persistence-indexeddb";
@@ -389,6 +389,14 @@ function checkIndependentTargets(record) {
   }
 }
 
+// Today can subtract equipment. Historical snapshots are independent of live IDs.
+function checkAvailability(context, environment) {
+  const ids = context?.equipmentIds;
+  if (ids === undefined) return;
+  check(Array.isArray(ids) && ids.length <= environment.available.length &&
+    new Set(ids).size === ids.length && ids.every(id => environment.available.includes(id)));
+}
+
 function validateAthlete(athlete) {
   const { id, config, profile, planning, entries, lanes, log, workoutId, tracking, preview, pending } = athlete;
   check(Number.isSafeInteger(athlete.cycle) && athlete.cycle > 0 && Number.isSafeInteger(athlete.offset ?? 0));
@@ -416,13 +424,20 @@ function validateAthlete(athlete) {
     if (!planning.state.completed) resolveNextSession({ ...planning, occurrence: { id: "restore" } });
   }
   validateLibrary(athlete);
-  check(validateEquipment(athlete) && validateTemplates(athlete));
+  check(validateCollections(athlete) && validateTemplates(athlete));
+  checkAvailability(preview?.context ?? pending?.context, activeCollection(athlete));
   const customIds = new Set((athlete.customExercises ?? []).map(e => e.id));
   const ids = new Set();
   for (const entry of [...entries, ...(pending?.completion ? [pending] : [])]) {
     if (entry !== pending) check(Number.isFinite(Date.parse(entry.date)));
     check(Array.isArray(entry.corrections ?? []) && (entry.corrections ?? []).every(note =>
       Number.isFinite(Date.parse(note.date)) && typeof note.text === "string" && note.text.length <= 500));
+    if (entry.environment !== undefined) {
+      const environment = entry.environment;
+      check(typeof environment?.name === "string" && environment.name.trim() &&
+        environment.name.length <= 60 && validInventory(environment));
+      checkAvailability(entry.context, environment);
+    }
     checkTiming(entry.tracked, entry);
     checkIndependentTargets(entry);
     if (entry.prescription) checkPrescription(entry.prescription);

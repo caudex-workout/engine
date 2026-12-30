@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Manage [named equipment collections](examples/browser/README.md#exercises-templates-and-equipment)
+  in the browser. Copy a setup between athletes, set load limits and switch
+  environments for one workout while retaining progression and history.
+
 - Clarify browser enrollment, switch local athletes from the training
   header and preserve active set drafts. Configure progression by lift
   and edit library rotation loads and increments in pounds or kilograms.

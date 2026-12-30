@@ -112,6 +112,13 @@ test("a complete athlete backup restores active tracking and rejects damaged inp
   const before = await stored(page);
   expect(copy.athlete).toEqual(before[0]);
   const restore = coach(page).getByLabel("Restore backup");
+  const invalidGear = structuredClone(copy);
+  invalidGear.athlete.preview.context.equipmentIds.push("unknown-equipment");
+  invalidGear.sha256 = createHash("sha256").update(JSON.stringify(invalidGear.athlete)).digest("hex");
+  await restore.setInputFiles({ name: "invalid-gear.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(invalidGear)) });
+  await expect(coach(page).getByRole("alert")).toContainText("backup");
+  expect(await stored(page)).toEqual(before);
   const invalidTime = structuredClone(copy);
   const workout = invalidTime.athlete.tracking.snapshot.workouts[0];
   expect(workout.timing).toEqual({ elapsedMs: 0, activeMs: 0 });
@@ -490,4 +497,51 @@ test("same-name athlete switching preserves offline workout drafts and isolates 
   expect(await stored(page)).toEqual(before.filter(a => a.id === guided.id));
   await page.goto("./#today");
   await expect(reps).toHaveValue("9");
+});
+
+test("legacy inventory migrates on first switch and restores without dangling collection references", async ({ page }) => {
+  await page.goto("./");
+  await action(page, "Track without a program").click();
+  await expect(action(page, "Start empty workout")).toBeVisible();
+  await page.goto("./#settings");
+  const restore = async (athlete, valid) => {
+    const sha256 = createHash("sha256").update(JSON.stringify(athlete)).digest("hex");
+    const backup = { format: "caudex-training", version: 2, athlete, sha256 };
+    if (valid) page.once("dialog", dialog => dialog.accept());
+    await coach(page).getByLabel("Restore backup").setInputFiles({
+      name: "equipment.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(backup)),
+    });
+    await expect(coach(page)).not.toHaveAttribute("inert", "");
+    if (!valid) await expect(coach(page).getByRole("alert")).toContainText("backup");
+  };
+  const [old] = await stored(page);
+  delete old.collections;
+  delete old.usualCollectionId;
+  old.inventory = { available: ["bodyweight", "dumbbell"], increments: { dumbbell: { amount: "2.5", unit: "kg" } } };
+  await restore(old, true);
+  const gear = coach(page).getByRole("combobox", { name: "Switch equipment" });
+  await expect(gear).toHaveValue("legacy");
+  expect((await stored(page))[0].inventory).toEqual(old.inventory);
+  await gear.selectOption("full");
+  await expect.poll(async () => (await stored(page))[0].temporaryCollectionId).toBe("full");
+  const [migrated] = await stored(page);
+  expect(migrated.inventory).toBeUndefined();
+  expect(migrated.collections).toMatchObject([{ ...old.inventory, id: migrated.usualCollectionId }]);
+  await page.goto("./#settings");
+  for (const edit of [
+    a => { a.usualCollectionId = "missing"; },
+    a => { a.temporaryCollectionId = "missing"; },
+    a => { a.collections.push(a.collections[0]); },
+    a => { a.collections[0].limits = { dumbbell: { min: { amount: "30", unit: "kg" }, max: { amount: "40", unit: "lb" } } }; },
+  ]) {
+    const copy = structuredClone(migrated);
+    edit(copy);
+    await restore(copy, false);
+    expect(await stored(page)).toEqual([migrated]);
+  }
+  await gear.selectOption("legacy");
+  await expect.poll(async () => (await stored(page))[0].temporaryCollectionId).toBeUndefined();
+  await restore(migrated, true);
+  await expect(gear).toHaveValue("full");
+  expect((await stored(page))[0].collections).toEqual(migrated.collections);
 });

@@ -1,7 +1,27 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createCaudex, lb, kg, reps, load } from "@caudex-workout/engine";
+import { saveCollection, selectCollection, validateCollections } from "./browser/collections.js";
 import { exerciseTargets } from "./browser/targets.js";
+
+// A journal can hold 64 custom environments in addition to both presets.
+{
+  const journal = { config: {} };
+  const item = { available: ["bodyweight"], increments: {} };
+  const add = name => saveCollection(journal, { ...item, name });
+  assert.throws(() => add(" "), /name/);
+  assert.throws(() => add("a".repeat(61)), /name/);
+  add("a".repeat(60));
+  assert.throws(() => add("A".repeat(60)), /different/);
+  for (let index = 1; index < 63; index++) add("Gym " + index);
+  assert.equal(validateCollections(journal), true);
+  add("Gym 63");
+  assert.equal(validateCollections(journal), true);
+  assert.throws(() => add("Gym 64"), /64/);
+  assert.equal(journal.collections.length, 64);
+  journal.collections.push({ ...item, id: "extra", name: "Extra" });
+  assert.equal(validateCollections(journal), false);
+}
 
 const engine = await createCaudex();
 const fixture = JSON.parse(readFileSync("node_modules/@caudex-workout/engine/fixtures/requests/recommendation.json", "utf8"));
@@ -48,6 +68,20 @@ try {
   assert.deepEqual(target(loaded, "load"), lb("32.5"), loaded.reason);
   assert.equal(loaded.programming.stateId, "extra:" + id);
   assert.deepEqual(athlete, before);
+  // A temporary collection changes the dumbbell grid for this setup
+  // without changing the preceding session or the usual inventory.
+  const traveler = structuredClone(athlete);
+  const hotel = saveCollection(traveler, {
+    name: "Hotel", available: ["bodyweight", "dumbbell", "flat-bench"],
+    increments: { dumbbell: lb(5) }, limits: { dumbbell: { min: lb(2), max: lb(29) } },
+  });
+  selectCollection(traveler, hotel.id);
+  const atHotel = () => exerciseTargets({ ...ui, athlete: traveler }, id);
+  const limited = atHotel();
+  assert.deepEqual(target(limited, "load"), lb(27), limited.reason);
+  assert.deepEqual(traveler.entries, before.entries);
+  selectCollection(traveler, traveler.usualCollectionId);
+  assert.deepEqual(target(atHotel(), "load"), lb("32.5"));
   athlete.inventory.increments.dumbbell = kg("1.25");
   record(id, [reps(12), load(kg(20))]);
   const metric = suggest(id);

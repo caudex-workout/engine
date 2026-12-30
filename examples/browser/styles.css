@@ -311,3 +311,13 @@ body:has(#training:not([hidden])) footer { display: none; }
 .training-context option { background: var(--surface); }
 #coach button.destructive { background: #8a2424; border: 1px solid #ff928b; color: white; }
 #coach button.destructive:hover { background: #a52d2d; }
+
+#coach .training-context .equipment-context {
+  display: flex; flex: 0 1 auto; align-items: center; gap: .4rem; max-width: 100%;
+}
+#coach .training-context select { min-width: 0; }
+#coach .training-context select:disabled { opacity: .8; }
+#coach .equipment-list {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: .35rem 1.5rem; padding-left: 1.25rem; overflow-wrap: anywhere;
+}

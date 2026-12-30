@@ -1,3 +1,4 @@
+import { usualEquipmentField } from "./collection-ui.js";
 import { guided, mainLifts, liftPolicy, laneId } from "./guided.js";
 import { durationFields, formatDuration } from "./duration.js";
 import { records } from "@caudex-workout/exercise-catalog";
@@ -19,8 +20,11 @@ export function moveButton(parent, ui, item, direction, move) {
   control.prepend(arrow);
 }
 
-export function preferences(parent, { field, row, add, details, button, names }, current, submit, lanes = {}) {
+export function preferences(parent, ui, athlete, submit) {
+  const { field, row, add, details, button, names } = ui;
+  const current = athlete?.config;
   const c = current ?? {};
+  const lanes = athlete?.lanes ?? {};
   if (!current) {
     add(parent, "h2", "Set up your training");
     add(parent, "p", "Choose a guided program for Today or track independently. Either way, you can start a separate rotation in Program → Program library. Each schedule keeps its own position and targets.");
@@ -34,14 +38,19 @@ export function preferences(parent, { field, row, add, details, button, names },
   const unit = field(basic, "Display loads", c.unit ?? "lb", { lb: "Pounds", kg: "Kilograms" });
   const restFields = parent => durationFields(parent, { field, add }, { amount: String(c.rest ?? 90), unit: "s" }, "Rest");
   const rest = current ? restFields(basic) : null;
-  if (!current) button(parent, "Track without a program", () => submit({
+  const gear = usualEquipmentField(parent, ui, athlete);
+  function applyPreferences(input) {
+    // The original config field remains a preset for older guided snapshots.
+    const equipment = ["home", "full"].includes(gear.value) ? gear.value : c.equipment ?? "full";
+    return submit({ ...input, equipment }, gear.value);
+  }
+  if (!current) button(parent, "Track without a program", () => applyPreferences({
     name: name.value, unit: unit.value, program: "manual", rest: 90,
   }));
   if (!current) add(parent, "h3", "Optional guided program for Today");
   const planRow = row(parent);
   const goal = field(planRow, "Primary goal", c.goal ?? "hypertrophy", { hypertrophy: "Build muscle", strength: "Build strength" });
   const program = field(planRow, "Program", c.program ?? "upper", { manual: "No program", upper: "Adaptive chest", split: "Upper / lower", "full-body": "Full body A / B" });
-  const gear = field(planRow, "Usual equipment", c.equipment ?? "full", { full: "Full gym", home: "Home gym" });
   const minutes = field(planRow, "Session minutes", c.minutes ?? 45);
   const frequency = field(planRow, "Sessions per week", c.frequency ?? 3);
   const guidance = add(parent, "p");
@@ -126,7 +135,7 @@ export function preferences(parent, { field, row, add, details, button, names },
       outcome.textContent = manual ? "No schedule or workout will start." :
         program.selectedOptions[0].textContent + " will open at session 1 on Today. Recording begins only when you accept a workout.";
     }
-    for (const input of [goal, gear, minutes, frequency]) input.parentElement.hidden = manual;
+    for (const input of [goal, minutes, frequency]) input.parentElement.hidden = manual;
     methodRow.hidden = policies.hidden = methodGuide.hidden = more.hidden = manual;
     if (manual) {
       guidance.textContent = "Track independently. Choose a program here whenever you want recommendations.";
@@ -156,13 +165,13 @@ export function preferences(parent, { field, row, add, details, button, names },
     if (!Number.isInteger(restSeconds) || restSeconds < 1 || restSeconds > 1800) {
       throw new Error("Enter 1–1800 whole seconds for rest.");
     }
-    if (program.value === "manual") return submit({ ...c, name: name.value, unit: unit.value, program: "manual", rest: restSeconds });
+    if (program.value === "manual") return applyPreferences({ ...c, name: name.value, unit: unit.value, program: "manual", rest: restSeconds });
     for (const [input, max] of [[frequency, 7], [minutes, 240]]) {
       if (!Number.isInteger(+input.value) || +input.value < 1 || +input.value > max) {
         throw new Error(`Enter 1–${max} for ${input.parentElement.textContent}.`);
       }
     }
-    return submit({ name: name.value, program: program.value, goal: goal.value, equipment: gear.value,
+    return applyPreferences({ name: name.value, program: program.value, goal: goal.value,
       progressions: readPolicies(), minutes: +minutes.value, sessions: +sessions.value, unit: unit.value,
       frequency: +frequency.value, experience: experience.value, fly: program.value === "full-body" ? "either" : fly.value,
       days: boxes.filter(box => box.checked).map(box => box.value), rest: restSeconds });
@@ -170,10 +179,9 @@ export function preferences(parent, { field, row, add, details, button, names },
   describe();
 }
 
-export function profile(config, equipment) {
+export function profile(config) {
   return {
     goals: { primary: { id: config.goal } },
-    locations: [{ id: "usual", equipment: equipment[config.equipment].map(equipmentId => ({ equipmentId })) }],
     schedule: { cadence: "rolling", preferredSessionsPerWeek: config.frequency, preferredDays: config.days },
     duration: { preferredMinutes: config.minutes },
     experience: config.experience ? { resistanceTraining: config.experience } : undefined,

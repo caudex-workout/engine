@@ -9,7 +9,9 @@ import { progress } from "./progress.js";
 import { correctSet, changeWorkout } from "./corrections.js";
 import { library } from "./library.js";
 import { templates, addToTemplate } from "./templates.js";
-import { availableEquipment, configureMethod, equipmentSettings, progression } from "./equipment.js";
+import { configureMethod, constrainSets, progression } from "./equipment.js";
+import { activeCollection, usualCollection, selectCollection } from "./collections.js";
+import { equipmentHeader, equipmentSettings } from "./collection-ui.js";
 import { openStore, dataControls, decodeBackup } from "./store.js";
 import { track as train, startManual, addCatalogExercise, includeExercise, forEvaluation, workoutCatalog, exerciseNames } from "./training.js";
 import { preferences, profile, excluded, displayMetrics, explanations, summary } from "./views.js";
@@ -190,18 +192,25 @@ export async function mountAthlete(root, inspect, methods) {
   const metrics = list => sandbox ? rawMetrics(list) : displayMetrics(list, athlete.config.unit ?? "lb");
   const ui = { methods, root, add, row, field, details, button, metrics, names, save, run, engine, forEvaluation, startSuggested };
   function gear() {
-    return sandbox ? equipment[athlete.config.equipment] : availableEquipment(athlete);
+    return sandbox ? equipment[athlete.config.equipment] : activeCollection(athlete).available;
   }
   function exercisePreferences() {
     const levels = { ...athlete.preferences };
     for (const id of excluded(athlete.config.fly)) levels[id] = "excluded";
     return Object.entries(levels).map(([targetId, level]) => ({ targetKind: "exercise", targetId, level }));
   }
+  function syncLocations(target) {
+    function location(id, collection) {
+      return { id, name: collection.name, equipment: collection.available.map(equipmentId => ({
+        equipmentId, minimumLoadIncrement: collection.increments[equipmentId],
+      })) };
+    }
+    target.profile.locations = [location("usual", usualCollection(target))];
+    if (target.temporaryCollectionId) target.profile.locations.push(location("active", activeCollection(target)));
+  }
   function syncProfile() {
     athlete.profile.exercisePreferences = exercisePreferences();
-    athlete.profile.locations = [{ id: "usual", equipment: gear().map(equipmentId => ({
-      equipmentId, minimumLoadIncrement: athlete.inventory?.increments[equipmentId],
-    })) }];
+    syncLocations(athlete);
   }
   function route() {
     return location.hash.slice(1) || "today";
@@ -232,8 +241,10 @@ export async function mountAthlete(root, inspect, methods) {
     if (!athlete) return;
     if (list.length === 1) {
       add(context, "span", athlete.config.name, "eyebrow");
-      return;
-    }
+    } else athletePicker(context, list);
+    equipmentHeader(context, ui, athlete);
+  }
+  function athletePicker(context, list) {
     const picker = add(context, "select");
     picker.setAttribute("aria-label", "Switch athlete");
     const counts = new Map();
@@ -251,11 +262,11 @@ export async function mountAthlete(root, inspect, methods) {
       });
     };
   }
-  function settings() {
+  function settings(list) {
     if (athlete) {
       add(root, "h2", "Athlete & training");
       if (!athlete.workoutId && !athlete.pending && !athlete.preview) {
-        preferences(root, ui, athlete.config, input => {
+        preferences(root, ui, athlete, (input, collectionId) => {
           const config = personalConfig(input);
           const restart = config.program !== athlete.config.program || config.sessions !== athlete.config.sessions ||
             mainLifts(config.program).some(id => {
@@ -265,25 +276,22 @@ export async function mountAthlete(root, inspect, methods) {
             });
           if (config.program === "manual") {
             if (athlete.planning && !confirm("Stop the guided program on Today? Its schedule and volume window will end. Rejoining starts at session 1. History, saved targets and library rotations stay intact.")) return;
-            athlete.config = config;
+          } else if (athlete.planning && restart && !confirm("Replace the guided schedule and volume window? Today will start at session 1 · " + (config.program === "full-body" ? "A" : "upper") + ". History, compatible targets and library rotations stay intact.")) return;
+          if (collectionId !== usualCollection(athlete).id) selectCollection(athlete, collectionId, true);
+          athlete.config = config;
+          if (config.program === "manual") {
             if (athlete.planning) athlete.cycle++;
             delete athlete.planning;
             delete athlete.volume;
             return save();
           }
-          if (athlete.planning && restart && !confirm("Replace the guided schedule and volume window? Today will start at session 1 · " + (config.program === "full-body" ? "A" : "upper") + ". History, compatible targets and library rotations stay intact.")) return;
-          if (athlete.inventory && config.equipment !== (athlete.config.equipment ?? "full")) {
-            if (!confirm("Replace your equipment list and increments with this gym preset?")) return;
-            delete athlete.inventory;
-          }
-          athlete.config = config;
-          Object.assign(athlete.profile, profile(config, equipment));
+          Object.assign(athlete.profile, profile(config));
           if (!athlete.planning) athlete.planning = cycle(athlete, methods);
           else if (restart) newCycle();
           return save();
-        }, athlete.lanes);
+        });
       } else add(root, "p", "Finish the current session or clear your plan on Today before editing preferences.");
-      if (!athlete.pending && !athlete.preview) equipmentSettings(root, ui, athlete);
+      equipmentSettings(root, ui, athlete, list);
       preferences(details(root, "Add another athlete"), ui, null, create);
     }
     if (!athlete) add(root, "a", "Set up an athlete").href = "#today";
@@ -376,7 +384,7 @@ export async function mountAthlete(root, inspect, methods) {
       if (athlete?.workoutId && !canAdd) add(root, "p", "Resume your workout to add exercises.");
       if (!athlete) add(root, "a", "Set up tracking to start a workout").href = "#today";
       if (athlete?.pending) add(root, "a", "Review your last session before starting another").href = "#today";
-    } else if (page === "settings") settings();
+    } else if (page === "settings") settings(list);
     else if (!athlete) {
       preferences(root, ui, null, create);
       dataControls(details(root, "Restore from a backup"), journal, athlete, run, render);
@@ -578,6 +586,7 @@ export async function mountAthlete(root, inspect, methods) {
       if (!active) throw new Error("Saved workout unavailable. Reload to retry.");
       if (active.workout.status === "abandoned") {
         delete athlete.workoutId;
+        delete athlete.temporaryCollectionId;
         delete athlete.preview;
         return save();
       }
@@ -619,11 +628,12 @@ export async function mountAthlete(root, inspect, methods) {
     const id = crypto.randomUUID();
     const fresh = { id, config, cycle: 1, entries: [], lanes: {}, log: [],
       profile: { id } };
+    if (!sandbox) syncLocations(fresh);
     if (config.program !== "manual") {
       Object.assign(fresh.profile, sandbox ? {
         goals: { primary: { id: config.goal } },
         locations: [{ id: "usual", equipment: equipment[config.equipment].map(equipmentId => ({ equipmentId })) }],
-      } : profile(config, equipment));
+      } : profile(config));
       fresh.planning = cycle(fresh, methods);
     }
     if (config.seeded) {
@@ -888,12 +898,19 @@ export async function mountAthlete(root, inspect, methods) {
     const request = {
       schemaVersion: 1, asOf, ...trainingHistory(true), athleteProfile: athlete.profile,
       program: { ...intent.program, exercises },
-      trainingContext: { locationId: "usual", availableMinutes: minutes,
+      trainingContext: { locationId: athlete.temporaryCollectionId ? "active" : "usual", availableMinutes: minutes,
         equipment: { removals: gear().filter(id => !equipmentIds.includes(id)) } },
     };
     const { result, historyWarning } = recommendWithHistory(call, request, names);
     if (!result.ok) throw new Error(JSON.stringify(result.issues));
-    athlete.preview = { context, result, realization, historyWarning, estimate };
+    // Keep the logged engine response intact. Only new proposals use today's load bounds.
+    const proposed = structuredClone(result);
+    let adjusted = false;
+    if (!sandbox) for (const lift of proposed.recommendation.exercises) {
+      const item = catalog.find(item => item.id === lift.exerciseId);
+      if (constrainSets(athlete, item, lift.sets)) adjusted = true;
+    }
+    athlete.preview = { context, result: proposed, realization, historyWarning, estimate, adjusted };
     await save();
   }
   function prescription(parent) {
@@ -907,6 +924,7 @@ export async function mountAthlete(root, inspect, methods) {
     let collect;
     if (!sandbox) {
       add(parent, "p", "Proposed workout · Your program stays here until you review the results.");
+      if (athlete.preview.adjusted) add(parent, "p", "Loads adjusted for available equipment.");
       collect = customize(parent, { ...ui, athlete, catalog });
     } else for (const exercise of result.recommendation.exercises) {
       add(parent, "h4", names[exercise.exerciseId]);
@@ -1080,6 +1098,7 @@ export async function mountAthlete(root, inspect, methods) {
         prescription: athlete.preview?.result.recommendation, acceptedProgression: progress,
         ...(!sandbox && athlete.preview ? { historyWarning: athlete.preview.historyWarning, context: athlete.preview.context, realization: athlete.preview.realization,
           explanations: athlete.preview.result.explanations, metadata: athlete.preview.result.metadata } : {}) });
+      if (completion) delete athlete.temporaryCollectionId;
       delete athlete.pending;
       delete athlete.preview;
       await save();

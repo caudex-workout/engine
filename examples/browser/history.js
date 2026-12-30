@@ -1,3 +1,4 @@
+import { inventory } from "./collection-ui.js";
 import { historyEditor } from "./history-editor.js";
 import { associations } from "./corrections.js";
 import { progressionChanges } from "./decisions.js";
@@ -64,6 +65,11 @@ function notes(panel, entry, ui) {
 
 function decisions(panel, entry, ui, names) {
   const { add, details } = ui;
+  if (entry.environment) {
+    const gear = details(panel, "Equipment · " + entry.environment.name);
+    const available = entry.context?.equipmentIds ?? entry.environment.available;
+    inventory(gear, add, { ...entry.environment, available });
+  }
   if (entry.historical) add(panel, "p", entry.originalMissDate
     ? "Recorded later · replaced a missed session without advancing again."
     : entry.manual ? "Recorded later · independent workout." : "Recorded later · advanced one session.");

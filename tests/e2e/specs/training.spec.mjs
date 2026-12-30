@@ -996,3 +996,75 @@ test("structural history edits reproject a tracked session without replacing its
   expect(after.prescription).toEqual(before.prescription);
   expect(after.tracked.prescription).toEqual(before.tracked.prescription);
 });
+
+test("a partial home kit needs a rack, while travel and dumbbell rotations remain available", async ({ page }) => {
+  const { coach, click } = await training(page, "Track without a program");
+  const gear = coach.getByRole("combobox", { name: "Switch equipment" });
+  await gear.selectOption("home");
+  await expect.poll(async () => (await stored(page))[0].temporaryCollectionId).toBe("home");
+  await page.goto("./#program");
+  await coach.getByText("Program library", { exact: true }).click();
+  const kit = coach.getByLabel("Equipment kit");
+  await kit.selectOption("barbell");
+  await expect(kit.locator("option:checked")).toContainText(/missing.*rack/i);
+  await coach.getByRole("button", { name: "Preview rotation" }).click();
+  await expect(coach.getByRole("alert")).toContainText(/missing.*rack/i);
+  await expect(coach.getByRole("button", { name: "Start rotation workout" })).toHaveCount(0);
+  for (const id of ["dumbbell", "travel"]) {
+    await kit.selectOption(id);
+    await click("Preview rotation");
+    await expect(coach.getByRole("button", { name: "Start rotation workout" })).toBeVisible();
+    await click("Dismiss preview");
+  }
+  await gear.selectOption("full");
+  await expect.poll(async () => (await stored(page))[0].temporaryCollectionId).toBeUndefined();
+  await coach.getByText("Program library", { exact: true }).click();
+  await kit.selectOption("barbell");
+  await click("Preview rotation");
+  const start = coach.getByRole("button", { name: "Start rotation workout" });
+  await expect(start).toBeVisible();
+  page.once("dialog", dialog => dialog.dismiss());
+  await gear.selectOption("home");
+  await expect(gear).toHaveValue("full");
+  await expect(start).toBeVisible();
+  page.once("dialog", dialog => dialog.accept());
+  await gear.selectOption("home");
+  await expect(gear).toHaveValue("home");
+  await expect(start).toHaveCount(0);
+  expect((await stored(page))[0].entries).toEqual([]);
+});
+
+test("library prescriptions use the collection’s dumbbell grid and usable range", async ({ page }) => {
+  const { coach, click } = await training(page, "Track without a program");
+  await page.goto("./#settings");
+  await coach.getByLabel("Display loads").first().selectOption("kg");
+  await click("Save preferences");
+  await coach.getByText("Equipment & load increments", { exact: true }).click();
+  const field = name => coach.getByLabel(name, { exact: true });
+  await field("Dumbbell minimum (kg)").fill("6");
+  await field("Dumbbell maximum (kg)").fill("13");
+  await field("Dumbbell increment (kg)").fill("3");
+  await click("Save equipment");
+  await page.goto("./#program");
+  await coach.getByText("Program library", { exact: true }).click();
+  await coach.getByRole("combobox", { name: "Equipment kit" }).selectOption("dumbbell");
+  await field("Main load (kg)").fill("30");
+  await field("Assistance load (kg)").fill("3");
+  await click("Preview rotation");
+  await expect(coach).toContainText("Loads adjusted for available equipment");
+  await click("Start rotation workout");
+  const [active] = await stored(page);
+  const lifts = active.training.rotation.prescription.exercises;
+  const amounts = new Set();
+  for (const lift of lifts) {
+    expect(lift.programming.config.loadIncrement).toEqual({ amount: "3", unit: "kg" });
+    for (const set of lift.sets) {
+      const load = set.targetMetrics.find(m => m.code === "load").value;
+      expect(load.unit).toBe("kg");
+      amounts.add(Number(load.amount));
+    }
+  }
+  expect(amounts).toEqual(new Set([6, 12]));
+  await page.reload();
+  await expect(field("Load (kg)")).toHaveValue("12");
+});

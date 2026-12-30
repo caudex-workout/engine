@@ -11,8 +11,9 @@ W07 verified locally on 2026-12-29.
 W08 verified locally on 2026-12-29.
 W09 verified locally on 2026-12-29.
 W10 verified locally on 2026-12-29.
-Next is W11, equipment collection management.**
-W11–W15 remain open.
+W11 verified locally on 2026-12-29.
+Next is W12, template editing and user-authored programs.**
+W12–W15 remain open.
 Preserve the original probes below for W15.
 
 Use this sequence for dogfooding. Reuse the [stabilization roadmap](roadmap.md)
@@ -739,29 +740,71 @@ copy and archive behavior. Preserve recorded snapshots.
 
 ### W11 — Equipment collection management
 
-Use [training context](../../athlete-profiles-and-training-context.md) locations
-and temporary deltas with W03 eligibility and W05 reset rules. Host owns
-named collections. Decide athlete-private copies versus linked shared records,
-edit rights, backup dependencies and deletion of referenced collections.
-Do not silently change historical snapshots. Extend `equipment`, `athlete`,
-`training` and storage round trips.
+**Ownership and migration.** The browser owns reusable environments.
+`collections.js` keeps two immutable presets and up to 64 custom records
+in each athlete journal. A stable ID selects the usual collection and an
+optional second ID selects a temporary one. Names can change. Duplicate
+another local athlete’s collection to get a new ID and independent inventory.
+This keeps edits, deletion, rollback and exported backups within one journal’s
+revision and integrity checks. There is no live link or external dependency.
+Existing Full/Home preferences still work. An older inventory appears as
+My equipment and migrates on the first collection change. Loading an old
+backup alone does not rewrite it. `store.js` rejects malformed inventories,
+duplicate identities and dangling selections.
 
-- **DF27 · constrained recipe.** `rotations.js` uses allowed kits from
-  `src/programs/catalog.zig` equipmentIds. It checks inventory against the
-  example kit and instantiates its catalog, not arbitrary gear. → Show
-  contents, compatible options and missing items. Test partial kits, aliases,
-  travel and custom inventory. Extend library contracts only for supported
-  new configurations.
-- **DF39 · partial capability.** `views.js` offers Full/Home. `equipment.js`
-  availableEquipment and equipmentSettings expand presets and already support
-  per-athlete checkboxes and increments with mandatory bodyweight. Changing
-  preset can replace overrides after confirmation. One usual inventory lacks
-  named reuse. → Inspect, duplicate, name, edit and select collections.
-  Verify copy independence, increments, archive, athlete isolation and restore.
-- **DF42 · missing contextual switch.** `athlete.js` header does not expose
-  the active inventory. → Pair equipment name with athlete selector. Show
-  temporary vs usual selection. Test narrow layout, active-workout guards,
-  preview invalidation, switching athletes and no unintended restart.
+- **DF39 resolved.** Previously the only editable inventory could be
+  replaced by a preset. `collection-ui.js` exposes contents during setup
+  and in Settings. Inspect, create, duplicate, edit or rename there. Editing
+  a preset saves a new usual copy. Explicit duplication leaves the selection
+  alone. Switch both references away before confirming deletion. A saved
+  workout retains its own inventory, name, increments and bounds, together
+  with any session removals. History reads this snapshot. Older entries
+  without an environment stay unknown. No archive lookup is required.
+- **DF42 resolved.** The header pairs the athlete picker with a wrapping
+  Usual/Temporary selector. The [training context](../../athlete-profiles-and-training-context.md)
+  projects the usual location and, when needed, an active location. Today
+  can remove an additional item. A temporary choice survives reload and
+  athlete switching until the workout is saved or abandoned, or the user
+  returns to usual. Confirm before clearing a guided or library preview.
+  Cancel keeps the proposal and edits. Active, paused and pending sessions
+  lock switching and inventory edits. Equipment changes preserve the guided
+  cursor, volume history, accepted lanes, recorded sets and library visits.
+- **DF27 resolved within the library contract.** `rotations.js` checks
+  each allowed recipe against the engine example and labels compatible
+  kits and missing items. Barbell includes plates, squat rack maps to rack
+  and either bench satisfies generic bench. Travel needs no external gear.
+  The program and kit still identify a rotation. A custom environment may
+  support several recipes without changing their catalogs or fingerprints.
+
+**Prescription boundary.** W03 complete setups govern eligibility, ranking,
+swaps and independent targets. The first complete setup supplies the load
+source. `equipment.js` applies increments to guided methods, independent
+suggestions, library policies and set controls. The browser API exposes
+minimum increments. The host maps newly generated loads onto the selected
+range and step, starting at the minimum or zero. Library policies retain
+gram precision. Enter effective machine resistance and per-hand dumbbell
+loads. Arbitrary plate counts and cable ratios remain outside this browser
+model. Manual entries, edited targets and prior results are preserved.
+
+**Regression coverage.** `tests/browser_targets.mjs` checks collection
+limits and a hotel setup with an offset load grid. Packed `equipment` cases
+exercise long names at 320 px, cross-athlete copies, deletion, history,
+preview cancellation and locks through review. `athlete-storage` covers
+legacy migration, restore and invalid references. `training` covers a
+missing home rack, full-gym aliases, travel, constrained dumbbell loads
+and rotation previews. `manual-journey` checks offline restoration.
+
+**Verification on 2026-12-29.** `zig build check` passed. The packed
+desktop Chromium suite passed 123 tests. After tightening restore checks
+for equipment outside the snapshot, all 25 desktop storage, equipment,
+history and portability cases passed. Seven focused scenarios passed on
+both desktop Chromium and Pixel 7 emulation, including a separate rerun
+with saved preview edits before cancellation. Physical-device testing
+remains with W15.
+
+**W12 handoff.** Preserve original template targets and started workouts.
+Use the active environment when offering compatible additions and keep
+authored programs independent of a particular collection.
 
 ### W12 — Template editing and user-authored programs
 

@@ -1,5 +1,5 @@
 import { CaudexRuntimeError, kg, seconds } from "@caudex-workout/engine";
-import { availableEquipment, configureMethod, equipmentId, equipmentReferences, equipmentSatisfied, loadIncrement } from "./equipment.js";
+import { constrainSets, availableEquipment, configureMethod, equipmentId, equipmentReferences, equipmentSatisfied, loadIncrement } from "./equipment.js";
 import { exerciseById } from "./library.js";
 import { capturedExercise } from "./history-input.js";
 import { activity } from "./volume-coach.js";
@@ -103,10 +103,9 @@ function composeTargets(ui, exerciseId, replacing) {
   if (!definition) return manual("Exercise details are unavailable.");
   const item = capturedExercise(definition);
   const context = athlete.preview?.context;
-  const available = context?.equipmentIds ?? availableEquipment(athlete);
+  const available = availableEquipment(athlete);
   if (!equipmentSatisfied(item, available)) return manual("No complete equipment setup is available today.");
   const gear = [...new Set(equipmentReferences(item).filter(raw => available.includes(equipmentId(raw))))];
-  const current = { ...athlete, inventory: { ...athlete.inventory, available, increments: athlete.inventory?.increments ?? {} } };
   const rest = athlete.config.rest ?? 90;
   const { minutes, limit, transition } = budget(ui, replacing, rest, exerciseId);
   const reduced = context?.readiness === "low" || context?.intent?.phase === "deload" ||
@@ -117,7 +116,7 @@ function composeTargets(ui, exerciseId, replacing) {
   const asOf = context?.asOf ?? new Date(Date.now() + (athlete.offset ?? 0)).toISOString();
   const incompatible = "Recent working sets don’t fit this exercise’s progression method.";
   for (let count = reduced ? 1 : limit; count && (minutes === undefined || minutes > 0); count--) {
-    const methodology = assignment(current, ui.methods, item, workout, count);
+    const methodology = assignment(athlete, ui.methods, item, workout, count);
     if (!methodology) return manual(workout ? incompatible : item.knowledge?.loadingMode === "distance"
       ? "Distance targets aren’t supported." : "No compatible working history for this exercise yet.");
     const work = activity(exerciseId, count, rest, transition);
@@ -138,6 +137,7 @@ function composeTargets(ui, exerciseId, replacing) {
     const outcome = result.successful ?? result.constrained;
     if (outcome) {
       const { sets, programming } = outcome.recommendation.exercises[0];
+      const adjusted = constrainSets(athlete, item, sets);
       const source = workout ? "Based on your last working sets" : "Starter targets";
       const partial = item.knowledge?.loadingMode === "distance_duration" ? " Enter distance yourself."
         : item.knowledge?.loadingMode === "load_duration" ? " Enter load yourself." : "";
@@ -145,7 +145,8 @@ function composeTargets(ui, exerciseId, replacing) {
         : methodology.config.family === "timed" ? "timed work"
         : methodology.config.mode === "assisted" ? "assisted reps" : "repetition targets";
       return { programming, sets: sets.map(set => ({ ...set, restDuration: set.restDuration ?? seconds(rest) })),
-        reason: source + " · " + method + " · " + outcome.plan.estimatedDurationMinutes + " min estimated." + partial };
+        reason: source + " · " + method + " · " + outcome.plan.estimatedDurationMinutes + " min estimated." +
+          (adjusted ? " Load adjusted for available equipment." : "") + partial };
     }
     const timeLimited = result.unsatisfiable?.violations.some(v => v.known_minimum_duration_exceeds_maximum);
     if (!timeLimited) return manual(workout ? incompatible : "No compatible progression method is available.");

@@ -10,6 +10,7 @@ import {
 } from "@caudex-workout/engine";
 import { records } from "@caudex-workout/exercise-catalog";
 import { exerciseById } from "./library.js";
+import { activeCollection } from "./collections.js";
 import { loadIncrement } from "./equipment.js";
 import { capturedExercise, prescribedCompletion } from "./history-input.js";
 
@@ -472,13 +473,13 @@ function loadStep(ui, exerciseId) {
   const { athlete, catalog } = ui;
   const unit = athlete.config.unit ?? "lb";
   const item = workoutCatalog(athlete, catalog).find(item => item.id === exerciseId);
+  const step = item && loadIncrement(athlete, item);
+  if (step) return convert(step, unit, 6);
   const rotation = athlete.training?.rotation;
   if (rotation?.step && rotation.prescription.exercises.some(lift => lift.exerciseId === exerciseId)) {
     return rotationLoad({ amount: rotation.step, unit: "kg" }, unit);
   }
-  const step = item && loadIncrement(athlete, item);
-  if (!step) return unit === "kg" ? 2.5 : 5;
-  return convert(step, unit, 6);
+  return unit === "kg" ? 2.5 : 5;
 }
 
 function setEditor(parent, ui, exercise, set, previous, seconds) {
@@ -809,6 +810,7 @@ function finish(parent, ui) {
   button(panel, preview ? "Finish & review" : "Finish workout", async () => {
     const completion = await active.complete();
     const recorded = {
+      environment: structuredClone(activeCollection(athlete)),
       completion, tracked: active.workout, extras: athlete.training.extras,
       durationSources: athlete.training.durationSources,
       dynamic: athlete.training.dynamic, independent: athlete.training.independent,
@@ -854,6 +856,7 @@ function finish(parent, ui) {
           rotation.evaluationError = error.message;
         }
       }
+      delete athlete.temporaryCollectionId;
       athlete.entries.push({
         ...recorded, repeatedFrom: athlete.training.repeatedFrom,
         prescription: athlete.training.suggestion?.recommendation ?? recorded.rotation?.prescription,
@@ -955,6 +958,7 @@ export function track(ui) {
     delete athlete.training;
     delete athlete.workoutId;
     delete athlete.preview;
+    delete athlete.temporaryCollectionId;
     await save();
   }, "secondary");
 }

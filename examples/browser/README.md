@@ -81,8 +81,29 @@ Preferred exercises appear earlier. Exclusions prevent new selections and can
 be reversed under **Show → Excluded**. A required program lift must be
 available before that session can be generated.
 
-**Settings → Equipment & load increments** refines the gym preset. Enter the
-smallest load change in the displayed unit. Manual logging remains unrestricted.
+Open **Inspect usual equipment** to see what a preset includes. In
+**Settings → Equipment & load increments**, inspect Full gym or Home gym,
+duplicate a collection, or start a **New collection** with just bodyweight.
+Give it a unique name. Saving edits directly from a preset makes a new usual
+copy. Explicit duplicates and new collections are saved without switching.
+Choose a custom collection to rename it or change its contents. Each athlete
+can keep 64 custom collections. Duplicate another local athlete’s collection
+to reuse it independently. Each backup contains that athlete’s own copies.
+
+Choose **Usual equipment** in preferences for regular training. Use the header
+selector for one workout, for example at a hotel. The temporary choice survives
+reloads and athlete switches. It ends when you save or abandon the workout,
+or switch back to the usual collection. **Unavailable today** can remove one
+more item for a guided session. Switching with a preview asks before clearing
+it and any edits. Finish or abandon an active workout and resolve any pending
+review before switching. Choose another usual and active collection before
+deleting a custom one. History preserves the environment recorded at the time.
+
+Enter optional minimum, maximum and increment values in the display unit.
+Use total effective load for a barbell or machine and per-hand weight for
+dumbbells. Steps start at the minimum, or zero if omitted. New suggestions
+respect those limits. Leave fields blank to use program defaults. Manual
+logging and explicitly edited targets remain unrestricted.
 For eligible loaded lifts, **Suggest next load** uses the public double
 progression method independently of scheduled program slots.
 
@@ -217,6 +238,10 @@ prescribed volume even when the athlete changes the workout.
 
 Open **Program → Program library** with any local athlete. Compare
 the installed programs, frequency, equipment, trade-offs and prerequisites.
+Each kit shows its contents and whether anything is missing. A barbell includes
+plates, either bench satisfies the generic bench requirement and a squat rack
+satisfies the rack requirement. Each matching equipment increment takes
+precedence over the rotation default.
 Choose a kit and time limit, check the starting loads and increment in your
 display unit,
 then **Preview rotation**. Library policies store kilograms to

@@ -44,8 +44,7 @@ function suggestions(ui, omit, compatible, available) {
 
 export function picker(parent, ui, omit) {
   const { field, add, catalog, athlete, button, row } = ui;
-  const available = new Set(ui.equipmentIds ?? athlete.preview?.context?.equipmentIds ??
-    availableEquipment(athlete));
+  const available = new Set(ui.equipmentIds ?? availableEquipment(athlete));
   const group = add(parent, "div");
   group.role = "group";
   group.setAttribute("aria-label", omit ? "Choose a replacement" : "Choose an exercise");
