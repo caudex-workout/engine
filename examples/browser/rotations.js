@@ -1,4 +1,5 @@
-import { authored, resolveAuthored } from "./authored.js";
+import { programRun, restRemaining } from "./program-state.js";
+import { authored, authoredWorkout, resolveAuthored } from "./authored.js";
 import { explanations, rotationKilograms, rotationLoad } from "./views.js";
 import { workout } from "./volume-coach.js";
 import { availableEquipment, constrainSets, loadIncrement } from "./equipment.js";
@@ -32,24 +33,67 @@ function missingGear(athlete, example) {
     .filter(id => !available.has(id));
 }
 
-function prepareLibrary(athlete, library, call, clock, { selection, name, state, prior, minutes, readiness, weights }) {
+const laneKey = (id, exercise, family) => JSON.stringify([id, exercise, family]);
+function acceptedTargets(athlete, selection, state) {
+  const lanes = new Map();
+  // Older journals kept one instance per kit. Resume the latest program
+  // cursor, retaining each kit's last compatible targets until a fresh start.
+  const instances = new Map();
+  for (let i = athlete.entries.length - 1; state && i >= 0; i--) {
+    const { rotation } = athlete.entries[i];
+    if (rotation?.selection.id !== selection.id) continue;
+    const kit = rotation.selection.equipment;
+    const instance = rotation.before.instance_id.bytes;
+    if (rotation.freshStart === undefined) {
+      if (!instances.has(kit)) instances.set(kit, instance);
+      if (instances.get(kit) !== instance) continue;
+    } else if (instance !== state.instance_id.bytes) break;
+    if (rotation.accepted && !rotation.superseded) {
+      for (const { stateId, state: target } of rotation.evaluation.progressionStateProposals) {
+        const key = laneKey(stateId, target.data.exerciseId, target.data.family);
+        if (!lanes.has(key)) lanes.set(key, target);
+      }
+    }
+    if (rotation.freshStart) break;
+  }
+  return lanes;
+}
+
+function resolveLibraryVisit(athlete, library, call, clock, options) {
+  const { selection, name, state, prior, minutes, readiness, weights, missed } = options;
   const { example } = library({ example: selection });
   const absent = missingGear(athlete, example);
-  if (absent.length) throw new Error("Switch equipment or choose another kit. Missing " + absent.join(", "));
+  if (!missed && absent.length) throw new Error("Switch equipment or choose another kit. Missing " + absent.join(", "));
+  const changeKit = state && prior && prior.selection.equipment !== selection.equipment;
   const input = { selection, available_equipment_ids: example.available_equipment_ids,
     instance_id: state ? state.instance_id : bytes(crypto.randomUUID()),
     athlete_id: bytes(athlete.id), history: { workouts: [] },
     // The definition fingerprint includes its original budget. Vary only the compose request.
-    minutes: state ? prior?.definitionMinutes ?? prior?.minutes ?? minutes : minutes };
+    minutes: state && !changeKit ? prior?.definitionMinutes ?? prior?.minutes ?? minutes : minutes };
   // Every rotation shares its kit catalog. Discover it without supplying sample workouts.
   const base = library({ instantiate: { ...input, selection: { ...selection, id: "full_body_2" }, minutes: 60 } });
   input.history = recentHistory(athlete, base.saved.catalog);
+  // A missed visit requires a valid definition but no allocation of work.
+  // Keep its actual time preference separate from this definition budget.
+  if (missed && (!state || changeKit)) input.minutes = 240;
   const { saved, missing } = library({ instantiate: input });
   if (!saved) throw new Error(missing.code === "minutes" ? "Allow at least " + missing.minimum + " minutes." :
     "Log a completed set with this kit before choosing this program.");
   if (state) {
-    if (state.definition.fingerprint !== saved.program.fingerprint) throw new Error("This saved program has changed. Restart at visit 1 to use the new definition.");
-    saved.state = state;
+    // A library recipe has the same schedule across equipment profiles. Rebind
+    // the cursor only for that specific change, preserving the journal receipt.
+    if (changeKit) {
+      if (state.definition.id.bytes !== selection.id || state.definition.version !== selection.version ||
+          state.definition.fingerprint !== prior.before.definition.fingerprint) {
+        throw new Error("Check the saved program before changing equipment.");
+      }
+      saved.state = { ...state, definition: saved.state.definition };
+    } else {
+      if (state.definition.fingerprint !== saved.program.fingerprint) {
+        throw new Error("This saved program has changed. Restart at visit 1 to use the new definition.");
+      }
+      saved.state = state;
+    }
   }
   const as_of = bytes(clock.now());
   const observations = readiness ? [{ id: bytes("ready"), observed_at: as_of, valid_for_seconds: 3600,
@@ -58,20 +102,33 @@ function prepareLibrary(athlete, library, call, clock, { selection, name, state,
     program_library: { prepare: { saved, as_of, observations } },
   } }).result.program_library;
   const { compose, on_completion: proposal } = prepared;
-  compose.constraints.hard_maximum_minutes = minutes;
-  const lanes = new Map();
-  for (const { rotation } of athlete.entries) {
-    if (!rotation?.accepted || rotation.superseded || rotation.before.instance_id.bytes !== saved.instance.id.bytes) continue;
-    for (const proposal of rotation.evaluation.progressionStateProposals) lanes.set(proposal.stateId, proposal.state);
+  const next = proposal.outcome.advance;
+  if (proposal.expected_revision !== saved.state.revision ||
+      proposal.occurrence_id.bytes !== compose.origin.occurrence_id.bytes || !next) {
+    throw new Error("Refresh your program before starting.");
   }
+  const nextRole = next.complete || prepared.selection === "readiness" ? undefined :
+    title(saved.program.blocks[0].schedule.rotation.role_ids[next.session_cursor].bytes);
+  const rotation = { selection, name, role: title(compose.origin.role_id.bytes), nextRole,
+    phase: compose.origin.phase, before: saved.state, next,
+    definitionMinutes: input.minutes, minutes, ...weights, freshStart: !state };
+  return { prepared, rotation, saved };
+}
+
+function prepareLibrary(athlete, library, call, clock, options) {
+  const { selection, state, minutes, weights } = options;
+  const { prepared, rotation, saved } = resolveLibraryVisit(athlete, library, call, clock, options);
+  const { compose } = prepared;
+  compose.constraints.hard_maximum_minutes = minutes;
+  const lanes = acceptedTargets(athlete, selection, state);
   const catalog = saved.catalog.exercises.map(e => ({ id: e.id.bytes, name: title(e.id.bytes),
     equipmentIds: e.equipment_ids.map(id => id.bytes), movementTags: (e.movement_tags ?? []).map(id => id.bytes),
     ...(e.knowledge && { knowledge: e.knowledge }),
     muscleContributions: e.muscle_contributions.map(m => ({ muscleId: m.muscle_id.bytes, role: m.role })) }));
   for (const slot of compose.slots) {
-    const accepted = lanes.get(slot.progression.state_id.bytes);
-    if (accepted) slot.progression.method.policy.state = accepted;
     const config = slot.progression.method.policy.config;
+    const accepted = lanes.get(laneKey(slot.progression.state_id.bytes, slot.selection.fixed.bytes, config.family));
+    if (accepted) slot.progression.method.policy.state = accepted;
     if (!config.initialLoad) continue;
     const main = slot.id.bytes === "primary" ||
       (selection.id === "novice_linear" && slot.presence === "required");
@@ -85,9 +142,11 @@ function prepareLibrary(athlete, library, call, clock, { selection, name, state,
   const excluded = Object.keys(athlete.preferences ?? {}).filter(id => athlete.preferences[id] === "excluded");
   compose.constraints.excluded_exercise_ids = excluded.map(id => bytes(aliases.get(id) ?? id));
   const { session } = call("adaptVolume", { version: 1, operation: { compose } }).result;
-  if (!session) throw new Error("Check your equipment, time and excluded exercises for this rotation.");
+  if (!session) throw new Error("Check your equipment, time and excluded exercises for this program.");
   const { prescription, plan } = structuredClone(session);
-  const role = title(plan.origin.role_id.bytes);
+  if (plan.origin.occurrence_id.bytes !== prepared.on_completion.occurrence_id.bytes) {
+    throw new Error("Refresh your program before starting.");
+  }
   let adjusted = false;
   for (const lift of prescription.exercises) {
     const exercise = catalog.find(e => e.id === lift.exerciseId);
@@ -98,20 +157,22 @@ function prepareLibrary(athlete, library, call, clock, { selection, name, state,
       }
     }
   }
-  const next = proposal.outcome.advance;
-  if (proposal.expected_revision !== saved.state.revision ||
-      proposal.occurrence_id.bytes !== plan.origin.occurrence_id.bytes || !next) {
-    throw new Error("Refresh your rotation before starting.");
-  }
-  const nextRole = next.complete || prepared.selection === "readiness" ? undefined :
-    title(saved.program.blocks[0].schedule.rotation.role_ids[next.session_cursor].bytes);
-  return { session, adjusted, prepared, rotation: { selection, name, role, nextRole,
-    phase: plan.origin.phase, catalog, prescription, before: saved.state, next,
-    estimatedDurationMinutes: plan.metrics.estimated_duration_minutes,
-    definitionMinutes: input.minutes, minutes, ...weights } };
+  return { session, adjusted, prepared, rotation: { ...rotation, catalog, prescription,
+    estimatedDurationMinutes: plan.metrics.estimated_duration_minutes } };
 }
 
-export function rotations(root, athlete, ui, call, clock, start) {
+function librarySettings(athlete, item, prior) {
+  const preferences = athlete.programPreferences?.[item.id];
+  return {
+    equipment: preferences?.equipment ?? prior?.selection.equipment ?? item.default_equipment,
+    minutes: preferences?.minutes ?? prior?.minutes ?? athlete.config.minutes ?? item.default_minutes,
+    main: preferences?.main ?? prior?.main ?? 20,
+    support: preferences?.support ?? prior?.support ?? 5,
+    step: preferences?.step ?? prior?.step ?? 2.5,
+  };
+}
+
+export function programLibrary(root, athlete, ui, call, clock, start, activeOnly = false) {
   const { add, row, field, button, save, metrics } = ui;
   const last = athlete.entries.findLast(e => e.rotation)?.rotation;
   if (last && !last.decision) {
@@ -122,7 +183,7 @@ export function rotations(root, athlete, ui, call, clock, start) {
       button(root, "Keep workout in history", () => decide("hold"));
       return;
     }
-    add(root, "p", last.next.complete ? "Completing this visit finishes the rotation." :
+    add(root, "p", last.next.complete ? "Completing this visit finishes the program." :
       "Next visit · " + (last.next.revision + 1) + (last.nextRole ? " · " + last.nextRole : "") +
       (last.selection.id === "rolling_recovered" ? " · selected by readiness at preview" : ""));
     const proposals = last.evaluation?.ok && !last.superseded ? last.evaluation.progressionStateProposals ?? [] : [];
@@ -148,44 +209,56 @@ export function rotations(root, athlete, ui, call, clock, start) {
     button(root, "Complete scheduled visit", () => decide("advance", proposals.length > 0));
     if (proposals.length) button(root, "Keep targets & complete visit", () => decide("advance"), "secondary");
     add(root, "p", "Extra work stays in history and can affect recovery. Visit " + (last.before.revision + 1) +
-      " stays next with previous targets. Your guided program keeps its place either way.");
+      " stays next with previous targets.");
     button(root, "Count as extra workout", () => decide("hold"), "secondary");
     return;
   }
-  authored(root, athlete, ui, clock, start);
-  const panel = add(root, "section");
-  add(panel, "h2", "Built-in rotations");
-  add(panel, "p", "Each visit is one workout in order, independent of the calendar. Choose the same program and equipment kit to resume your place and targets.");
-  add(panel, "p", "Preview a visit to see its progression rules. These programs have preset exercises and methods. To choose your own, build a program from templates.");
+  const activeId = athlete.activeProgramId;
+  const custom = athlete.authoredPrograms?.find(program => program.id === activeId);
+  if (activeOnly && custom) return authoredWorkout(root, athlete, ui, clock, start, custom);
+  if (!activeOnly) authored(root, athlete, ui, clock, start);
   const library = program_library => ui.engine.adaptVolume({ version: 1, operation: { program_library } }).result.program_library;
   const { entries } = library({ list: {} });
-  const select = field(panel, "Built-in program", entries.find(e => e.id === last?.selection.id)?.id ?? entries[0].id,
-    Object.fromEntries(entries.map(e => [e.id, e.name])));
+  const panel = add(root, "section");
+  if (activeOnly) {
+    const item = entries.find(e => e.id === activeId);
+    if (item) renderProgram(panel, item);
+    return;
+  }
+  add(panel, "h2", "Built-in programs");
+  add(panel, "p", "These programs have preset workouts and progression rules. Build a program from templates to choose your own.");
+  const selected = entries.find(e => e.id === activeId) ?? entries.find(e => e.id === last?.selection.id) ?? entries[0];
+  const select = field(panel, "Built-in program", selected.id, Object.fromEntries(entries.map(e => [e.id, e.name])));
   const body = add(panel, "div");
   select.onchange = () => {
     body.replaceChildren();
-    const item = entries.find(e => e.id === select.value);
+    renderProgram(body, entries.find(e => e.id === select.value));
+  };
+  select.onchange();
+
+  function renderProgram(body, item) {
     add(body, "p", item.applicability + " " + item.trade_off);
     add(body, "p", item.sessions_per_week + " visits per week · " + item.rotation_length +
       " sessions per rotation · main lift " + item.primary_sets + " × " + item.primary_reps);
     if (item.minimum_history) add(body, "p", "Requires a completed set in this equipment kit’s exercise catalog.");
-    if (item.id === "adaptive_hypertrophy") add(body, "p", "Uses the program’s set budget. For feedback-based volume reviews use Adaptive chest in Settings.");
+    if (item.id === "adaptive_hypertrophy") add(body, "p", "Uses the program’s set budget. For feedback-based volume reviews choose Adaptive chest on Programs.");
     if (athlete.workoutId || athlete.pending || athlete.preview) {
-      add(body, "p", "Finish your workout or clear the preview on Today to start a rotation.");
+      add(body, "p", "Finish your workout or clear the preview on Today to start a program.");
       return;
     }
     const previous = equipment => athlete.entries.findLast(e => e.rotation?.selection.id === item.id &&
-      (!equipment || e.rotation.selection.equipment === equipment))?.rotation;
-    const recent = previous();
+      e.rotation.selection.equipment === equipment)?.rotation;
+    const { prior, state: position } = programRun(athlete, item.id);
+    const settings = librarySettings(athlete, item, prior);
     const controls = row(body);
     const labels = item.equipment.map(equipment => {
       const { example } = library({ example: { id: item.id, version: 2, equipment } });
       const absent = missingGear(athlete, example);
       return [equipment, kits[equipment] + (absent.length ? " · Missing " + absent.join(", ") : " · Compatible")];
     });
-    const kit = field(controls, "Equipment kit", recent?.selection.equipment ?? item.default_equipment,
+    const kit = field(controls, "Equipment kit", settings.equipment,
       Object.fromEntries(labels));
-    const minutes = field(controls, "Time limit (min)", recent?.minutes ?? athlete.config.minutes ?? item.default_minutes);
+    const minutes = field(controls, "Time limit (min)", settings.minutes);
     const loads = row(body);
     const unit = athlete.config.unit ?? "lb";
     // Old journals and policy state both use thousandths of a kilogram.
@@ -212,47 +285,55 @@ export function rotations(root, athlete, ui, call, clock, start) {
     const main = loadField("Main load", 20);
     const support = loadField("Assistance load", 5);
     const step = loadField("Increment", 2.5);
-    add(body, "small", "Equipment increments override the rotation increment for matching lifts. Built-in rotations store loads in kilograms to the nearest gram. Guided progression stays separate.");
+    add(body, "small", "Equipment increments override the program increment. Starting loads apply only to lifts without accepted targets. Loads are stored to the nearest gram.");
     const readiness = item.id === "rolling_recovered" ? field(body, "Ready to train", "", {
       "": "No observation", chest: "Chest", quads: "Quadriceps", back: "Back",
     }) : null;
-    const mode = field(body, "Rotation", "resume", { resume: "Continue rotation", restart: "Restart at visit 1" });
+    const mode = field(body, "Program progress", "resume", { resume: "Continue program", restart: "Restart at visit 1" });
     const status = add(body, "p");
     const preview = add(body, "div");
-    let prior, position, shownKit;
+    mode.parentElement.hidden = activeOnly || !position || position.complete;
+    let shownKit;
     const current = () => mode.value === "resume" && !position?.complete ? position : null;
     function refresh() {
       preview.replaceChildren();
       loads.hidden = kit.value === "travel";
       if (shownKit !== kit.value) {
         shownKit = kit.value;
-        prior = previous(kit.value);
-        position = prior?.decision === "advance" ? prior.next : prior?.before;
-        mode.value = "resume";
-        mode.parentElement.hidden = !position || position.complete;
-        main.reset(prior?.main);
-        support.reset(prior?.support);
-        step.reset(prior?.step);
-        minutes.value = prior?.minutes ?? athlete.config.minutes ?? item.default_minutes;
+        const defaults = kit.value === settings.equipment ? settings : previous(kit.value);
+        main.reset(defaults?.main);
+        support.reset(defaults?.support);
+        step.reset(defaults?.step);
       }
       const state = current();
       status.textContent = state ? "Next visit · " + (state.revision + 1) +
-        ". Changing the time limit adjusts this workout and keeps your place and targets." :
-        (position?.complete ? "Rotation complete. " : position ? "Restart replaces visit " + (position.revision + 1) +
-          " and its saved targets for this kit when you finish the workout, even as extra work. " : "") +
-        "This workout starts at visit 1 with starting targets. History and other rotations stay saved. Preview changes nothing.";
+        ". Changing the time limit or equipment keeps your place and compatible targets." :
+        (position?.complete ? "Program complete. " : position ? "Restart replaces visit " + (position.revision + 1) +
+          " and its saved targets for this program when you finish the workout, even as extra work. " : "") +
+        "This workout starts at visit 1 with starting targets. History and other programs stay saved. Preview changes nothing.";
     }
     body.oninput = refresh;
     refresh();
-    function prepare() {
-      const equipment = kit.value;
+    function readSettings() {
+      const budget = +minutes.value;
+      if (!Number.isInteger(budget) || budget < 1 || budget > 240) throw new Error("Enter 1–240 minutes.");
+      return { equipment: kit.value, minutes: budget,
+        main: main.kilograms(), support: support.kilograms(), step: step.kilograms() };
+    }
+    if (!activeOnly) {
+      const follow = button(body, activeId === item.id ? "Save program settings" : "Follow built-in program",
+        () => ui.followProgram(item.id, readSettings()));
+      // Restart only takes effect when a new visit is logged.
+      mode.onchange = () => follow.hidden = mode.value === "restart";
+    }
+    function visitOptions() {
       const state = current();
-      const version = state ? prior.selection.version : 2;
-      const selection = { id: item.id, version, equipment };
-      if (!Number.isInteger(+minutes.value) || +minutes.value < 1 || +minutes.value > 240) throw new Error("Enter 1–240 minutes.");
-      const weights = { main: main.kilograms(), support: support.kilograms(), step: step.kilograms() };
-      const { rotation, session, adjusted, prepared } = prepareLibrary(athlete, library, call, clock,
-        { selection, name: item.name, state, prior, minutes: +minutes.value, readiness: readiness?.value, weights });
+      const { equipment, minutes, ...weights } = readSettings();
+      const selection = { id: item.id, version: state ? prior.selection.version : 2, equipment };
+      return { selection, name: item.name, state, prior, minutes, readiness: readiness?.value, weights };
+    }
+    function prepare() {
+      const { rotation, session, adjusted, prepared } = prepareLibrary(athlete, library, call, clock, visitOptions());
       const { role, prescription, before } = rotation;
       const { plan } = session;
       preview.replaceChildren();
@@ -274,22 +355,30 @@ export function rotations(root, athlete, ui, call, clock, start) {
           method === "rep_increment" ? "Complete all sets to add a rep." : "Complete all sets to increase the load.");
         for (const set of lift.sets) add(preview, "p", metrics(set.targetMetrics));
       }
-      button(preview, "Start rotation workout", () => start(rotation)).dataset.rotationPreview = "";
+      button(preview, "Start program workout", () => start(rotation)).dataset.rotationPreview = "";
       button(preview, "Dismiss preview", refresh, "secondary");
     }
-    const action = button(body, "Preview rotation", () => {
+    const action = button(body, "Preview workout", () => {
       preview.replaceChildren();
       try {
         prepare();
       } catch (error) {
         const message = /[{}]|runtime boundary/.test(error.message)
-          ? "Couldn’t prepare this rotation. Check your kit, starting weights and time limit." : error.message;
+          ? "Couldn’t prepare this workout. Check your kit, starting weights and time limit." : error.message;
         add(preview, "p", message, "action-status").role = "alert";
       }
     }, "secondary");
     preview.before(action);
-  };
-  select.onchange();
+    if (activeId === item.id && !position?.complete) {
+      const miss = button(body, "Mark visit as missed", () => {
+        const { rotation } = resolveLibraryVisit(athlete, library, call, clock, { ...visitOptions(), missed: true });
+        return ui.missProgramWorkout({ ...rotation, catalog: [], prescription: { exercises: [] } });
+      }, "secondary");
+      // A miss can resolve the current visit, never start a replacement run.
+      mode.addEventListener("change", () => miss.hidden = mode.value === "restart");
+      preview.before(miss);
+    }
+  }
 }
 
 function showVisit(parent, rotation, status, { add, details, metrics }) {
@@ -308,81 +397,61 @@ function showVisit(parent, rotation, status, { add, details, metrics }) {
 
 // Only follow proposals on a local cursor. Do not use the diagnostic call
 // wrapper here: even recording an engine request would change the journal.
-export function upcomingRotations(root, athlete, ui, clock) {
-  const { add, engine, field } = ui;
+export function upcomingProgram(root, athlete, ui, clock, activeId) {
+  const { add, engine } = ui;
   const call = (operation, input) => engine[operation](input);
   const library = program_library => engine.adaptVolume({
     version: 1, operation: { program_library },
   }).result.program_library;
-  const { entries } = library({ list: {} });
+  const program = athlete.authoredPrograms?.find(p => p.id === activeId) ??
+    library({ list: {} }).entries.find(p => p.id === activeId);
+  if (!program) return;
   // A one-workout equipment override belongs to the guided preview alone.
   if (athlete.preview) athlete = { ...athlete, preview: undefined };
-  const programs = [...(athlete.authoredPrograms ?? []), ...entries];
-  const active = athlete.training?.rotation;
-  const previous = (id, kit) => athlete.entries.findLast(({ rotation }) => rotation &&
-    (!id || rotation.selection.id === id) && (!kit || rotation.selection.equipment === kit))?.rotation;
-  const latest = active ?? previous();
-  add(root, "h2", "Program rotations");
-  add(root, "p", "Each program and kit keeps its own place. Visits have no calendar dates. " +
-    "Projected visits assume completion using today’s history. First-set targets and timing are estimates until you start.");
-  const select = field(root, "Inspect rotation",
-    programs.find(p => p.id === latest?.selection.id)?.id ?? programs[0].id,
-    Object.fromEntries(programs.map(p => [p.id, (p.roles ? "My program · " : "Built-in · ") + p.name])));
-  const body = add(root, "div");
-  select.onchange = () => {
-    body.replaceChildren();
-    const program = programs.find(p => p.id === select.value);
-    const recent = active?.selection.id === program.id ? active : previous(program.id);
-    const kit = program.roles ? null : field(body, "Rotation kit",
-      recent?.selection.equipment ?? program.default_equipment,
-      Object.fromEntries(program.equipment.map(id => [id, kits[id]])));
-    const visits = add(body, "div");
-    function inspect() {
-      visits.replaceChildren();
-      const equipment = kit?.value ?? "authored";
-      const running = active?.selection.id === program.id && active.selection.equipment === equipment;
-      const prior = running ? active : previous(program.id, equipment);
-      const minutes = prior?.minutes ?? athlete.config.minutes ?? program.default_minutes ?? 60;
-      add(visits, "p", (prior ? "Saved rotation" : "Example start · no saved visits") +
-        " · " + minutes + " min limit" +
-        (program.sessions_per_week ? " · " + program.sessions_per_week + " visits per week" : ""));
-      if (!prior && kit && equipment !== "travel") {
-        add(visits, "small", "Uses example starting loads. Choose your own loads on Programs.");
-      }
-      let state = prior?.decision === "advance" ? prior.next : prior?.before;
-      if (prior && !prior.decision) {
-        showVisit(visits, prior, running ? "In progress" : "Awaiting decision", ui);
-        add(visits, "p", "Counting this visit moves you forward. Extra work keeps this visit next.");
-        state = prior.next;
-      }
-      if (prior?.decision === "hold") add(visits, "p", "Your last visit counted as extra work.");
-      const readiness = program.id === "rolling_recovered";
-      if (readiness) add(visits, "p", "Readiness determines the next role at preview. " +
-        "Only one possible visit is shown, without a new check-in.");
-      const selection = prior?.selection ?? { id: program.id, version: 2, equipment };
-      const weights = { main: prior?.main ?? 20, support: prior?.support ?? 5, step: prior?.step ?? 2.5 };
-      const asOf = clock.now();
-      const snapshot = { now: () => asOf };
-      try {
-        for (let i = 0; i < 4 && !state?.complete; i++) {
-          const { rotation } = program.roles ?
-            resolveAuthored(program, athlete, ui, snapshot, minutes, state) :
-            prepareLibrary(athlete, library, call, snapshot, {
-              selection, name: program.name, state, prior, minutes, weights,
-            });
-          showVisit(visits, rotation, i || (prior && !prior.decision) ? "Projected" : "Next", ui);
-          state = rotation.next;
-          if (readiness) break;
-        }
-        if (state?.complete) add(visits, "p", prior?.decision === "advance" && prior.next.complete ?
-          "Rotation complete. Restart on Programs to begin again." : "The rotation ends after this visit.");
-      } catch (error) {
-        add(visits, "p", /[{}]|runtime boundary/.test(error.message) ?
-          "Couldn’t project this visit. Check the program, time and equipment." : error.message);
-      }
+  const running = athlete.training?.rotation?.selection.id === program.id;
+  const run = programRun(athlete, program.id);
+  let prior = running ? athlete.training.rotation : run.prior;
+  const { equipment, minutes, main, support, step } = program.roles ?
+    { minutes: program.minutes ?? athlete.config.minutes ?? prior?.minutes ?? 60 } :
+    librarySettings(athlete, program, prior);
+  add(root, "h2", program.name);
+  add(root, "p", minutes + " min limit" + (equipment ? " · " + kits[equipment] : ""));
+  add(root, "p", "Projected visits assume completion using today’s history. Targets and timing are estimates until you start.");
+  let state = run.state;
+  const pending = prior && !prior.decision;
+  if (pending) {
+    showVisit(root, prior, running ? "In progress" : "Awaiting decision", ui);
+    add(root, "p", "Counting this visit moves you forward. Extra work keeps this visit next.");
+    state = prior.next;
+  }
+  if (prior?.decision === "hold") add(root, "p", "Your last visit counted as extra work.");
+  if (program.roles && !state?.complete) {
+    const rest = pending ? program.roles[prior.before.session_cursor].restDays : restRemaining(athlete, program, prior);
+    if (rest) add(root, "p", "Rest days before the next workout · " + rest);
+  }
+  const readiness = program.id === "rolling_recovered";
+  if (readiness) add(root, "p", "Readiness determines the next role at preview. Only one possible visit is shown, without a new check-in.");
+  const selection = { id: program.id, version: prior?.selection.version ?? 2, equipment };
+  const asOf = clock.now();
+  const snapshot = { now: () => asOf };
+  try {
+    for (let i = 0; i < 4 && !state?.complete; i++) {
+      const { rotation } = program.roles ?
+        resolveAuthored(program, athlete, ui, snapshot, minutes, state) :
+        prepareLibrary(athlete, library, call, snapshot, {
+          selection, name: program.name, state, prior, minutes, weights: { main, support, step },
+        });
+      showVisit(root, rotation, i || pending ? "Projected" : "Next", ui);
+      state = rotation.next;
+      prior = rotation;
+      const rest = program.roles?.[rotation.before.session_cursor].restDays;
+      if (rest && !state.complete) add(root, "p", "Rest days · " + rest);
+      if (readiness) break;
     }
-    if (kit) kit.onchange = inspect;
-    inspect();
-  };
-  select.onchange();
+    if (state?.complete) add(root, "p", prior.decision === "advance" ?
+      "Program complete. Restart on Programs to begin again." : "The program ends after this visit.");
+  } catch (error) {
+    add(root, "p", /[{}]|runtime boundary/.test(error.message) ?
+      "Couldn’t project this visit. Check the program, time and equipment." : error.message);
+  }
 }

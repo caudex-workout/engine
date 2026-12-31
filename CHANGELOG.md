@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Follow one [browser program](examples/browser/README.md#build-your-own-program)
+  across Programs, Today and Upcoming. Order reusable workouts and rest days,
+  choose linear or double progression and confirm missed visits. Changing
+  equipment or time keeps your place and compatible targets. Existing journals
+  retain their guided enrollment, template pins and visit history.
+
 - Inspect guided, library and authored workouts under **Training → Upcoming**
   without advancing a program. **Training → History** retains existing links.
   [Progress](examples/browser/README.md#history-and-progress) adds dated
@@ -28,8 +34,8 @@
 
 - Clarify [browser workout completion](examples/browser/README.md#finishing-a-guided-session).
   Scheduled, extra and missed sessions have distinct effects. Guided chest
-  volume reviews use comparable bench evaluations. Library rotations resume
-  per program and kit across changes to the session time limit.
+  volume reviews use comparable bench evaluations. Library programs resume
+  across changes to equipment and the session time limit.
 
 - Accept alternative complete equipment setups and descriptive modalities in
   [exercise knowledge](docs/catalog/exercise-knowledge.md). Selection favors

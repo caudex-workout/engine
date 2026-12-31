@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { test, expect } from "../test.mjs";
 import { stored } from "./playground.mjs";
 
@@ -40,10 +41,10 @@ test("plateau review compares accepted occurrences with original targets without
   expect(await stored(page)).toEqual(before);
 });
 
-test("Programs brings guided choices, saved programs and built-in rotations together", async ({ page }) => {
+test("Programs brings guided choices, saved programs and built-in choices together", async ({ page }) => {
   const { coach, click } = await training(page, "Track without a program");
   await page.locator("#tabs").getByRole("link", { name: "Programs" }).click();
-  await expect(coach.getByRole("heading", { name: "Your schedule" })).toBeVisible();
+  await expect(coach.getByRole("heading", { name: "Active program" })).toBeVisible();
   await expect(coach.getByRole("heading", { name: "My programs" })).toBeVisible();
   await expect(coach.getByRole("button", { name: "New program" })).toBeVisible();
   await expect(coach.getByLabel("Built-in program")).toBeVisible();
@@ -76,21 +77,21 @@ test("Programs brings guided choices, saved programs and built-in rotations toge
   expect(after.entries).toEqual([]);
 });
 
-test("program discovery previews the installed rotations without synthetic history", async ({ page }) => {
+test("program discovery previews the installed programs without synthetic history", async ({ page }) => {
   const { coach } = await training(page, "Track without a program");
   await page.goto("./#program");
-  await expect(coach.getByRole("heading", { name: "Built-in rotations" })).toBeVisible();
+  await expect(coach.getByRole("heading", { name: "Built-in programs" })).toBeVisible();
   const selector = coach.getByLabel("Built-in program");
   const ids = await selector.locator("option").evaluateAll(options => options.map(o => o.value));
   expect(ids).toHaveLength(11);
   for (const id of ids) {
     await selector.selectOption(id);
     if (id === "rolling_recovered") await coach.getByLabel("Ready to train").selectOption("quads");
-    await coach.getByRole("button", { name: "Preview rotation" }).click();
+    await coach.getByRole("button", { name: "Preview workout" }).click();
     if (id === "intermediate_strength_hypertrophy") {
       await expect(coach.getByRole("alert")).toContainText("Log a completed set");
     } else {
-      await expect(coach.getByRole("button", { name: "Start rotation workout" })).toBeVisible();
+      await expect(coach.getByRole("button", { name: "Start program workout" })).toBeVisible();
       if (id === "rolling_recovered") await expect(coach).toContainText("Legs");
     }
   }
@@ -108,8 +109,8 @@ test("a first-party rotation uses the chosen kit and waits for explicit advancem
   await library();
   const kit = coach.getByLabel("Equipment kit");
   await kit.selectOption("travel");
-  await click("Preview rotation");
-  await click("Start rotation workout");
+  await click("Preview workout");
+  await click("Start program workout");
   const active = await workout();
   expect(active.exercises.length).toBeGreaterThan(0);
   for (const exercise of active.exercises) for (const set of exercise.sets) await click("Record set");
@@ -128,27 +129,32 @@ test("a first-party rotation uses the chosen kit and waits for explicit advancem
   await library();
   await expect(kit).toHaveValue("travel");
   await expect(coach).toContainText("Next visit · 2");
-  const mode = coach.getByRole("combobox", { name: "Rotation", exact: true });
+  const mode = coach.getByRole("combobox", { name: "Program progress", exact: true });
+  const miss = coach.getByRole("button", { name: "Mark visit as missed" });
   await mode.selectOption("restart");
+  await expect(miss).toBeHidden();
   await expect(coach).toContainText("Restart replaces visit 2");
-  await click("Preview rotation");
+  await click("Preview workout");
   await expect(coach).toContainText("Visit 1 · " + entry.rotation.role);
   await click("Dismiss preview");
   await mode.selectOption("resume");
+  await expect(miss).toBeVisible();
   const minutes = coach.getByLabel("Time limit (min)");
   await minutes.fill("60");
-  await click("Preview rotation");
+  await click("Preview workout");
   await expect(coach).toContainText("of 60 min");
   await expect(coach).toContainText("Visit 2 · " + entry.rotation.nextRole);
   await minutes.fill(String(entry.rotation.minutes));
-  await expect(coach.getByRole("button", { name: "Start rotation workout" })).toHaveCount(0);
+  await expect(coach.getByRole("button", { name: "Start program workout" })).toHaveCount(0);
   await kit.selectOption("dumbbell");
-  await expect(coach).toContainText("starts at visit 1");
+  await expect(coach).toContainText("Next visit · 2");
+  await click("Preview workout");
+  await expect(coach).toContainText("Visit 2 · " + entry.rotation.nextRole);
   await kit.selectOption("travel");
   await expect(coach).toContainText("Next visit · 2");
   await minutes.fill("60");
-  await click("Preview rotation");
-  await expect(coach.getByRole("button", { name: "Start rotation workout" })).toBeVisible();
+  await click("Preview workout");
+  await expect(coach.getByRole("button", { name: "Start program workout" })).toBeVisible();
   const [after] = await stored(page);
   expect(after.entries[0].rotation.decision).toBe("advance");
   expect(after.entries[0].completion).toEqual(entry.completion);
@@ -156,7 +162,7 @@ test("a first-party rotation uses the chosen kit and waits for explicit advancem
 
   // Visit two has its own lanes. Decline those targets and return to the
   // first role, where its previously accepted rep target must still apply.
-  await click("Start rotation workout");
+  await click("Start program workout");
   const second = await workout();
   const continued = (await stored(page))[0].training.rotation;
   expect(continued.before).toEqual(entry.rotation.next);
@@ -166,8 +172,8 @@ test("a first-party rotation uses the chosen kit and waits for explicit advancem
   await click("Finish workout");
   await page.goto("./#program");
   await click("Keep targets & complete visit");
-  await click("Preview rotation");
-  await click("Start rotation workout");
+  await click("Preview workout");
+  await click("Start program workout");
   const third = await workout();
   const proposed = entry.rotation.evaluation.progressionStateProposals[0].state.data;
   expect(third.exercises[0].exerciseId).toBe(proposed.exerciseId);
@@ -176,17 +182,182 @@ test("a first-party rotation uses the chosen kit and waits for explicit advancem
   });
 });
 
+test("returning from a built-in program resumes guided volume, targets and cycle", async ({ page }) => {
+  const { coach, click } = await training(page);
+  await click("Generate workout");
+  const lifts = (await stored(page))[0].preview.result.recommendation.exercises;
+  await click("Accept & start");
+  for (const lift of lifts) for (const set of lift.sets) await click("Record set");
+  await click("Finish & review");
+  await click("Save workout");
+  await click("Generate workout");
+  await click("Accept volume");
+  await click("Change constraints");
+  const [guided] = await stored(page);
+  expect(guided.volume).toBeTruthy();
+  expect(guided.lanes.bench).toBeDefined();
+  expect(guided.planning.state.revision).toBe(1);
+
+  await page.goto("./#program");
+  await coach.getByLabel("Built-in program").selectOption("full_body_2");
+  await click("Follow built-in program");
+  await page.goto("./#settings");
+  await coach.getByRole("spinbutton", { name: "Session minutes" }).fill("35");
+  await click("Save preferences");
+  await page.goto("./#today");
+  await page.reload();
+  await expect(coach.getByRole("button", { name: "Preview workout" })).toBeVisible();
+  await expect(coach.getByRole("button", { name: "Generate workout" })).toHaveCount(0);
+  const [paused] = await stored(page);
+  expect(paused.activeProgramId).toBe("full_body_2");
+  expect(paused.config.minutes).toBe(35);
+  await page.goto("./#progress");
+  await expect(coach.getByRole("combobox", { name: "Program filter" })).toBeVisible();
+  await expect(coach.getByText(/Plateau review · Adaptive chest/)).toHaveCount(0);
+
+  await page.goto("./#program");
+  await coach.getByText("Choose or change guided program", { exact: true }).click();
+  await click("Save guided program");
+  await page.goto("./#today");
+  await expect(coach).toContainText("session 2");
+  await expect(coach.getByRole("button", { name: "Generate workout" })).toBeVisible();
+  const [resumed] = await stored(page);
+  expect(resumed.config.minutes).toBe(35);
+  for (const key of ["cycle", "planning", "volume", "lanes", "entries"]) expect(resumed[key]).toEqual(guided[key]);
+});
+
+test("a held first visit resumes the same instance on Today", async ({ page }) => {
+  const { coach, click, workout } = await training(page, "Track without a program");
+  await page.goto("./#program");
+  await coach.getByLabel("Equipment kit").selectOption("travel");
+  await click("Follow built-in program");
+  await page.goto("./#today");
+  await click("Preview workout");
+  await click("Start program workout");
+  for (const exercise of (await workout()).exercises) for (const set of exercise.sets) await click("Record set");
+  await click("Finish workout");
+  await click("Count as extra workout");
+  await page.goto("./#today");
+  await page.reload();
+  await click("Preview workout");
+  await click("Start program workout");
+  const [resumed] = await stored(page);
+  expect(resumed.entries).toHaveLength(1);
+  expect(resumed.training.rotation.before).toEqual(resumed.entries[0].rotation.before);
+});
+
+test("a missed visit with a different kit advances once and retains prior exercise targets", async ({ page }) => {
+  const { coach, click, workout } = await training(page, "Track without a program");
+  await page.goto("./#program");
+  await coach.getByLabel("Built-in program").selectOption("full_body_2");
+  const kit = coach.getByLabel("Equipment kit");
+  await kit.selectOption("travel");
+  await click("Preview workout");
+  await click("Start program workout");
+  for (const exercise of (await workout()).exercises) for (const set of exercise.sets) await click("Record set");
+  await click("Finish workout");
+  await click("Complete scheduled visit");
+  const [first] = (await stored(page))[0].entries;
+  await page.goto("./#program");
+  await kit.selectOption("dumbbell");
+  await click("Preview workout");
+  await expect(coach).toContainText("Visit 2 · " + first.rotation.nextRole);
+  page.once("dialog", dialog => dialog.dismiss());
+  await click("Mark visit as missed");
+  expect((await stored(page))[0].entries).toEqual([first]);
+  page.once("dialog", dialog => dialog.accept());
+  await click("Mark visit as missed");
+  await page.reload();
+  const [saved] = await stored(page);
+  expect(saved.entries).toHaveLength(2);
+  expect(saved.entries[0]).toEqual(first);
+  const miss = saved.entries[1];
+  expect(miss.completion).toBeUndefined();
+  expect(miss.rotation).toMatchObject({ missed: true, decision: "advance", selection: { equipment: "dumbbell" },
+    before: { revision: 1 }, next: { revision: 2 } });
+  await page.goto("./#history");
+  await coach.getByLabel("Workout type").selectOption("missed");
+  await coach.locator("summary").filter({ hasText: /· Missed$/ }).click();
+  await expect(coach).toContainText("Missed · program advanced");
+  await page.goto("./#progress");
+  await expect(coach).toContainText("1 of 2 resolved program sessions completed");
+  await expect(coach.getByRole("combobox", { name: "Program filter" }).locator("option")).toHaveText([
+    "All workouts", first.rotation.name,
+  ]);
+  await page.goto("./#program");
+  await kit.selectOption("travel");
+  await click("Preview workout");
+  await expect(coach).toContainText("Visit 3 · " + first.rotation.role);
+  await click("Start program workout");
+  const target = first.rotation.evaluation.progressionStateProposals[0].state.data;
+  const [lift] = (await workout()).exercises;
+  expect(lift.exerciseId).toBe(target.exerciseId);
+  expect(lift.sets[0].targetMetrics).toContainEqual({
+    code: "repetitions", value: { amount: String(target.target), unit: "count" },
+  });
+});
+
+test("a legacy journal with independent kits resumes the latest cursor and compatible targets", async ({ page }) => {
+  const { coach, click, workout } = await training(page, "Track without a program");
+  await page.goto("./#program");
+  await coach.getByLabel("Built-in program").selectOption("full_body_2");
+  const kit = coach.getByLabel("Equipment kit");
+  // Build real first-visit receipts with different instance IDs, as the
+  // previous browser did when the athlete switched equipment.
+  for (const equipment of ["travel", "dumbbell"]) {
+    await kit.selectOption(equipment);
+    if (equipment === "dumbbell") await coach.getByLabel("Program progress").selectOption("restart");
+    await click("Preview workout");
+    await click("Start program workout");
+    for (const lift of (await workout()).exercises) for (const set of lift.sets) await click("Record set");
+    await click("Finish workout");
+    await click("Complete scheduled visit");
+  }
+  const [data] = await stored(page);
+  delete data.activeProgramId;
+  delete data.programPreferences;
+  for (const { rotation } of data.entries) delete rotation.freshStart;
+  const [first, second] = data.entries.map(entry => entry.rotation);
+  expect(first.before.instance_id).not.toEqual(second.before.instance_id);
+  const sha256 = createHash("sha256").update(JSON.stringify(data)).digest("hex");
+  const backup = { format: "caudex-training", version: 2, athlete: data, sha256 };
+  await page.goto("./#settings");
+  page.once("dialog", dialog => dialog.accept());
+  await coach.getByLabel("Restore backup").setInputFiles({
+    name: "legacy-kits.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(backup)),
+  });
+  await expect.poll(async () => (await stored(page))[0].stamp).not.toBe(data.stamp);
+  await page.goto("./#program");
+  await expect(kit).toHaveValue("dumbbell");
+  await click("Follow built-in program");
+  page.once("dialog", dialog => dialog.accept());
+  await click("Mark visit as missed");
+  await kit.selectOption("travel");
+  await click("Preview workout");
+  await click("Start program workout");
+  const [resumed] = await stored(page);
+  expect(resumed.entries.slice(0, 2)).toEqual(data.entries);
+  expect(resumed.training.rotation.before.instance_id).toEqual(second.before.instance_id);
+  expect(resumed.training.rotation.before.revision).toBe(2);
+  const target = first.evaluation.progressionStateProposals[0].state.data;
+  const [lift] = (await workout()).exercises;
+  expect(lift.exerciseId).toBe(target.exerciseId);
+  expect(lift.sets[0].targetMetrics).toContainEqual({
+    code: "repetitions", value: { amount: String(target.target), unit: "count" },
+  });
+});
+
 test("switching library programs preserves guided progress and each rotation after extra work", async ({ page }) => {
   const { coach, click, workout } = await training(page);
   const [original] = await stored(page);
   await page.goto("./#program");
-  await expect(coach.getByRole("heading", { name: "Built-in rotations" })).toBeVisible();
+  await expect(coach.getByRole("heading", { name: "Built-in programs" })).toBeVisible();
   const program = coach.getByLabel("Built-in program");
   const first = await program.inputValue();
   for (const decision of ["Complete scheduled visit", "Count as extra workout"]) {
     if (decision === "Count as extra workout") await program.selectOption("rolling_recovered");
-    await click("Preview rotation");
-    await click("Start rotation workout");
+    await click("Preview workout");
+    await click("Start program workout");
     for (const exercise of (await workout()).exercises) for (const set of exercise.sets) await click("Record set");
     await click("Finish workout");
     await click(decision);
@@ -196,10 +367,9 @@ test("switching library programs preserves guided progress and each rotation aft
   const [after] = await stored(page);
   expect(after.entries[1].rotation.decision).toBe("hold");
   await page.goto("./#upcoming");
-  await expect(coach.getByLabel("Inspect rotation")).toHaveValue("rolling_recovered");
+  await expect(coach.getByRole("combobox", { name: /rotation/i })).toHaveCount(0);
   await expect(coach).toContainText(/readiness/i);
-  await coach.getByLabel("Inspect rotation").selectOption(first);
-  await expect(coach).toContainText("Next · Visit 2");
+  await expect(coach).toContainText("Next · Visit 1");
   expect((await stored(page))[0]).toEqual(after);
   await page.goto("./#program");
   expect(after.entries[1].rotation.accepted).toBeUndefined();
@@ -208,8 +378,27 @@ test("switching library programs preserves guided progress and each rotation aft
   expect(after.lanes).toEqual(original.lanes);
   await program.selectOption(first);
   await expect(coach).toContainText("Next visit · 2");
-  await click("Preview rotation");
-  await click("Start rotation workout");
+  await click("Follow built-in program");
+  await page.goto("./#upcoming");
+  await expect(coach).toContainText("Next · Visit 2");
+  await expect(coach).not.toContainText(/readiness/i);
+  const [selected] = await stored(page);
+  expect(selected.entries).toEqual(after.entries);
+  await page.goto("./#today");
+  await expect(coach).toContainText("Next visit · 2");
+  await expect(coach.getByRole("button", { name: "Generate workout" })).toHaveCount(0);
+  await page.goto("./#program");
+  await expect(program).toHaveValue(first);
+  await click("Stop following");
+  await page.reload();
+  await expect(coach).toContainText("You track independently");
+  await page.goto("./#upcoming");
+  await expect(coach).toContainText("No active program");
+  await page.goto("./#program");
+  await program.selectOption(first);
+  await click("Follow built-in program");
+  await click("Preview workout");
+  await click("Start program workout");
   expect((await stored(page))[0].training.rotation.before).toEqual(after.entries[0].rotation.next);
 });
 
@@ -992,10 +1181,10 @@ test("an assisted set carries editable assistance and effort without converting 
 test("removing a rotation workout preserves the visit and discards its targets", async ({ page }) => {
   const { coach, click, workout } = await training(page, "Track without a program");
   await page.goto("./#program");
-  await expect(coach.getByRole("heading", { name: "Built-in rotations" })).toBeVisible();
+  await expect(coach.getByRole("heading", { name: "Built-in programs" })).toBeVisible();
   await coach.getByLabel("Equipment kit").selectOption("travel");
-  await click("Preview rotation");
-  await click("Start rotation workout");
+  await click("Preview workout");
+  await click("Start program workout");
   for (const exercise of (await workout()).exercises) {
     for (const set of exercise.sets) await click("Record set");
   }
@@ -1018,7 +1207,7 @@ test("removing a rotation workout preserves the visit and discards its targets",
   expect(deleted.rotation.next).toEqual(before.rotation.next);
   await page.goto("./#program");
   await expect(coach).toContainText("Next visit · 2");
-  await click("Preview rotation");
+  await click("Preview workout");
   await expect(coach).toContainText("Visit 2 · " + before.rotation.nextRole);
 });
 
@@ -1059,25 +1248,25 @@ test("a partial home kit needs a rack, while travel and dumbbell rotations remai
   await gear.selectOption("home");
   await expect.poll(async () => (await stored(page))[0].temporaryCollectionId).toBe("home");
   await page.goto("./#program");
-  await expect(coach.getByRole("heading", { name: "Built-in rotations" })).toBeVisible();
+  await expect(coach.getByRole("heading", { name: "Built-in programs" })).toBeVisible();
   const kit = coach.getByLabel("Equipment kit");
   await kit.selectOption("barbell");
   await expect(kit.locator("option:checked")).toContainText(/missing.*rack/i);
-  await coach.getByRole("button", { name: "Preview rotation" }).click();
+  await coach.getByRole("button", { name: "Preview workout" }).click();
   await expect(coach.getByRole("alert")).toContainText(/missing.*rack/i);
-  await expect(coach.getByRole("button", { name: "Start rotation workout" })).toHaveCount(0);
+  await expect(coach.getByRole("button", { name: "Start program workout" })).toHaveCount(0);
   for (const id of ["dumbbell", "travel"]) {
     await kit.selectOption(id);
-    await click("Preview rotation");
-    await expect(coach.getByRole("button", { name: "Start rotation workout" })).toBeVisible();
+    await click("Preview workout");
+    await expect(coach.getByRole("button", { name: "Start program workout" })).toBeVisible();
     await click("Dismiss preview");
   }
   await gear.selectOption("full");
   await expect.poll(async () => (await stored(page))[0].temporaryCollectionId).toBeUndefined();
-  await expect(coach.getByRole("heading", { name: "Built-in rotations" })).toBeVisible();
+  await expect(coach.getByRole("heading", { name: "Built-in programs" })).toBeVisible();
   await kit.selectOption("barbell");
-  await click("Preview rotation");
-  const start = coach.getByRole("button", { name: "Start rotation workout" });
+  await click("Preview workout");
+  const start = coach.getByRole("button", { name: "Start program workout" });
   await expect(start).toBeVisible();
   page.once("dialog", dialog => dialog.dismiss());
   await gear.selectOption("home");
@@ -1102,13 +1291,13 @@ test("library prescriptions use the collection’s dumbbell grid and usable rang
   await field("Dumbbell increment (kg)").fill("3");
   await click("Save equipment");
   await page.goto("./#program");
-  await expect(coach.getByRole("heading", { name: "Built-in rotations" })).toBeVisible();
+  await expect(coach.getByRole("heading", { name: "Built-in programs" })).toBeVisible();
   await coach.getByRole("combobox", { name: "Equipment kit" }).selectOption("dumbbell");
   await field("Main load (kg)").fill("30");
   await field("Assistance load (kg)").fill("3");
-  await click("Preview rotation");
+  await click("Preview workout");
   await expect(coach).toContainText("Loads adjusted for available equipment");
-  await click("Start rotation workout");
+  await click("Start program workout");
   const [active] = await stored(page);
   const lifts = active.training.rotation.prescription.exercises;
   const amounts = new Set();

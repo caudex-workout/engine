@@ -39,7 +39,7 @@ export function authoredPolicyEditor(parent, ui, exerciseId) {
       ...(choices.size > 1 && { "": "Different choices by workout" }),
       inherit: "Inherit · " + fallback, fixed: "Fixed", adaptive: "Adaptive",
     });
-    add(panel, "small", "Applies to every compatible workout in this program. Changing effective targets restarts the rotation.");
+    add(panel, "small", "Applies to every compatible workout in this program. Changing effective targets starts a new run.");
     button(panel, "Save targets for " + program.name, () => {
       if (!mode.value || (choices.size === 1 && choices.has(mode.value))) return;
       const next = structuredClone(program);
@@ -57,8 +57,10 @@ export function authoredPolicyEditor(parent, ui, exerciseId) {
       if (restart) {
         if (!confirm("Restart " + program.name + " at workout 1 with fresh targets? History and templates stay unchanged.")) return;
         next.id = crypto.randomUUID();
+        delete next.definitionName;
         compileProgram(engine, next);
       }
+      if (athlete.activeProgramId === program.id) athlete.activeProgramId = next.id;
       athlete.authoredPrograms = athlete.authoredPrograms.map(p => p === program ? next : p);
       return save();
     });

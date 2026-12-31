@@ -493,7 +493,7 @@ function setEditor(parent, ui, exercise, set, previous, seconds) {
   const defaults = saved?.prefill ?? (set.actualMetrics?.length ? set.actualMetrics : target.length ? target : previous ?? []);
   const index = exercise.sets.indexOf(set);
   add(parent, "strong", "Set " + (index + 1) + " · " + set.kind + (target.length ? " · Target " + metrics(target) : " · Unplanned"));
-  if (!editing && !athlete.preview && !athlete.training.rotation && mainLifts(athlete.config.program).includes(exercise.exerciseId) &&
+  if (!editing && !athlete.preview && !athlete.training.rotation && athlete.activeProgramId === undefined && mainLifts(athlete.config.program).includes(exercise.exerciseId) &&
       liftPolicy(athlete.config, exercise.exerciseId).method === "rpe") {
     add(parent, "small", set.kind === "top"
       ? "Record load, reps and either RPE or reps in reserve (RIR) to inform your next target for this lift."
@@ -808,7 +808,7 @@ function finish(parent, ui) {
     interrupted.type = "checkbox";
     add(feedback, "p", "If checked, your sets still count but this workout won’t be used to judge bench performance for chest volume.");
   }
-  if (athlete.training.rotation) add(panel, "p", "Finish to save your sets and review the next rotation workout on Programs.");
+  if (athlete.training.rotation) add(panel, "p", "Finish to save your sets and review this program visit.");
   else if (!preview && athlete.planning) add(panel, "p", "Compatible sets can inform future targets. This workout goes into history without advancing your program.");
   if (preview && active.workout.exercises.some(e => !active.workout.prescription.some(p =>
     p.membershipId === e.id && p.exerciseId === e.exerciseId))) {

@@ -36,7 +36,7 @@ export function preferences(parent, ui, athlete, submit, programFirst = false) {
   const c = current ?? {};
   if (!current) {
     add(parent, "h2", "Set up your training");
-    add(parent, "p", "Choose a guided program for Today or track independently. Open Programs to explore built-in rotations or build one from your templates. Each schedule keeps its own position and targets.");
+    add(parent, "p", "Start with a guided program or track independently. In Programs you can choose another built-in program or build your own from workout templates.");
   }
   const basics = programFirst ? details(parent, "Athlete, units, rest & equipment") : parent;
   const basic = row(basics);
@@ -53,6 +53,20 @@ export function preferences(parent, ui, athlete, submit, programFirst = false) {
     // The original config field remains a preset for older guided snapshots.
     const equipment = ["home", "full"].includes(gear.value) ? gear.value : c.equipment ?? "full";
     return submit({ ...input, equipment }, gear.value);
+  }
+  if (current && !programFirst && athlete.activeProgramId !== undefined) {
+    const minutes = field(basic, "Session minutes", c.minutes ?? 45);
+    button(parent, "Save preferences", () => {
+      const seconds = Number(rest.read()?.amount);
+      if (!Number.isInteger(seconds) || seconds < 1 || seconds > 1800) {
+        throw new Error("Enter 1–1800 whole seconds for rest.");
+      }
+      if (!Number.isInteger(+minutes.value) || +minutes.value < 1 || +minutes.value > 240) {
+        throw new Error("Enter 1–240 minutes.");
+      }
+      return applyPreferences({ ...c, name: name.value, unit: unit.value, minutes: +minutes.value, rest: seconds });
+    });
+    return;
   }
   if (!current) button(parent, "Track without a program", () => applyPreferences({
     name: name.value, unit: unit.value, program: "manual", rest: 90,
@@ -134,12 +148,17 @@ export function preferences(parent, ui, athlete, submit, programFirst = false) {
       ? ` ${count} build workout${count === 1 ? "" : "s"}, then a deload with two sets each of ${guided[program.value].deload.map(id => names[id]).join(", ")}.` : "";
     guidance.textContent = plan[program.value] + cycle + " Check estimated time on Today before starting.";
   }
-  program.onchange = () => { policyFields(); describe(); };
+  program.onchange = () => {
+    const saved = athlete?.pausedGuided?.[program.value];
+    sessions.value = saved?.planning.definition.blocks[0].microcycleCount ?? c.sessions ?? 4;
+    policyFields();
+    describe();
+  };
   policyFields();
   minutes.oninput = sessions.oninput = describe;
-  if (current) add(parent, "p", "Equipment and time limits shape the next guided workout without advancing the schedule. Other rotations keep their own position.");
+  if (current) add(parent, "p", "Equipment and time limits shape the next guided workout without advancing the schedule. Switch programs to resume a saved schedule.");
   const outcome = current ? null : add(parent, "p");
-  if (current && c.program !== "manual") add(parent, "p", "Changing the guided program, build length, progression method or starting estimate starts a new cycle at session 1 with a new volume window. History and accepted loads stay intact. Estimates apply before the first accepted progression.");
+  if (current && c.program !== "manual") add(parent, "p", "Changing build length or progression rules starts a new cycle at session 1 with a new volume window. History and accepted loads stay intact. Estimates apply before the first accepted progression.");
   if (programFirst) parent.append(basics);
   const apply = button(parent, programFirst ? "Save guided program" : "Save preferences", () => {
     const restSeconds = Number(duration.read()?.amount);
@@ -288,7 +307,7 @@ export function guidedExercisePolicy(panel, ui, athlete, id, restart) {
   if (!programs.length) return;
   add(panel, "h4", "Guided progression");
   const program = field(panel, "Configure program", programs.includes(config.program) ? config.program : programs[0],
-    Object.fromEntries(programs.map(key => [key, guidedNames[key] + (key === config.program ? " · active" : "")])));
+    Object.fromEntries(programs.map(key => [key, guidedNames[key] + (key === config.program && athlete.activeProgramId === undefined ? " · active" : "")])));
   const body = add(panel, "div");
   function show() {
     body.replaceChildren();

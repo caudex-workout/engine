@@ -2,6 +2,11 @@
 
 ## Re-entry
 
+**Round four · DF52, 31 December 2026.** [W22](#w22--one-active-program)
+supersedes the separate schedule model in W05, W10, W12, W13 and W21.
+Use the revised W15 field gate for the combined workflow. Earlier counts
+and dated build records describe their original runs.
+
 Make the offline PWA reliable enough to be someone's only everyday workout
 tracker. Keep decisions reproducible from explicit inputs and explainable
 across hosts. **W01 complete at `4a08ef6`. W02 complete at `e98c995`.
@@ -16,7 +21,7 @@ W12 verified locally on 2026-12-30.
 W13 verified locally on 2026-12-30.
 W14 verified locally on 2026-12-30.**
 **W15 local qualification recorded on 2026-12-30. Field and final release
-gates remain open.** See the [51-observation matrix and trial plan](qualification.md).
+gates remain open.** See the [qualification matrix and trial plan](qualification.md).
 Use a parallel log until installed phones demonstrate reliable recovery over
 several weeks. The frozen intake and initial probes below remain the baseline.
 
@@ -39,7 +44,7 @@ accepts replayed proposals.
 Keep the intake frozen. Update the audit by ID with decision, status, change
 reference, failing then passing regression and verification date. Split work
 under the same ID if necessary. Close only after its acceptance checks pass.
-Repeat W15 against all 51 IDs after W21. Open decisions and dependencies appear
+Repeat W15 against all 52 IDs after W22. Open decisions and dependencies appear
 in the sequence and corresponding entries. Check the checkout and build
 identity before comparing a deployed app with these results.
 
@@ -104,6 +109,10 @@ identity before comparing a deployed app with these results.
 - DF49 — "Barbell squat · Set 1 recorded." Feels like a duplicate of the "Barbell squat · 2 sets left" drop-down; have the former disappear after a few seconds (keep the drop-down, but make it fit in better visually like the equipment selector in the top
 - DF50 — I also don't see any graphs on the progress page; there should be a bunch of graphs
 - DF51 — why is programs separate from library programs?
+
+### Fourth round
+
+- DF52 — During dogfooding, the distinction between selecting a program and independently selecting a training rotation remains unintelligible.
 
 ## Investigation and verification baseline
 
@@ -348,33 +357,20 @@ and `tests/program_planning_test.ts`. No change to engine or wire semantics.
 
 #### Schedule and prescription
 
-- **DF25.** Setup previously left the relationship between two program
-  selectors unclear. `views.js` and `athlete.js` identify the optional guided
-  program on Today. W21 revisits discoverability. Programs now offers both
-  guided enrollment and built-in rotations. Settings shares the same form. A program defines roles and
-  progression. A rotation orders visits. A visit identifies one turn in
-  that schedule, independent of dates and reminder days. A prescription is
-  the work generated for that turn from constraints, evidence and targets.
-  Rolling recovery selects a role at preview, so repeating a position can
-  yield different work. Manual and template starts consume neither schedule.
-- **DF29.** The old latest-entry check silently started over on a different
-  program, kit or budget. `rotations.js` now resumes the latest instance for
-  this athlete, library program and kit. Returning restores its own position
-  and accepted role/slot targets. Inventory determines availability. Missing
-  equipment blocks an incompatible preview without discarding progress.
-  Recreate the frozen definition with its original version and
-  `definitionMinutes` (legacy fallback to `minutes`), verify the fingerprint,
-  and change only the prepared composition time limit. The last visit budget
-  pre-fills the next form. A new combination, completed rotation or explicit
-  restart proposes visit 1 with starting targets. Preview, dismissal and
-  abandonment leave the old position intact. Logging the first workout of
-  the new instance selects it even if the visit is held. Never copy a
-  cursor or targets into a different definition.
-- Guided equipment, minutes and temporary availability keep the schedule.
-  Confirming a change of guided program, build length, bench method or
-  estimate replaces the cycle and volume window at session 1. Stopping
-  removes the guided schedule. History, compatible saved exercise targets
-  and library rotations survive. Rejoining begins a new guided schedule.
+- **DF25, DF52.** A program resolves its own workout and rest sequence,
+  strategy, progression, adaptation and settings. Each athlete follows one
+  program at a time. A visit identifies a turn. Its prescription depends on
+  current constraints and evidence. Rolling recovery may select a different
+  role on a later preview. Independent starts consume no turn.
+- **DF29.** Resume the latest instance per athlete and program. Retain the
+  frozen version and original definition budget for same-kit replay. A kit
+  change rebinds the existing position to the same preset and version with
+  its new equipment-specific definition. Match accepted targets by slot,
+  exercise and policy. New runs, completed runs and explicit restarts begin
+  at visit 1. Previews and abandonment leave the previous position intact.
+- Guided cycles pause on switching. Compatible re-entry restores the cycle
+  and its last accepted volume decision. A changed build length or effective
+  method can require a new cycle. Budget and inventory changes do not.
 
 #### Finishing and missing
 
@@ -383,7 +379,7 @@ and `tests/program_planning_test.ts`. No change to engine or wire semantics.
 | Save workout / Complete scheduled visit | Once | Consume current turn | Apply valid proposals |
 | Save and keep targets / Keep targets & complete visit | Once | Consume current turn | Unchanged |
 | Save as extra workout / Count as extra workout | Once | Repeat position | Unchanged |
-| Mark session as missed, then confirm | Miss only | Consume guided turn | Unchanged |
+| Confirm a missed session or visit | Miss only | Consume one turn | Unchanged |
 | Return from miss review | None | Unchanged | Unchanged |
 
 - **DF23.** `athlete.js` and `rotations.js` show the current role, next
@@ -399,10 +395,11 @@ and `tests/program_planning_test.ts`. No change to engine or wire semantics.
   composition, readiness, recovery and adaptive volume review. Reviewed
   prescribed lifts are excluded from repeat load evaluation. Unreviewed
   and independent work can still inform recommendations.
-- **DF30.** A confirmed guided skip affects adherence without a completed
+- **DF30.** A confirmed skip affects adherence without a completed
   workout, fatigue exposure, volume or load credit. Cancel discards the
-  proposal. Library `on_completion` requires performed work. Never apply it
-  to fabricate a miss. An unlogged workout that actually happened belongs
+  proposal. For library and authored visits use only the schedule
+  successor shared by completion and explicit skip. Store a separate miss
+  with no completed workout or evaluation. An unlogged workout that actually happened belongs
   to **Add previous session** in W09, with explicit attribution before any
   progression effect. No backfill or retrospective replay in W05.
 - **DF20.** Personal summaries previously asked for Performance and
@@ -704,8 +701,8 @@ or released migration changed.
   `views.js` accepts a trimmed name on either path. Independent tracking
   starts no schedule. Selecting a guided program previews it. Creating
   the athlete with that program enrolls at session 1 without recording or
-  consuming a turn. Settings explains replacement, retained targets and
-  independent library rotations. Time and equipment shape the next
+  consuming a turn. Programs owns selection. Settings preserves a selected built-in or
+  authored program when athlete preferences change. Time and equipment shape the next
   prescription without advancing it. Replacing a customized inventory
   requires confirmation.
 - **DF24, DF41.** The Settings gear retains its accessible link name,
@@ -794,7 +791,7 @@ duplicate identities and dangling selections.
   each allowed recipe against the engine example and labels compatible
   kits and missing items. Barbell includes plates, squat rack maps to rack
   and either bench satisfies generic bench. Travel needs no external gear.
-  The program and kit still identify a rotation. A custom environment may
+  The kit selects equipment within the program. A custom environment may
   support several recipes without changing their catalogs or fingerprints.
 
 **Prescription boundary.** W03 complete setups govern eligibility, ranking,
@@ -829,7 +826,7 @@ authored programs independent of a particular collection.
 
 ### W12 — Template editing and user-authored programs
 
-**Resolved locally 2026-12-30.** See the [browser workflow](../../../examples/browser/README.md#build-your-own-rotation).
+**Resolved locally 2026-12-30.** See the [browser workflow](../../../examples/browser/README.md#build-your-own-program).
 
 - **DF32 resolved.** Previously a populated template could gain an exercise
   only through library detail. `templates.js` now opens the shared workout
@@ -854,9 +851,9 @@ and restore. `instantiateProgram`, `prepareProgram` and `adaptVolume` compose
 a visit in a 12-round rotation without calendar dates. The existing rotation
 receipt supplies instance identity, definition fingerprint, before state and
 proposed successor. Check occurrence and revision before starting. Preview
-does not commit anything. Only explicit completion advances. Holding retains
+does not commit anything. Completion or a confirmed miss advances. Holding retains
 the cursor and prior targets. The latest completed round can be followed by
-a fresh run. Guided and library schedules remain independent. No engine API,
+a fresh run. Switching pauses the previous schedule. No engine API,
 schema or migration change was needed.
 
 **Prescription and performed facts.** A direct template start stays
@@ -885,7 +882,8 @@ never silently dropped or reordered for readiness.
 **Changes in flight.** Template duplication creates a new source. Renaming,
 changing or deleting a source leaves pinned revisions usable. Program edits
 can explicitly refresh a position, restoring its default choices (see W17). Saving
-edits replaces the definition with a new identity and fresh targets. A
+sequence, strategy or effective policy changes starts a fresh run. Name,
+rest and time edits keep the current run. A
 duplicate starts independently, preserving the old run. Deletion removes
 future scheduling. Started workouts retain the captured catalog, targets
 and revision. If the definition is gone at review, keep the workout in
@@ -917,7 +915,7 @@ and avoid promising future target changes before evaluation and acceptance.
 **DF34 resolved · Training → History and Upcoming.** The bottom tab keeps
 History one tap away at `#history`, preserving repeat, edit and deep links.
 Today and Program link to `#upcoming`. Program retains a two-turn summary,
-enrollment and rotation controls. Progress remains a separate destination.
+enrollment and program controls. Upcoming follows only the active program. Progress remains a separate destination.
 
 - Guided plans show up to six roles, phase, cycle, main lifts, preferred
   reminders, time budget and confirmed misses for the current instance.
@@ -929,8 +927,8 @@ enrollment and rotation controls. Progress remains a separate destination.
   paths as Program, including saved positions, constraints and accepted lanes.
   Inspect up to four projected visits, stopping on completion or an unmet
   constraint. A readiness-dependent role is one possibility without a new
-  check-in. An unsaved example, open visit, pending decision and projected
-  follow-up are labeled separately. First-set targets and minutes can change.
+  check-in. Show planned rest days between visits. Distinguish an open visit,
+  pending decision and projected follow-up. First-set targets and minutes can change.
   Inspection records no diagnostic calls, decisions or journal revisions.
 
 **DF35 revisited in W20 · Progress.** The host selects dates and renders labeled,
@@ -1071,8 +1069,8 @@ and eviction behavior, offline restart and the full cross-browser matrix.
 ### W15 — Integrated regression and release qualification
 
 **Conditional go for a backed-up field trial. Hold sole-tracker sign-off.**
-The [W15 matrix](qualification.md#traceability-matrix) now includes round
-three. The original run below covers only DF01–DF46. Product-level journeys check actual engine inputs, accepted proposals,
+The [W15 matrix](qualification.md#traceability-matrix) includes DF52 and
+the revised switching and recovery checks. The original run below covers only DF01–DF46. Product-level journeys check actual engine inputs, accepted proposals,
 reconciled history and persisted journals in the packaged application.
 The [field gate](qualification.md#field-gate-for-the-owner-and-volunteers)
 requires multi-week Android and iPhone use, including independent recovery.
@@ -1299,6 +1297,8 @@ need to establish whether the charts are understandable without help.
 
 ### W21 — One Programs destination
 
+**Historical decision.** W22 supersedes the independent schedules below.
+
 **DF51 · newly clarified navigation requirement, incomplete DF25 clarity.**
 There was one `#program` route. W05 explained independent rotation cursors,
 W10 put guided enrollment in Settings and W12 added a saved-program editor
@@ -1357,3 +1357,78 @@ does not qualify a future v0.2.0 archive, deployed site or physical phone.
   review confirmed the first-screen weekly chart on Pixel 7 and distinct
   load and record plots on desktop and iPhone 13 emulation. On narrow
   screens swipe inside a chart to read dates at the edge.
+
+
+### W22 — One active program
+
+**DF52 reopens DF25, DF29 and DF51.** W21 put the controls together but
+Today still followed a guided plan while a second selector ran a library
+schedule. Upcoming offered yet another program and kit picker. Changing
+kits changed the cursor. An athlete could finish a visit and return to
+an unrelated workout on Today.
+
+**Definition and instance.** A program definition owns or references its
+rotation, the strategy that prescribes work, progression defaults and
+overrides, and its adaptation rules. A workout template describes one
+reusable workout. A rotation orders template revisions or built-in roles
+and intervening rest days. Neither owns athlete targets. The browser
+resolves the three sources through Programs. Guided recipes compile to
+fixed-session blocks, built-ins use versioned library recipes and authored
+programs compile pinned slots to declarative policies. Readiness, adaptive
+volume and fixed prescriptions keep their existing eligibility rules.
+The deterministic engine still accepts complete inputs and returns proposals.
+
+**W05 and W10.** `program-state.js` derives the current run from the
+athlete's selection and latest decision. Following selects without advancing.
+Starting a program workout also selects it. Today and Upcoming use that
+selection. Switching or stopping leaves the run resumable. Resolve pending
+visits before switching. A confirmed miss changes only the schedule and
+adherence. A hold keeps prior targets. A rest day ends by explicit action,
+without logging a miss, a workout or a target change. No timer or date
+advances a program.
+
+**W12 and W13.** Use New program to order pinned workout templates and set
+zero to seven rest days after each. Choose linear or double progression
+for adaptive weighted slots, a fixed or adaptive default, exercise overrides
+and an optional time budget. Rest and budget edits preserve the instance.
+A structural replacement starts fresh. Duplicate to keep both definitions.
+Upcoming projects the selected run without writes. Progress groups all kits
+for the same program and distinguishes same-named revisions.
+
+**Compatibility.** Old journals keep their guided or independent Today
+choice until explicit selection. No history is rewritten. Legacy authored
+programs default to linear, no planned rest and their existing slot choices.
+The latest visit for each library program determines position. Earlier
+per-kit instances can supply compatible targets until an explicit new run.
+An unavailable exercise never receives another lift's target. Restore checks
+selection, equipment, paused cycles, rest, misses and pinned definitions.
+Existing tracking receipts and template revisions remain readable.
+
+**W15 acceptance.** Create two programs sharing a template, follow one,
+complete a visit, finish a rest day, switch and return. Change time and kit,
+confirm a miss with unavailable equipment, then check Today, Upcoming,
+History and adherence after reload. Restore a legacy backup and reject
+invalid selections or pins without replacing local data. See the
+[qualification matrix](qualification.md#traceability-matrix). Repeat on
+installed phones and the final archive before sole-tracker sign-off.
+
+**Local verification · 31 December 2026.** Node 24.22.3 and Zig 0.16.0.
+The first focused desktop run passed 25 of 26. Grouping kits had removed
+the authored label from same-named revisions. Restoring that label kept
+revisions distinguishable while kit changes stayed in one progress series.
+The subsequent desktop run passed 164 tests. Review then found that a miss
+could start a replacement run and that plateau advice could follow an
+inactive program. Restart now hides the miss action and plateau review uses
+the selected instance.
+
+- `node tests/e2e/run.mjs local --workers=5` passed all 165 desktop Chromium
+  cases in the revised run, including guided volume recovery after switching.
+- A separate Chromium run on the same bundle passed the added legacy-kit
+  restore case. Two older instances retained their original receipts. The
+  most recent supplied the cursor and the earlier supplied a compatible
+  target when switching back.
+- Eight focused journeys each passed on mobile Chromium and mobile WebKit
+  using `local --reuse`. These are emulated devices. Installed-device
+  recovery, deployment and release qualification remain open.
+- `zig build check -j3 --summary all` passed 133 of 133 steps and 506 of
+  506 tests, including the lifecycle check for the shared skip successor.

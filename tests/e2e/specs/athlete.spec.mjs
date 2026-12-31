@@ -282,6 +282,8 @@ test("equipment and time preserve the guided schedule, while a program change ne
   expect(edited.planning).toEqual(before.planning);
   expect(edited.cycle).toBe(before.cycle);
   await root.getByRole("combobox", { name: "Program", exact: true }).selectOption("full-body");
+  await root.getByText("Schedule, exercises & progression", { exact: true }).first().click();
+  await root.getByRole("spinbutton", { name: "Build sessions per role" }).fill("6");
   page.once("dialog", dialog => dialog.dismiss());
   await click("Save preferences");
   expect((await stored(page))[0]).toEqual(edited);
@@ -289,10 +291,23 @@ test("equipment and time preserve the guided schedule, while a program change ne
   await click("Save preferences");
   const [changed] = await stored(page);
   expect(changed.planning.state.revision).toBe(0);
+  expect(changed.config.sessions).toBe(6);
+  expect(changed.config.sessions).not.toBe(before.config.sessions);
   expect(changed.cycle).toBe(before.cycle + 1);
   expect(changed.entries).toEqual(before.entries);
   await page.goto("./#today");
   await expect(root).toContainText("Full body A / B · A");
+  await page.goto("./#program");
+  await root.getByText("Choose or change guided program", { exact: true }).click();
+  await root.getByRole("combobox", { name: "Program", exact: true }).selectOption("upper");
+  page.once("dialog", dialog => dialog.accept());
+  await expect(root.getByLabel("Build sessions per role")).toHaveValue(String(before.config.sessions));
+  await click("Save guided program");
+  await page.reload();
+  const [resumed] = await stored(page);
+  expect(resumed.planning).toEqual(before.planning);
+  expect(resumed.entries).toEqual(before.entries);
+  expect(resumed.config).toMatchObject({ minutes: 30, equipment: "home", sessions: before.config.sessions });
 });
 
 test("guided progression follows each main lift through unit changes, method changes and deload", async ({ page }) => {

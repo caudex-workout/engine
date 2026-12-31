@@ -35,8 +35,7 @@ export function weeklySeries(completed, resolved, end, count) {
 export function programChoice(entry) {
   if (entry.rotation) {
     const { selection, name } = entry.rotation;
-    const kit = selection.equipment;
-    return ["rotation:" + kit + ":" + selection.id, name + " · " + kit.replaceAll("_", " ")];
+    return ["program:" + selection.id, selection.equipment === "authored" ? name + " · authored" : name];
   }
   const id = entry.intent?.definition?.id;
   if (id) {

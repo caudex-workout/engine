@@ -1,3 +1,4 @@
+import { activeProgram } from "./program-state.js";
 import { loadSeries, programChoice, resolutionTime, weeklySeries } from "./progress-series.js";
 import { capturedExercise } from "./history-input.js";
 import { plateauReview, programAdherence, resolvedTurn } from "./plateaus.js";
@@ -315,7 +316,11 @@ export function progress(parent, athlete, ui, catalog) {
     .sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
   if (!history.length) return add(parent, "p", "Complete a workout to see your trends.");
   const filters = add(parent, "div", null, "trend-filters");
+  const current = activeProgram(athlete);
   const choices = new Map(history.map(programChoice));
+  for (const program of athlete.authoredPrograms ?? []) {
+    if (choices.has("program:" + program.id)) choices.set("program:" + program.id, program.name + " · authored");
+  }
   // Editing a saved definition starts a new run, often with the same name.
   const counts = new Map();
   for (const name of choices.values()) counts.set(name, (counts.get(name) ?? 0) + 1);
@@ -343,7 +348,7 @@ export function progress(parent, athlete, ui, catalog) {
       completed.length ? Date.parse(completed.at(-1).completion.completedAt) : -Infinity);
     const historical = !span && Number.isFinite(latest) && latest < end - 28 * 86400000;
     const weeks = weeklySeries(completed, resolved, historical ? latest + 1 : end, span || 4);
-    const goal = !historical && program.value === "all" && athlete.planning && athlete.config.frequency;
+    const goal = !historical && program.value === "all" && current?.kind === "guided" && athlete.config.frequency;
     frequency(report, resolved, weeks, goal, historical, add);
     if (completed.length) {
       const lifts = new Map();
@@ -386,5 +391,5 @@ export function progress(parent, athlete, ui, catalog) {
   };
   range.onchange();
   plateauReview(parent, athlete, ui);
-  if (athlete.planning) add(parent, "a", "See your program recommendations on Today").href = "#today";
+  if (current) add(parent, "a", "See your program recommendations on Today").href = "#today";
 }

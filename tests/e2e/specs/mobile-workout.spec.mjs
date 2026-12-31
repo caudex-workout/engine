@@ -306,7 +306,7 @@ test("Today links to Upcoming and Programs keeps templates while diagnostics sta
   await coach.getByRole("link", { name: "Upcoming sessions" }).tap();
   await expect(coach.getByRole("listitem").first()).toContainText("Open on Today");
   await expect(page.locator("#tabs [aria-current=page]")).toHaveText("Training");
-  await coach.getByRole("link", { name: "Manage programs and start rotations" }).tap();
+  await coach.getByRole("link", { name: "Manage programs" }).tap();
   await coach.getByRole("link", { name: "Templates" }).tap();
   await expect(coach.getByRole("button", { name: "Create template" })).toBeVisible();
   await expect(page.locator("#tabs [aria-current=page]")).toHaveText("Programs");

@@ -10,7 +10,7 @@ test("library loads and increments keep their kilogram policy values across disp
   }
   await click("Track without a program");
   await page.goto("./#program");
-  await expect(coach.getByRole("heading", { name: "Built-in rotations" })).toBeVisible();
+  await expect(coach.getByRole("heading", { name: "Built-in programs" })).toBeVisible();
   await coach.getByLabel("Built-in program").selectOption("full_body_2");
   await coach.getByLabel("Equipment kit").selectOption("barbell");
   const field = label => coach.getByLabel(label, { exact: true });
@@ -18,13 +18,13 @@ test("library loads and increments keep their kilogram policy values across disp
   await expect(field("Assistance load (lb)")).toHaveValue("11.023");
   await expect(field("Increment (lb)")).toHaveValue("5.512");
   await field("Increment (lb)").fill("0.001");
-  await click("Preview rotation");
+  await click("Preview workout");
   await expect(coach.getByRole("alert")).toContainText("increment (lb)");
   await field("Main load (lb)").fill("50");
   await field("Assistance load (lb)").fill("15");
   await field("Increment (lb)").fill("2.5");
-  await click("Preview rotation");
-  await click("Start rotation workout");
+  await click("Preview workout");
+  await click("Start program workout");
   const [active] = await stored(page);
   const weights = { main: 22.68, support: 6.804, step: 1.134 };
   expect(active.training.rotation).toMatchObject(weights);
@@ -53,8 +53,8 @@ test("library loads and increments keep their kilogram policy values across disp
       await expect(field(name + " (" + unit + ")")).toHaveValue(values[i]);
     }
   }
-  await click("Preview rotation");
-  await click("Start rotation workout");
+  await click("Preview workout");
+  await click("Start program workout");
   const [resumed] = await stored(page);
   expect(resumed.training.rotation).toMatchObject(weights);
   expect(resumed.entries).toEqual(saved.entries);

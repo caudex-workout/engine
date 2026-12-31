@@ -87,7 +87,7 @@ function reconcile(athlete, index, definitions, text, schedule) {
     impacts.push("Restore the rep and weight targets you had before this workout for " +
       ([...lifts].join(", ") || "affected exercises") + ".");
   }
-  if (affected.some(e => e.rotation?.accepted)) impacts.push("Roll back rotation targets from this workout onward.");
+  if (affected.some(e => e.rotation?.accepted)) impacts.push("Roll back program targets from this workout onward.");
   if (resetVolume) impacts.push("Roll back adaptive volume and review corrected evidence on Today.");
   if (athlete.preview) impacts.push("Discard the current preview and generate it again on Today.");
   impacts.push(schedule, "This replaces the previous recovery copy. Undo in Settings restores the whole journal.");
@@ -115,9 +115,9 @@ function reconcile(athlete, index, definitions, text, schedule) {
   return true;
 }
 
-export function associations({ planning, entries }) {
+export function associations({ planning, entries, activeProgramId }) {
   const options = { independent: "Independent or extra workout · no advancement" };
-  if (planning && !planning.state.completed) {
+  if (activeProgramId === undefined && planning && !planning.state.completed) {
     const intent = resolveNextSession({ ...planning, occurrence: { id: "history-preview" } });
     options.current = planning.definition.displayName + " · session " +
       (planning.state.revision + 1) + " · " + intent.roleId + " · advance once";
@@ -138,7 +138,7 @@ function link(athlete, association, date, id) {
     // Independent work before enrollment cannot be attributed to today's volume window.
     const cycle = planning && date.slice(0, 10) < planning.instance.startedOn ? null : athlete.cycle;
     return { record: { cycle, manual: true, phase: "unplanned" },
-      schedule: "Independent workout. No program or rotation advances." };
+      schedule: "Independent workout. Your program stays in place." };
   }
   const current = association === "current";
   const index = current ? entries.length : Number(association.split(":")[1]);

@@ -1,3 +1,4 @@
+import { activeProgram } from "./program-state.js";
 import { workout } from "./volume-coach.js";
 
 const bytes = value => ({ bytes: value });
@@ -46,41 +47,39 @@ export function programAdherence(entries) {
 }
 
 export function plateauRequests(athlete, engine) {
-  const rotation = athlete.entries.findLast(e => e.rotation?.decision === "advance")?.rotation;
-  const requests = [];
-  for (const instance of [athlete.planning?.instance.id, rotation?.next.instance_id.bytes]) {
-    if (!instance) continue;
-    const recent = [];
-    for (let i = athlete.entries.length - 1; i >= 0 && recent.length < 32; i--) {
-      const entry = athlete.entries[i];
-      if (resolvedTurn(entry) && (entry.rotation?.next.instance_id.bytes ?? entry.intent?.instanceId) === instance) {
-        recent.push(entry);
-      }
+  const program = activeProgram(athlete);
+  const instance = program?.instance?.id ?? program?.state?.instance_id.bytes;
+  if (!instance) return [];
+  const recent = [];
+  for (let i = athlete.entries.length - 1; i >= 0 && recent.length < 32; i--) {
+    const entry = athlete.entries[i];
+    if (resolvedTurn(entry) && (entry.rotation?.next.instance_id.bytes ?? entry.intent?.instanceId) === instance) {
+      recent.push(entry);
     }
-    if (!recent.length) continue;
-    const lifts = new Map();
-    const adherence = programAdherence(recent);
-    let revision;
-    for (const entry of recent.reverse()) {
-      revision = entry.rotation?.next.revision ?? entry.proposal.occurrence.afterRevision;
-      if (!entry.completion) continue;
-      for (const lift of entry.prescription?.exercises ?? []) {
-        const projected = representative(entry, lift);
-        if (!projected) continue;
-        const id = lift.exerciseId;
-        const definition = entry.extras?.find(e => e.id === id);
-        const equipment = definition?.equipmentIds?.join("+") || "bodyweight";
-        if (!lifts.has(id)) lifts.set(id, []);
-        lifts.get(id).push({ revision, workout: projected, phase: entry.rotation?.phase ?? (entry.rotation ? "base" : entry.phase),
-          technique: projected.exercises[0].sets[0].kind, equipment: bytes(equipment) });
-      }
-    }
-    if (lifts.size) requests.push({ instance_id: bytes(instance), revision,
-      lifts: [...lifts].map(([id, samples]) => ({
-        exercise_id: bytes(id), adherence, observations: projectLift(engine, id, samples),
-      })) });
   }
-  return requests;
+  if (!recent.length) return [];
+  const lifts = new Map();
+  const adherence = programAdherence(recent);
+  let revision;
+  for (const entry of recent.reverse()) {
+    revision = entry.rotation?.next.revision ?? entry.proposal.occurrence.afterRevision;
+    if (!entry.completion) continue;
+    for (const lift of entry.prescription?.exercises ?? []) {
+      const projected = representative(entry, lift);
+      if (!projected) continue;
+      const id = lift.exerciseId;
+      const definition = entry.extras?.find(e => e.id === id);
+      const equipment = definition?.equipmentIds?.join("+") || "bodyweight";
+      if (!lifts.has(id)) lifts.set(id, []);
+      lifts.get(id).push({ revision, workout: projected, phase: entry.rotation?.phase ?? (entry.rotation ? "base" : entry.phase),
+        technique: projected.exercises[0].sets[0].kind, equipment: bytes(equipment) });
+    }
+  }
+  if (!lifts.size) return [];
+  return [{ instance_id: bytes(instance), revision,
+    lifts: [...lifts].map(([id, samples]) => ({
+      exercise_id: bytes(id), adherence, observations: projectLift(engine, id, samples),
+    })) }];
 }
 
 const reasons = {
@@ -104,9 +103,9 @@ export function plateauReview(parent, athlete, { engine, names, add, details }) 
     for (const request of plateauRequests(athlete, engine)) {
       const report = engine.reviewPlateaus(request);
       const guided = request.instance_id.bytes === athlete.planning?.instance.id;
-      const name = guided ? athlete.planning.definition.displayName :
+      const name = guided ? athlete.planning.definition.displayName : activeProgram(athlete)?.definition?.name ??
         athlete.entries.findLast(e => e.rotation?.next.instance_id.bytes === request.instance_id.bytes)?.rotation.name;
-      const panel = details(parent, "Plateau review · " + (name ?? "Rotation"));
+      const panel = details(parent, "Plateau review · " + (name ?? "Program"));
       add(panel, "p", "Compares the first prescribed top or working set across up to 32 advanced sessions regardless of the chart range. This review does not change your plan.");
       for (const finding of report.findings) {
         const id = finding.exercise_id.bytes;

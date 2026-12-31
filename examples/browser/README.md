@@ -14,7 +14,7 @@ The test runner itself uses a temporary port and fresh browser profiles.
 ## Training on this device
 
 **Today** opens your active workout or shows your next planned session.
-**Programs** shows your schedule, built-in rotations, saved programs and
+**Programs** shows your active program, built-in choices, saved programs and
 a link to **Templates**. Use **Training →
 Upcoming** to inspect future workouts, **Training → History** to repeat or
 correct a workout, **Progress** for trends, and
@@ -23,8 +23,8 @@ for the separate laboratory, including requests, traces and comparisons.
 
 On your first visit to **Today**, enter a name, pick pounds or kilograms and choose **Track
 without a program**. No recommendation, starting estimate or schedule is
-required. Use **Settings → Program** to opt into programming later or
-choose **No program** to stop. Stopping retains history and accepted loads.
+required. Open **Programs** to start following a program later. **Stop following**
+or saving **No program** pauses scheduling. History and accepted targets remain available.
 
 Alternatively, **Create athlete & start guided program** enrolls the named
 athlete at session 1. Choosing a program only changes the setup preview.
@@ -141,20 +141,31 @@ exercises. In **History**, open **Create template from workout** to
 copy performed measurements as targets, retaining planned targets for skipped
 sets. Starting a template directly never advances a scheduled program.
 
-### Build your own rotation
+### Build your own program
+
+A program pairs a workout order with rules for setting and adapting targets.
+The order, including any planned rest days, is its rotation. You choose the
+program once. Today and Upcoming use that choice until you switch or stop.
 
 1. In **Programs → My programs → New program**, name the program and add
    saved templates in visit order. For example, add Push, Pull and Legs,
    or add a single Full body workout. Repeat a template to give it another
    independent place and progression lane. Use the arrows to reorder visits.
-2. Choose **Default targets**. New compatible exercises inherit it unless
+   Set **Rest days after workout** from zero to seven. These days repeat
+   between rounds. On Today, **Finish rest day** consumes one without logging
+   exercise or advancing a workout. Rest is manual, independent of dates.
+2. Choose **Programming strategy**. Linear progression increases load after
+   success. Double progression adds reps up to two above the starting target,
+   then increases load and returns to the starting reps. Both add reps on
+   compatible bodyweight work. Set an optional default time limit.
+   Choose **Default targets**. New compatible exercises inherit it unless
    you select a different policy for a workout. Keep **Fixed** to preserve
    every set type and target, including varied
    loads, timers, distances and blank targets. Choose **Adaptive** on
    identical working sets with positive reps and an optional load. Caudex
    uses those values as starting targets and can propose adding a rep or
    increasing the weight. Set counts and exercise order stay required.
-3. **Save program**, check the next visit and time limit, then **Preview
+3. **Save program**, select **Follow program**, then on Today choose **Preview
    program workout**. Review estimated minutes, recovery and the actual
    targets before starting. Change equipment or allow more time when
    required work cannot fit. Adaptive loads use the matching equipment
@@ -163,7 +174,7 @@ sets. Starting a template directly never advances a scheduled program.
 4. **Start program workout**, log the work and finish. Complete the visit
    with the proposed targets, keep the old targets while advancing, or
    count the session as extra work and repeat this visit. Return to
-   **Programs** for the next workout. Twelve rounds complete a run.
+   **Today** for the next workout. Twelve rounds complete a run.
    Starting again begins a new run with fresh targets.
 
 The editor supports 1–16 visits with 1–16 distinct exercises each and up to
@@ -178,21 +189,25 @@ overrides. Timed, assisted and varied targets stay fixed.
 
 Saving pins a copy of each template revision. Editing or deleting a source
 leaves saved programs intact. **Edit program → Use latest revision** replaces
-one copy and restores inheritance for compatible exercises. Saving edits starts a fresh
-run. Duplicate first to keep the existing program and its progress. Deleting
+one copy and restores inheritance for compatible exercises. Renaming or editing rest days or time preserves the run.
+Changing the sequence, pinned revisions, strategy or effective targets starts
+a fresh run. Edit a duplicate to keep the original program and its progress. Deleting
 a program ends future visits. Workouts already started can still be logged
 and completed, and prior results stay in History.
 
 ### Optional programming
 
-Choose a guided program for **Today** during setup, in **Settings**, or
-under **Programs → Choose or change guided program**. The schedule
+Choose a guided program for **Today** during setup or under
+**Programs → Choose or change guided program**. The schedule
 summary shows the current cycle
 and exercise methods. **Past workouts** opens History, including visits
 from earlier cycles and programs you have replaced. Restored backups
 repopulate the athlete’s own programs and schedules.
-You can also track independently. In either case, **Programs → Built-in rotations**
-offers separate rotations. Each schedule has its own position and targets.
+Selecting a built-in or authored program pauses the guided schedule.
+Use **Save guided program** in Programs to return to it. Switching between
+guided programs resumes a compatible saved cycle, including its volume
+window. A change of build length or effective method can require a new cycle.
+Independent workouts and individual template starts leave your place intact.
 
 **Program progression** sets the default for guided main lifts. Double
 progression starts at 45 lb and needs no estimated maximum. RPE uses a
@@ -295,50 +310,49 @@ exposures in the current cycle, including manual work credited by the engine.
 Manual work has no prescribed volume. Programmed work retains its original
 prescribed volume even when the athlete changes the workout.
 
-### First-party rotations
+### Built-in programs
 
-Open **Programs → Built-in rotations** with any local athlete. Compare
+Open **Programs → Built-in programs** with any local athlete. Compare
 the installed programs, frequency, equipment, trade-offs and prerequisites.
 Each kit shows its contents and whether anything is missing. A barbell includes
 plates, either bench satisfies the generic bench requirement and a squat rack
 satisfies the rack requirement. Each matching equipment increment takes
-precedence over the rotation default.
+precedence over the program default.
 Choose a kit and time limit, check the starting loads and increment in your
 display unit,
-then **Preview rotation**. Library policies store kilograms to
+then **Follow built-in program** or **Preview workout**. Library policies store kilograms to
 the nearest gram. Switching display units preserves saved values.
 Bodyweight work needs no weights. For rolling
 recovery, optionally identify a region that feels ready. The engine uses
 up to 32 recent matching workouts and that observation to choose a role.
 The intermediate plan requires actual training in the selected catalog.
 
-A rotation is the ordered series of workouts in a library program. A visit
-is one scheduled turn, independent of the date. Choose the same program and
-kit to resume. Changing the time limit adjusts the prescription for this
-visit while preserving position and accepted targets. If required work
-cannot fit, increase the time or choose another workout. Changing your
-inventory can make a kit unavailable without erasing its progress.
+A visit is one workout turn. **Save program settings** changes preferences
+without consuming one. Switching equipment kits keeps the next visit. A lift
+uses an accepted target only when its exercise, progression rule and slot
+match. Switching back restores compatible targets. An unavailable kit or
+insufficient time can block a preview without losing progress.
 
-Each new program and kit combination starts at visit 1. **Restart at visit 1**
-starts a fresh rotation with starting targets for that combination. Finishing
-a workout in the new rotation replaces the old position, even if counted as
-extra. Previews and abandoned workouts leave the previous rotation intact.
-Completed rotations also start fresh on the next run.
+New programs start at visit 1. **Restart at visit 1** proposes a new run.
+Logging a visit in that run replaces the previous position, even as extra
+work. A preview or abandoned workout leaves the previous position intact.
+After program completion the next run starts with fresh targets.
 
-**Start rotation workout** opens the usual set editor. **Finish workout**
-logs your sets and opens review automatically. **Complete scheduled visit**
+**Start program workout** selects the program and opens the set editor.
+**Finish workout** logs your sets and opens review automatically. **Complete scheduled visit**
 moves on and applies available targets for that role and slot. **Keep targets
 & complete visit** moves on with previous targets. **Count as extra workout**
 keeps the current visit and targets. Rolling recovery can select a different
-role at the next preview. Only performed workouts can complete library visits.
+role at the next preview. To skip an active program visit,
+choose **Mark visit as missed** and confirm. This consumes one turn without
+a workout, target increase or completion credit. Waiting never creates a miss.
 History retains the prescription and decision. Correcting work rolls back
 affected targets while retaining the accepted schedule position.
 
-The adaptive hypertrophy rotation uses its authored set budget. The guided
+The adaptive hypertrophy program uses its authored set budget. The guided
 chest plans provide the feedback and volume acceptance workflow.
 
-Open **Progress → Plateau review** to check the current guided plan and
-most recently advanced rotation. The engine compares the first prescribed
+Open **Progress → Plateau review** to check the active program. The engine compares the first prescribed
 top or working set across up to 32 advanced occurrences. Keep recording
 RPE or reps in reserve. Skips count against adherence. Manual work and
 sessions saved without advancing remain in History outside this comparison.
@@ -406,12 +420,11 @@ to six guided turns. Preferred weekdays are reminders. Rest days do not
 move a rolling program forward or create misses. Later turns assume you
 complete each one. The view stops at the end of the current cycle.
 
-Use **Inspect rotation** to see a saved program or explore a possible start.
-Each library kit keeps its own position. Authored programs use their pinned
-templates. Expand a visit to see possible exercises, set counts, first-set
-targets and estimated minutes. You can inspect up to four projected visits.
-A readiness-based program shows one possibility until you check in. Review
-or start a rotation on **Programs**. Looking ahead never accepts targets.
+Upcoming follows the active program. Built-in and authored programs show
+up to four visits, with planned rest between workouts. Expand a visit to
+inspect exercises, set counts, first-set targets and estimated minutes.
+A readiness-based program shows one possibility until you check in.
+Looking ahead never accepts targets. Switch programs in **Programs**.
 
 History shows the newest sessions first. Filter by exercise or template name,
 session type and inclusive local dates. Expand a session for its sets, targets,
@@ -425,8 +438,7 @@ explicit pauses. Exercise time is separate from the sum of set durations.
 Independent work leaves all schedules alone. Choose the current guided session
 to consume one turn, or select a specific missed turn to correct it without
 advancing again. The time must fit between surrounding guided turns. The
-current turn cannot predate the program start day. Library visits require
-a live rotation. **Mark session as missed** records no workout.
+current turn cannot predate the program start day. Completing built-in and authored visits requires live training. **Mark session as missed** records no workout.
 
 **Edit workout** changes exercises, order, sets and times while retaining the
 original finish instant. Red **Delete workout** removes the performance from

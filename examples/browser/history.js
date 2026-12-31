@@ -73,7 +73,7 @@ function decisions(panel, entry, ui, names) {
   if (entry.historical) add(panel, "p", entry.originalMissDate
     ? "Recorded later · replaced a missed session without advancing again."
     : entry.manual ? "Recorded later · independent workout." : "Recorded later · advanced one session.");
-  if (entry.prescription) {
+  if (entry.prescription?.exercises.length) {
     const plan = details(panel, "Original prescription");
     for (const lift of entry.prescription.exercises) {
       add(plan, "h3", label(lift.exerciseId, names));
@@ -88,7 +88,7 @@ function decisions(panel, entry, ui, names) {
     const rotation = entry.rotation;
     add(original, "p", rotation.name + " · " + rotation.role +
       (rotation.templateRevision ? " · template v" + rotation.templateRevision : "") + " · " +
-      (!rotation.decision ? "Awaiting review" : rotation.decision === "hold" ? "Position kept" : "Rotation advanced"));
+      (!rotation.decision ? "Awaiting review" : rotation.decision === "hold" ? "Position kept" : rotation.missed ? "Missed · program advanced" : "Program advanced"));
     add(original, "p", rotation.superseded ? "Targets superseded after a correction" :
       rotation.accepted ? "Targets accepted" : "Previous targets kept");
     explanations(original, rotation.evaluation, { ...ui, names });

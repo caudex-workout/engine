@@ -780,6 +780,11 @@ test "advancement and lifecycle changes remain explicit proposals" {
     const proposal = try proposeAdvancement(program, state, resolved, .completed);
     const accepted = acceptAdvancement(state, proposal) orelse return error.TestExpectedNonNull;
 
+    // Portable hosts use the prepared successor for a confirmed miss.
+    // Only the occurrence status and explanation differ from completion.
+    const skip = try proposeAdvancement(program, state, resolved, .skipped);
+    try std.testing.expectEqualStrings("program.transition.explicit_skip", skip.explanation_code);
+    try std.testing.expectEqualDeep(accepted, acceptAdvancement(state, skip).?);
     try std.testing.expectEqual(@as(u64, 1), accepted.revision);
     try std.testing.expect(accepted.complete);
     var terminal = state;

@@ -1,8 +1,8 @@
-import { validProgressions, validGuidedPolicies } from "./guided.js";
+import { guided, validProgressions, validGuidedPolicies } from "./guided.js";
 import { acceptedLoads } from "./corrections.js";
 import { validateLibrary, validCustomProjection } from "./library.js";
 import { activeCollection, validateCollections, validInventory } from "./collections.js";
-import { laneId, validPrograms } from "./authored.js";
+import { laneId, programRounds, validPrograms } from "./authored.js";
 import { validateTemplates } from "./templates.js";
 import { resolveNextSession, validateProgram, proposeProgramAdvancement, seconds } from "@caudex-workout/engine";
 import { IndexedDbPersistenceAdapter } from "@caudex-workout/persistence-indexeddb";
@@ -355,22 +355,42 @@ function checkRotation(rotation, customIds, programs) {
       rotation.definitionMinutes >= 1 && rotation.definitionMinutes <= 240)) &&
     (rotation.nextRole === undefined || (typeof rotation.nextRole === "string" && rotation.nextRole.length <= 256)) &&
     [undefined, "hold", "advance"].includes(decision));
+  check(rotation.freshStart === undefined || (selection.equipment !== "authored" &&
+    (rotation.freshStart === false || (rotation.freshStart === true && before.revision === 0))));
+  check(rotation.restTaken === undefined || (selection.equipment === "authored" && decision === "advance" &&
+    Number.isInteger(rotation.restTaken) && rotation.restTaken >= 1 && rotation.restTaken <= 7));
   checkPrescription(prescription);
   checkCatalog(rotation.catalog, prescription.exercises, customIds);
   // Deleted or replaced definitions leave independent historical receipts.
   const program = programs.get(selection.id);
   if (program) {
     const role = program.roles[before.session_cursor];
+    // Authored runs have a single block and advance exactly once per
+    // resolved turn, including a miss. A valid role alone cannot prove order.
+    const length = program.roles.length;
+    const end = length * programRounds;
+    check(!before.complete && before.revision < end && next.complete === (next.revision === end));
+    for (const cursor of [before, next]) {
+      check(cursor.session_cursor === cursor.revision % length &&
+        cursor.microcycle_index === Math.floor(cursor.revision / length));
+    }
     check(selection.equipment === "authored" && Number.isInteger(before.session_cursor) &&
       role?.template.id === rotation.templateId && role.template.revision === rotation.templateRevision &&
       (next.complete || (Number.isInteger(next.session_cursor) && program.roles[next.session_cursor])) &&
-      prescription.exercises.length === role.template.exercises.length);
+      (rotation.missed && !prescription.exercises.length ||
+        prescription.exercises.length === role.template.exercises.length));
     for (const [i, lift] of prescription.exercises.entries()) {
       const original = role.template.exercises[i];
       check(original.exerciseId === lift.exerciseId && (role.modes[i] === "adaptive"
         ? lift.programming?.stateId === laneId(before.session_cursor, i)
         : !lift.programming && JSON.stringify(lift.sets) === JSON.stringify(original.sets)));
     }
+  }
+  if (rotation.missed !== undefined) {
+    check(rotation.missed === true && decision === "advance" && rotation.resolvedAt &&
+      !accepted && !evaluation && !members && !prescription.exercises.length &&
+      Array.isArray(rotation.catalog) && !rotation.catalog.length);
+    return;
   }
   const memberships = new Set();
   const setIds = new Set();
@@ -508,6 +528,31 @@ function validateAthlete(athlete) {
     check(validateProgram(planning.definition).valid && planning.state.instanceId === planning.instance.id);
     if (!planning.state.completed) resolveNextSession({ ...planning, occurrence: { id: "restore" } });
   }
+  const { activeProgramId, pausedGuided, programPreferences } = athlete;
+  if (activeProgramId !== undefined) {
+    check(!preview && !pending && (activeProgramId === null ||
+      typeof activeProgramId === "string" && activeProgramId.length > 0 && activeProgramId.length <= 128));
+  }
+  if (pausedGuided !== undefined) {
+    check(pausedGuided && typeof pausedGuided === "object" && !Array.isArray(pausedGuided));
+    const cycles = new Set([athlete.cycle]);
+    for (const [key, saved] of Object.entries(pausedGuided)) {
+      const plan = saved.planning;
+      check(Object.hasOwn(guided, key) && key !== config.program &&
+        Number.isSafeInteger(saved.cycle) && saved.cycle > 0 && !cycles.has(saved.cycle) &&
+        plan.definition.id === "journal-" + key && plan.instance.athleteId === id &&
+        validateProgram(plan.definition).valid && plan.state.instanceId === plan.instance.id);
+      cycles.add(saved.cycle);
+      if (!plan.state.completed) resolveNextSession({ ...plan, occurrence: { id: "restore" } });
+    }
+  }
+  if (programPreferences !== undefined) {
+    check(programPreferences && typeof programPreferences === "object" && !Array.isArray(programPreferences));
+    for (const { minutes, main, support, step } of Object.values(programPreferences)) {
+      check(Number.isInteger(minutes) && minutes >= 1 && minutes <= 240 &&
+        [main, support, step].every(n => Number.isFinite(n) && n >= 0.001 && n <= 1e9));
+    }
+  }
   validateLibrary(athlete);
   check(validateCollections(athlete) && validateTemplates(athlete) && validPrograms(athlete));
   checkAvailability(preview?.context ?? pending?.context, activeCollection(athlete));
@@ -530,7 +575,9 @@ function validateAthlete(athlete) {
     if (entry.prescription) checkPrescription(entry.prescription);
     if (entry.rotation) {
       checkRotation(entry.rotation, customIds, programs);
-      check(entry.manual && (entry.completion || entry.deleted) &&
+      if (entry.rotation.missed) check(!entry.completion && !entry.deleted && !entry.tracked &&
+        !entry.acceptedProgression && !entry.volumeDecision && entry.date === entry.rotation.resolvedAt);
+      check(entry.manual && (entry.completion || entry.deleted || entry.rotation.missed) &&
         JSON.stringify(entry.prescription) === JSON.stringify(entry.rotation.prescription));
     }
     const workout = entry.completion;
@@ -542,7 +589,7 @@ function validateAthlete(athlete) {
       continue;
     }
     if (!workout) {
-      check(!entry.tracked && !entry.manual && !entry.acceptedProgression && entry.intent);
+      if (!entry.rotation?.missed) check(!entry.tracked && !entry.manual && !entry.acceptedProgression && entry.intent);
       continue;
     }
     check(workout.id && !ids.has(workout.id) && Number.isFinite(Date.parse(workout.completedAt)));

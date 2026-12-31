@@ -28,7 +28,7 @@ phone, live deployment or signed v0.2.0 release is certified by this review.
 
 ## Traceability matrix
 
-Read against [all three frozen rounds](dogfooding.md#immutable-intake).
+Read against [all four frozen rounds](dogfooding.md#immutable-intake).
 The four original sections cover DF01–DF46. Round three revisits six
 decisions and adds DF47–DF51. Original evidence remains dated to W15.
 Each original row compares the concern
@@ -58,6 +58,12 @@ remain part of the field gate.
 | DF49 | W19 · completed DF15 integration | `mobile-workout` checks two rapid successes, hidden notice, stable button bounds and remaining count. `active-journey` checks transition, hit areas and correction. | Confirmation space remains until redraw to avoid moving controls. Test screen reader announcements on hardware. |
 | DF50 | W20 · reopened DF35 | `progress` checks four dated sessions offline, painted dimensions, duration and muscle series, records, repeated loads, old history and program filters. `history` checks corrections, adherence and units. | New load highs refer to the displayed sample. Muscle weeks with incomplete coverage are omitted. |
 | DF51 | W21 · clarified DF25 and DF37 | `training` checks guided switching, built-in selection, saved programs and Templates together. `authored` verifies pinned revisions and independent visits. | Restored programs come from the athlete backup. No standalone program import. |
+
+### Fourth round · one active program
+
+| ID | Decision and prior scope | Implementation and packaged evidence | Residual limit |
+| --- | --- | --- | --- |
+| DF52 | W22 supersedes the separate schedules in W21. | `athlete` switches and resumes guided cycles. `training` changes kits, confirms misses and checks prior targets. `authored` verifies rest, preferences, pinned revisions and legacy restore. | Rest days are explicit. Preset strategies remain fixed. Repeat the full journey on installed phones. |
 
 ### Prescription, authoring and inspection
 
@@ -171,8 +177,9 @@ athletes for destructive drills. Never share an unredacted export.
    offline and complete the next session. Test fresh-profile recovery too.
 
 **Required round-three trial.** Have the tester find Programs, explain
-which schedule Today follows, and locate a saved rotation and its template
-(DF51). Save and remove an override without changing another program
+which schedule Today follows, and locate a saved program and its template
+(DF51). Follow a second program, return to the first, change equipment and
+minutes, and verify the next workout and targets after a rest day (DF52). Save and remove an override without changing another program
 (DF47). Watch rest through the last pulse and a foreground return (DF48).
 Log two sets, then change exercises after the notice disappears (DF49).
 Find at least two plots unprompted, interpret their units and dates and

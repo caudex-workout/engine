@@ -3,6 +3,23 @@ import { moveButton } from "./views.js";
 
 export const maxRoles = 16;
 export const maxExercises = 16;
+export const strategies = {
+  linear: "Linear progression",
+  double: "Double progression",
+};
+const restChoices = Object.fromEntries(Array.from({ length: 8 }, (_, n) =>
+  [n, n === 0 ? "None" : n + (n === 1 ? " day" : " days")]));
+
+// The engine fingerprints the display name as well as the exercise policies.
+// Keep its original label when only the athlete-facing preferences change.
+function compatible(source, program) {
+  return (source.strategy ?? "linear") === program.strategy &&
+    source.roles.length === program.roles.length && source.roles.every((role, i) => {
+      const { template, modes } = program.roles[i];
+      return role.template.id === template.id && role.template.revision === template.revision &&
+        role.modes.every((mode, j) => mode === modes[j]);
+    });
+}
 
 // A single progression lane can describe only one repeated working target.
 export function canAdapt(exercise, athlete) {
@@ -31,7 +48,7 @@ export function canAdapt(exercise, athlete) {
 }
 
 function pin(template, defaultMode, athlete) {
-  return { template: structuredClone(template), inherited: template.exercises.map(() => true),
+  return { template: structuredClone(template), restDays: 0, inherited: template.exercises.map(() => true),
     modes: template.exercises.map(e => canAdapt(e, athlete) ? defaultMode : "fixed") };
 }
 
@@ -51,7 +68,7 @@ function roleEditor(parent, ui, athlete, roles, redraw, defaultMode) {
       add(panel, "p", source.displayName + " · revision " + source.revision +
         " is available. Updating resets this workout’s choices to the program default where applicable.");
       button(panel, "Use latest revision", () => {
-        roles[index] = pin(source, defaultMode, athlete);
+        roles[index] = { ...pin(source, defaultMode, athlete), restDays: role.restDays ?? 0 };
         redraw(index);
       }, "secondary");
     }
@@ -86,6 +103,8 @@ function roleEditor(parent, ui, athlete, roles, redraw, defaultMode) {
         add(panel, "small", "Fixed · adaptive targets need identical working sets and a matching recording mode for reps or load and reps.");
       }
     }
+    const rest = field(panel, "Rest days after workout", role.restDays ?? 0, restChoices);
+    rest.onchange = () => { role.restDays = Number(rest.value); };
     const actions = row(panel);
     function move(to) {
       roles.splice(index, 1);
@@ -111,13 +130,25 @@ function edit(parent, athlete, ui, validate, source, duplicate) {
   for (const role of roles) role.inherited ??= role.modes.map(() => false);
   const name = field(parent, "Program name", duplicate ? source.name + " copy" : source?.name ?? "");
   name.maxLength = 200;
-  if (replacing) add(parent, "p", "Saving starts this program again at workout 1 with fresh targets. " +
-    "Started workouts and history stay unchanged. Duplicate to keep your current place.");
+  if (replacing) add(parent, "p", "Renaming or changing rest days or the time limit keeps your place and targets. " +
+    "Changing the workout sequence, template versions, strategy or effective progression rules " +
+    "starts a new run. Edit a duplicate to keep the original program and its progress.");
+  const strategy = field(parent, "Programming strategy", source?.strategy ?? "linear", strategies);
+  add(parent, "p", "For adaptive weighted sets, linear progression adds load after success. " +
+    "Double progression adds one rep at a time up to two above the starting target, " +
+    "then adds load and returns to the starting reps. Both add reps for bodyweight sets.");
+  const minutes = field(parent, "Default time limit (min)", source?.minutes ?? 0);
+  minutes.min = "1";
+  minutes.max = "240";
+  minutes.step = "1";
+  minutes.placeholder = "Use athlete settings";
+  if (!source?.minutes) minutes.value = "";
+  add(parent, "small", "Leave blank to follow your athlete settings.");
+  add(parent, "h3", "Workout rotation");
   add(parent, "p", "Add up to 16 workouts in order. Each position has independent targets, " +
     "even if you add a template twice. Later template edits only apply when you update the copy here.");
   add(parent, "p", "Fixed keeps your template targets. Adaptive uses them as starting values. " +
-    "After a successful workout, Caudex can propose increasing the load for weighted sets " +
-    "or adding a rep for sets without a load. Loads use equipment increments or a 2.5 kg step by default.");
+    "Loads use equipment increments or a 2.5 kg step by default.");
   const policy = field(parent, "Default targets", source?.defaultMode ?? "fixed", {
     fixed: "Fixed", adaptive: "Adaptive for compatible sets",
   });
@@ -144,7 +175,13 @@ function edit(parent, athlete, ui, validate, source, duplicate) {
   const status = add(parent, "div");
   const actions = row(parent);
   const submit = button(actions, "Save program", () => {
-    const program = { id: crypto.randomUUID(), name: name.value.trim(), defaultMode: policy.value, roles };
+    const program = { id: crypto.randomUUID(), name: name.value.trim(), strategy: strategy.value,
+      defaultMode: policy.value, roles };
+    if (replacing && compatible(source, program)) {
+      program.id = source.id;
+      const original = source.definitionName ?? source.name;
+      if (program.name !== original) program.definitionName = original;
+    }
     try {
       if (!program.name || new TextEncoder().encode(program.name).length > 200) {
         throw new Error("Enter a program name up to 200 bytes long.");
@@ -153,6 +190,8 @@ function edit(parent, athlete, ui, validate, source, duplicate) {
           p.name.toLowerCase() === program.name.toLowerCase())) {
         throw new Error("That program name is already in use.");
       }
+      if (!minutes.validity.valid) throw new Error("Enter a whole time limit from 1 to 240 minutes.");
+      if (minutes.value) program.minutes = Number(minutes.value);
       validate(program);
     } catch (error) {
       status.replaceChildren();
@@ -160,6 +199,13 @@ function edit(parent, athlete, ui, validate, source, duplicate) {
         ? "Check the exercises and targets in your program." : error.message;
       add(status, "p", message, "action-status").role = "alert";
       return;
+    }
+    if (replacing && program.id !== source.id) {
+      const started = athlete.training?.rotation?.selection.id === source.id ||
+        athlete.entries.some(e => e.rotation?.selection.id === source.id);
+      if (started && !confirm("Start " + program.name + " again at workout 1 with fresh targets? " +
+          "Started workouts and history stay unchanged.")) return;
+      if (athlete.activeProgramId === source.id) athlete.activeProgramId = program.id;
     }
     athlete.authoredPrograms = replacing
       ? programs.map(p => p === source ? program : p) : [...programs, program];
@@ -193,12 +239,14 @@ export function programEditor(root, athlete, ui, validate, renderWorkout) {
     for (const program of athlete.authoredPrograms ?? []) {
       const item = add(body, "article");
       add(item, "h3", program.name);
-      add(item, "p", program.roles.map(({ template }) => {
+      add(item, "p", program.roles.map(({ template, restDays }) => {
         const source = athlete.templates?.find(t => t.id === template.id);
         const status = !source ? " · source deleted" :
           source.revision !== template.revision ? " · update available" : "";
-        return template.displayName + " (v" + template.revision + status + ")";
+        return template.displayName + " (v" + template.revision + status + ")" +
+          (restDays ? " → Rest · " + restChoices[restDays] : "");
       }).join(" → "));
+      add(item, "p", strategies[program.strategy ?? "linear"]);
       add(item, "small", program.defaultMode ? "Default targets · " + program.defaultMode : "Targets set per workout");
       renderWorkout(item, program);
       const actions = row(item);
@@ -207,6 +255,7 @@ export function programEditor(root, athlete, ui, validate, renderWorkout) {
       button(actions, "Delete program", () => {
         if (!confirm("Delete " + program.name + " and stop scheduling future visits? " +
             "Templates, started workouts and history will stay.")) return;
+        if (athlete.activeProgramId === program.id) athlete.activeProgramId = null;
         athlete.authoredPrograms = athlete.authoredPrograms.filter(p => p !== program);
         return save();
       }, "secondary");

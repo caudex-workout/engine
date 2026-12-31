@@ -44,7 +44,7 @@ installation, migration and backup behavior.
 | Standalone evaluation | Lab | Replay `evaluatePerformance` with changed results and inspect the proposed methodology state. |
 | Exercise library | Athlete | Search package aliases and custom exercises, filter by setup, inspect past sets, archive a referenced lift and restore it. |
 | Templates | Athlete | Save from History, add or swap with the exercise picker, reorder, duplicate, edit per-set targets and start independent sessions with `workflows.startTemplate`. |
-| My programs | Athlete | Pin template revisions, validate and instantiate a declarative rotation, prepare and compose visits, then evaluate and accept adaptive lanes through rotation review. |
+| My programs | Athlete | Pin reusable template revisions, order workouts and rest days, select a strategy and default targets, then follow, skip or complete visits and review progression. |
 | Selection and substitution | Athlete, Demo, Lab | Use `rankExercises` or `findSubstitutes` with explicit equipment, exclusions and preferences. Inspect rejected candidates and score components. |
 | Preference learning | Lab | Supply opportunity revisions to [`reviewPreferences`](../../docs/contracts/preferences.md). A forced swap and a voluntary one provide different evidence. |
 | Mixed progression | Athlete, Demo, Lab | Edit `composeSession` constraints. Run `recommendProgram` and `evaluateProgram` with stable state IDs for each lane. See the [mixed example](../typescript-node/mixed-progression.ts). |
@@ -80,7 +80,7 @@ configuration, catalog, accepted state and evaluation time, for replay.
 | `compose` | Athlete, Demo, Lab | Exclude an exercise and recompose for a substitution. Vary accepted overlays, goals, priorities, progression lanes, equipment and time limits. Compare requested and realized work. |
 | `estimate` | Athlete, Lab | Inspect [exercise capability](../../docs/contracts/capability.md) using a target effort, evidence and optional transfer. |
 | `plateau_rows`, `plateau_review` | Athlete, Lab | Inspect [plateau findings](../../docs/contracts/plateaus.md) on Progress or replay `reviewPlateaus` in the lab. |
-| `program_library` | Athlete, Lab | Preview a kit under Programs → Built-in rotations, log actual work and review advancement and exercise targets. Run [list, select, example, instantiate and prepare](../../docs/contracts/program-library.md) against pinned preset versions. |
+| `program_library` | Athlete, Lab | Preview a kit under Programs → Built-in programs, log actual work and review advancement and exercise targets. Run [list, select, example, instantiate and prepare](../../docs/contracts/program-library.md) against pinned preset versions. |
 | `check_bounds` | Lab | Test [programming bounds](../../docs/contracts/programming-bounds.md) and distinguish warnings from hard diagnostics. |
 | `compare` | Lab | Compare time budgets, extra time, station loss, priority or exclusion against one baseline. Inspect conflicts and optional replacement lanes. |
 
