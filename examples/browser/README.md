@@ -14,7 +14,8 @@ The test runner itself uses a temporary port and fresh browser profiles.
 ## Training on this device
 
 **Today** opens your active workout or shows your next planned session.
-**Program** manages programs and links to **Templates**. Use **Training →
+**Programs** shows your schedule, built-in rotations, saved programs and
+a link to **Templates**. Use **Training →
 Upcoming** to inspect future workouts, **Training → History** to repeat or
 correct a workout, **Progress** for trends, and
 **Exercises** to find a movement. Open **Settings → Developer playground**
@@ -130,7 +131,7 @@ Only unreferenced archived exercises can be permanently deleted. New workouts
 save exercise names and muscle assignments with the journal. Backups include
 the custom library, preferences, equipment, templates and workout records.
 
-Open **Templates** from Program, Today or Exercises to revise sets and targets. Each
+Open **Templates** from Programs, Today or Exercises to revise sets and targets. Each
 start creates a fresh workout with the source template revision. Later template
 edits leave previous workouts intact. Use **Manage template** to duplicate,
 rename or delete a routine. **Add exercise** and **Swap exercise** use the
@@ -142,11 +143,13 @@ sets. Starting a template directly never advances a scheduled program.
 
 ### Build your own rotation
 
-1. In **Program → My programs → New program**, name the program and add
+1. In **Programs → My programs → New program**, name the program and add
    saved templates in visit order. For example, add Push, Pull and Legs,
    or add a single Full body workout. Repeat a template to give it another
    independent place and progression lane. Use the arrows to reorder visits.
-2. Keep **Fixed** to preserve every set type and target, including varied
+2. Choose **Default targets**. New compatible exercises inherit it unless
+   you select a different policy for a workout. Keep **Fixed** to preserve
+   every set type and target, including varied
    loads, timers, distances and blank targets. Choose **Adaptive** on
    identical working sets with positive reps and an optional load. Caudex
    uses those values as starting targets and can propose adding a rep or
@@ -160,33 +163,54 @@ sets. Starting a template directly never advances a scheduled program.
 4. **Start program workout**, log the work and finish. Complete the visit
    with the proposed targets, keep the old targets while advancing, or
    count the session as extra work and repeat this visit. Return to
-   **Program** for the next workout. Twelve rounds complete a run.
+   **Programs** for the next workout. Twelve rounds complete a run.
    Starting again begins a new run with fresh targets.
 
 The editor supports 1–16 visits with 1–16 distinct exercises each and up to
 32 sets per exercise, within the template's 256-set limit. Schedules follow
 completion order without assigned dates. Equipment changes keep your place.
 
+In **Exercises**, open a movement to see each saved program that uses it.
+Choose Fixed, Adaptive or Inherit to change every compatible occurrence
+in that program. A change to effective targets starts a new run after
+confirmation. Older programs keep their per-workout choices as explicit
+overrides. Timed, assisted and varied targets stay fixed.
+
 Saving pins a copy of each template revision. Editing or deleting a source
 leaves saved programs intact. **Edit program → Use latest revision** replaces
-one copy and resets its target choices to Fixed. Saving edits starts a fresh
+one copy and restores inheritance for compatible exercises. Saving edits starts a fresh
 run. Duplicate first to keep the existing program and its progress. Deleting
 a program ends future visits. Workouts already started can still be logged
 and completed, and prior results stay in History.
 
 ### Optional programming
 
-Choose a guided program for **Today** during setup or in **Settings**.
-You can also track independently. In either case, **Program → Program library**
+Choose a guided program for **Today** during setup, in **Settings**, or
+under **Programs → Choose or change guided program**. The schedule
+summary shows the current cycle
+and exercise methods. **Past workouts** opens History, including visits
+from earlier cycles and programs you have replaced. Restored backups
+repopulate the athlete’s own programs and schedules.
+You can also track independently. In either case, **Programs → Built-in rotations**
 offers separate rotations. Each schedule has its own position and targets.
 
-For the guided program, set your available time and check the starting
-weights. Select progression separately for each main lift. Double
-progression starts at 45 lb and needs no estimated maximum. RPE uses
-the lift’s starting max until it has an accepted estimate. The chest
-recipe offers a 135 lb example. Check it before enrolling. Pick kilograms to
-display and log loads in kg. The program itself uses pounds and evaluation
-converts a copy of your results. Recorded measurements retain their units.
+**Program progression** sets the default for guided main lifts. Double
+progression starts at 45 lb and needs no estimated maximum. RPE uses a
+starting max for each lift until you accept an estimate. Adaptive chest
+starts with a 135 lb example. Check the target before training. New upper /
+lower and full body programs start with double progression. To enable an
+RPE default, save a max for each inheriting lift in **Exercises**.
+
+Open a main lift in **Exercises**, choose **Configure program**, then
+select a method or **Inherit** and **Save progression**. The saved method
+applies only to that athlete, program and lift. Changing a default leaves
+explicit choices intact. Existing lift-specific choices stay explicit
+when you upgrade. Changing the active method starts a new cycle after
+confirmation. Accepted targets remain available by lift and method across
+guided programs. A pending plan, workout or review blocks policy changes.
+Choose kilograms to display and log loads in kg. Guided prescriptions use
+pounds and evaluation converts a copy. Original measurements retain their
+units.
 
 - **Adaptive chest** combines bench and optional fly work. Review recovery
   and decide on volume changes at the next build session.
@@ -273,7 +297,7 @@ prescribed volume even when the athlete changes the workout.
 
 ### First-party rotations
 
-Open **Program → Program library** with any local athlete. Compare
+Open **Programs → Built-in rotations** with any local athlete. Compare
 the installed programs, frequency, equipment, trade-offs and prerequisites.
 Each kit shows its contents and whether anything is missing. A barbell includes
 plates, either bench satisfies the generic bench requirement and a squat rack
@@ -348,10 +372,14 @@ the duration leaves a running rest alone. **Off** clears it and leaves
 **Start rest** available.
 
 Recording starts rest when another set remains, including across exercises.
-A highlighted announcement names the next exercise. Corrections and manual
+A confirmation appears for three seconds after a successful save. When
+you move automatically, it names the next exercise. Use the exercise
+heading to change lifts or check how many sets remain. Corrections and manual
 navigation do not start a countdown. Pause keeps the rest deadline. After
 a reload or suspension the timer shows the remaining time or **Rest over**.
 Three slow pulses mark completion unless reduced motion is requested.
+The border returns to normal while the finished message stays readable.
+Restarting rest or leaving the view clears the emphasis.
 
 **Enable rest notifications** opts this workout into browser alerts. Permission,
 a working service worker and local storage are required. The page must be
@@ -383,7 +411,7 @@ Each library kit keeps its own position. Authored programs use their pinned
 templates. Expand a visit to see possible exercises, set counts, first-set
 targets and estimated minutes. You can inspect up to four projected visits.
 A readiness-based program shows one possibility until you check in. Review
-or start a rotation on **Program**. Looking ahead never accepts targets.
+or start a rotation on **Programs**. Looking ahead never accepts targets.
 
 History shows the newest sessions first. Filter by exercise or template name,
 session type and inclusive local dates. Expand a session for its sets, targets,
@@ -420,25 +448,33 @@ Original decisions remain visible as superseded. Program position stays put.
 Generate again on Today to use corrected evidence and review new proposals.
 The app never accepts replacement decisions automatically.
 
-**Progress** opens on the most recently trained exercise. Choose another
-exercise or narrow the report to four or twelve weeks. Each dated bar shows
-its value in text. Compare the first completed non-warmup set with each
+**Progress** opens with weekly workout counts. Filter by program or
+independent work and choose all history, four weeks or twelve weeks. The
+exercise view starts with the most recently trained exercise. Scroll within
+long plots to compare dated values. Each mark has a text reading. Compare the first completed non-warmup set with each
 measurement across sessions, then open **All recorded sets** for context.
 Assistance, load and timed work have separate scales. Eligible lifts show
 engine estimates from up to 32 recent exercise sessions in the range.
+
+Exercise volume counts completed non-warmup sets. For eligible loaded
+work, compare the maximum load, new load highs, load × reps and best reps
+at a repeated load within the last 12 selected exercise sessions. A new
+high in this window may be below a lifetime record.
 
 Compare raw completed sets, including warmups and extras, with the original
 prescription. Compare elapsed workout time, including pauses, with the
 original estimated minutes. A time limit is a budget. Markers show the
 prescription or estimate when available. Choose a muscle to inspect credited
-working sets by session. These charts show up to 12 recent workouts or
-readings. A missing measurement contributes no reading.
+working sets by session, weekly credits and sessions training that muscle.
+Muscle charts cover up to 12 workouts and omit incomplete weekly samples.
+Weekly duration totals and averages use only timed workouts.
 
 Frequency counts workouts by finish time. Adherence counts completed turns
 out of resolved turns across programs. A confirmed miss or deleted advance
 stays in the denominator. Independent and held workouts affect frequency
 only. A backfilled turn can be resolved in a later week than the workout.
-With all history selected the weekly chart shows the last four weeks.
+With all history selected the weekly charts show four weeks, ending at
+the last selected activity if there is no recent work.
 Plateau review uses the current program independently of these filters.
 
 ## Install, update and protect your journal

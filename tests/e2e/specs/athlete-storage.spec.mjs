@@ -112,6 +112,21 @@ test("a complete athlete backup restores active tracking and rejects damaged inp
   const before = await stored(page);
   expect(copy.athlete).toEqual(before[0]);
   const restore = coach(page).getByLabel("Restore backup");
+  for (const corrupt of [
+    config => { config.guidedPolicies.upper.method = "double"; },
+    config => { delete config.guidedPolicies.upper.estimates.bench; },
+    config => { config.guidedPolicies.upper.overrides.plank = "rpe"; },
+    config => { config.guidedPolicies.split = { method: "rpe", estimates: {}, overrides: {} }; },
+  ]) {
+    const invalid = structuredClone(copy);
+    corrupt(invalid.athlete.config);
+    invalid.sha256 = createHash("sha256").update(JSON.stringify(invalid.athlete)).digest("hex");
+    await restore.setInputFiles({ name: "invalid-policy.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(invalid)) });
+    await expect(coach(page)).not.toHaveAttribute("inert", "");
+    await expect(coach(page).getByRole("alert")).toContainText("backup");
+    expect(await stored(page)).toEqual(before);
+  }
   const invalidGear = structuredClone(copy);
   invalidGear.athlete.preview.context.equipmentIds.push("unknown-equipment");
   invalidGear.sha256 = createHash("sha256").update(JSON.stringify(invalidGear.athlete)).digest("hex");
@@ -160,6 +175,7 @@ test("the original split-database journal migrates its active workout on upgrade
   delete athlete.tracking.snapshot.workouts[0].timing;
   const { method, estimate } = athlete.config.progressions.bench;
   delete athlete.config.progressions;
+  delete athlete.config.guidedPolicies;
   Object.assign(athlete.config, { method, estimate });
   const old = await browser.newPage({ baseURL });
   try {

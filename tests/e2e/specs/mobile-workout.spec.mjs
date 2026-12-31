@@ -210,6 +210,60 @@ test("rest completion notifies once per interval and respects reduced motion", a
   }
 });
 
+test("rest emphasis settles on the same panel and does not follow a restart", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const { coach, tap } = await start(page);
+  const time = Date.now() + 60_000;
+  await page.clock.setFixedTime(time);
+  await tap("Start rest");
+  const clock = coach.locator(".rest-clock");
+  const appearance = () => clock.evaluate(panel => {
+    const style = getComputedStyle(panel);
+    return [style.borderTopColor, style.backgroundColor, style.boxShadow, style.animationName];
+  });
+  const normal = await appearance();
+  await clock.evaluate(panel => { panel.dataset.original = "yes"; });
+  await page.clock.setFixedTime(time + 90_000);
+  await expect(clock).toHaveCSS("animation-name", "rest-ready");
+  await expect(clock).toHaveCSS("animation-name", "none", { timeout: 8000 });
+  await expect(clock).toHaveAttribute("data-original", "yes");
+  await expect(clock).toContainText("Rest over");
+  expect(await appearance()).toEqual(normal);
+  await tap("Start rest");
+  await page.clock.setFixedTime(time + 180_000);
+  await expect(clock).toHaveCSS("animation-name", "rest-ready");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  expect(await appearance()).toEqual(normal);
+  await tap("Start rest");
+  await page.clock.setFixedTime(time + 270_000);
+  await expect(clock).toHaveCSS("animation-name", "rest-ready");
+  await tap("Start rest");
+  expect(await appearance()).toEqual(normal);
+  await expect(clock).not.toContainText("Rest over");
+});
+
+test("recording feedback expires without moving the next set or hiding its picker", async ({ page }) => {
+  const { coach, tap, button } = await start(page);
+  await coach.getByLabel("Reps", { exact: true }).fill("7");
+  await tap("Add set");
+  await tap("Add set");
+  await tap("Record set");
+  const notice = coach.locator(".set-notice");
+  await expect(notice).toContainText("Set 3 recorded");
+  await expect(notice).toBeVisible();
+  await tap("Record set");
+  await expect(notice).toContainText("Set 1 recorded");
+  const picker = coach.getByLabel("Current exercise");
+  await expect(picker).toHaveCSS("border-top-width", "0px");
+  await expect(picker.locator("option:checked")).toContainText("1 set left");
+  const record = button("Record set");
+  const before = await record.boundingBox();
+  await expect(notice).toBeHidden();
+  expect(await record.boundingBox()).toEqual(before);
+  await expect(picker).toBeVisible();
+  await expect(picker.locator("option:checked")).toContainText("1 set left");
+});
+
 test("denied notifications leave the visual rest timer available", async ({ page }) => {
   await mockNotifications(page, "denied");
   const { coach, tap } = await start(page);
@@ -244,7 +298,7 @@ test("manual tracking saves valid rest defaults and rejects out-of-range duratio
   }
 });
 
-test("Today links to Upcoming and Program keeps templates while diagnostics stay in Settings", async ({ page }) => {
+test("Today links to Upcoming and Programs keeps templates while diagnostics stay in Settings", async ({ page }) => {
   await openTraining(page);
   const coach = page.locator("#coach");
   await coach.getByRole("button", { name: "Create athlete & start guided program" }).tap();
@@ -255,7 +309,7 @@ test("Today links to Upcoming and Program keeps templates while diagnostics stay
   await coach.getByRole("link", { name: "Manage programs and start rotations" }).tap();
   await coach.getByRole("link", { name: "Templates" }).tap();
   await expect(coach.getByRole("button", { name: "Create template" })).toBeVisible();
-  await expect(page.locator("#tabs [aria-current=page]")).toHaveText("Program");
+  await expect(page.locator("#tabs [aria-current=page]")).toHaveText("Programs");
   await page.locator(".settings").tap();
   await coach.getByRole("link", { name: "Developer playground" }).tap();
   await expect(page.locator("#request-editor")).toBeVisible();

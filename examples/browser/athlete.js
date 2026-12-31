@@ -1,8 +1,9 @@
 import { releaseScreen } from "./wake.js";
-import { chestMain, guided, mainLifts, laneId, liftMethod, liftPolicy, validProgressions } from "./guided.js";
+import { chestMain, guided, mainLifts, laneId, liftMethod, liftPolicy, methodNames, programPreference, validProgressions } from "./guided.js";
 import { progressionChanges } from "./decisions.js";
 import { addToPreview, customize, planned, startCustomized } from "./customization.js";
 import { capturedExercise, recommendWithHistory } from "./history-input.js";
+import { authoredPolicyEditor } from "./authored-policy.js";
 import { compileProgram } from "./authored.js";
 import { rotations, upcomingRotations } from "./rotations.js";
 import { historyPage } from "./history.js";
@@ -15,7 +16,7 @@ import { activeCollection, usualCollection, selectCollection } from "./collectio
 import { equipmentHeader, equipmentSettings } from "./collection-ui.js";
 import { openStore, dataControls, decodeBackup } from "./store.js";
 import { track as train, startManual, addCatalogExercise, includeExercise, forEvaluation, workoutCatalog, exerciseNames } from "./training.js";
-import { preferences, profile, excluded, displayMetrics, explanations, summary } from "./views.js";
+import { guidedExercisePolicy, startingGuidance, preferences, profile, excluded, displayMetrics, explanations, summary } from "./views.js";
 import {
   createCaudex, defineProgram, instantiateProgram, resolveNextSession,
   proposeProgramAdvancement, acceptProgramAdvancement,
@@ -279,35 +280,38 @@ export async function mountAthlete(root, inspect, methods) {
       });
     };
   }
+  function guidedPreferences(parent) {
+    if (!athlete.workoutId && !athlete.pending && !athlete.preview) {
+      preferences(parent, ui, athlete, (input, collectionId) => {
+        const config = personalConfig(input);
+        const restart = config.program !== athlete.config.program || config.sessions !== athlete.config.sessions ||
+          mainLifts(config.program).some(id => {
+            const previous = liftPolicy(athlete.config, id);
+            const next = liftPolicy(config, id);
+            return next.method !== previous.method || next.estimate !== previous.estimate;
+          });
+        if (config.program === "manual") {
+          if (athlete.planning && !confirm("Stop the guided program on Today? Its schedule and volume window will end. Rejoining starts at session 1. History, saved targets and other rotations stay intact.")) return;
+        } else if (athlete.planning && restart && !confirm("Replace the guided schedule and volume window? Today will start at session 1 · " + (config.program === "full-body" ? "A" : "upper") + ". History, compatible targets and other rotations stay intact.")) return;
+        if (collectionId !== usualCollection(athlete).id) selectCollection(athlete, collectionId, true);
+        athlete.config = config;
+        if (config.program === "manual") {
+          if (athlete.planning) athlete.cycle++;
+          delete athlete.planning;
+          delete athlete.volume;
+          return save();
+        }
+        Object.assign(athlete.profile, profile(config));
+        if (!athlete.planning) athlete.planning = cycle(athlete, methods);
+        else if (restart) newCycle();
+        return save();
+      }, parent !== root);
+    } else add(parent, "p", "Finish the current session or clear your plan on Today before editing preferences.");
+  }
   function settings(list) {
     if (athlete) {
       add(root, "h2", "Athlete & training");
-      if (!athlete.workoutId && !athlete.pending && !athlete.preview) {
-        preferences(root, ui, athlete, (input, collectionId) => {
-          const config = personalConfig(input);
-          const restart = config.program !== athlete.config.program || config.sessions !== athlete.config.sessions ||
-            mainLifts(config.program).some(id => {
-              const previous = liftPolicy(athlete.config, id);
-              const next = liftPolicy(config, id);
-              return next.method !== previous.method || next.estimate !== previous.estimate;
-            });
-          if (config.program === "manual") {
-            if (athlete.planning && !confirm("Stop the guided program on Today? Its schedule and volume window will end. Rejoining starts at session 1. History, saved targets and library rotations stay intact.")) return;
-          } else if (athlete.planning && restart && !confirm("Replace the guided schedule and volume window? Today will start at session 1 · " + (config.program === "full-body" ? "A" : "upper") + ". History, compatible targets and library rotations stay intact.")) return;
-          if (collectionId !== usualCollection(athlete).id) selectCollection(athlete, collectionId, true);
-          athlete.config = config;
-          if (config.program === "manual") {
-            if (athlete.planning) athlete.cycle++;
-            delete athlete.planning;
-            delete athlete.volume;
-            return save();
-          }
-          Object.assign(athlete.profile, profile(config));
-          if (!athlete.planning) athlete.planning = cycle(athlete, methods);
-          else if (restart) newCycle();
-          return save();
-        });
-      } else add(root, "p", "Finish the current session or clear your plan on Today before editing preferences.");
+      guidedPreferences(root);
       equipmentSettings(root, ui, athlete, list);
       preferences(details(root, "Add another athlete"), ui, null, create);
     }
@@ -326,28 +330,40 @@ export async function mountAthlete(root, inspect, methods) {
   }
   function programPage() {
     const { planning, config, cycle } = athlete;
+    add(root, "h2", "Your schedule");
     add(root, "p", planning
-      ? "Today follows your guided program, " + planning.definition.displayName + ". Your rotations and library programs have separate schedules and targets. Workouts from both appear in History."
-      : "You track independently on Today. Build your own program, start a library rotation here or choose a guided program in Settings.");
-    add(root, "a", "Inspect upcoming workouts").href = "#upcoming";
+      ? "Today follows your guided program, " + planning.definition.displayName + "."
+      : "You track independently on Today.");
+    const activeRotation = athlete.training?.rotation;
+    if (activeRotation) add(root, "p", "In progress · " + activeRotation.name + " · " + activeRotation.role);
+    add(root, "p", "Each rotation keeps its own place and targets. Starting a visit leaves your guided schedule unchanged.");
+    const links = row(root);
+    add(links, "a", "Inspect upcoming workouts").href = "#upcoming";
+    add(links, "a", "Past workouts").href = "#history";
+    if (planning) {
+      add(root, "h3", planning.definition.displayName + " · cycle " + cycle);
+      add(root, "p", config.goal + " · " + (config.frequency ?? 3) + " sessions per week · " + (config.minutes ?? 45) + " min");
+      if (config.days?.length) add(root, "p", config.days.join(" · "));
+      const policy = programPreference(config, config.program);
+      add(root, "p", "Default progression · " + methodNames[policy.method]);
+      for (const id of mainLifts(config.program)) {
+        add(root, "div", names[id] + " · " + methodNames[liftPolicy(config, id).method] +
+          (policy.overrides[id] ? " · override" : " · inherited"));
+      }
+      add(root, "a", "Set exercise overrides").href = "#exercises";
+      add(root, "h3", "Coming up");
+      guidedSchedule(2);
+    }
+    const last = athlete.entries.findLast(e => e.rotation)?.rotation;
+    if (!last || last.decision) {
+      guidedPreferences(details(root, "Choose or change guided program"));
+      add(root, "a", "Athlete and equipment settings").href = "#settings";
+    }
     rotations(root, athlete, ui, call, clock, rotation => manual({ rotation }));
     if (Object.keys(athlete.lanes).length) {
       add(root, "h3", "Accepted guided targets");
       progressionChanges(root, Object.values(athlete.lanes).map(state => ({ state })), null, ui);
     }
-    if (!planning) {
-      add(root, "a", "Choose a guided program in Settings").href = "#settings";
-      return;
-    }
-    add(root, "h2", planning.definition.displayName + " · cycle " + cycle);
-    add(root, "p", config.goal + " · " + (config.frequency ?? 3) + " sessions per week · " + (config.minutes ?? 45) + " min");
-    if (config.days?.length) add(root, "p", config.days.join(" · "));
-    for (const id of mainLifts(config.program)) {
-      add(root, "p", names[id] + " · " + (liftPolicy(config, id).method === "double" ? "Double progression" : "RPE top set with backoffs"));
-    }
-    add(root, "h3", "Coming up");
-    guidedSchedule(2);
-    add(root, "a", "Change preferences").href = "#settings";
   }
   function upcoming() {
     const { planning, config } = athlete;
@@ -393,7 +409,7 @@ export async function mountAthlete(root, inspect, methods) {
   }
   function personal(list) {
     const page = route();
-    const pages = { today: "Today", settings: "Settings", program: "Program", history: "History", upcoming: "Upcoming", progress: "Progress", exercises: "Exercises", templates: "Templates" };
+    const pages = { today: "Today", settings: "Settings", program: "Programs", history: "History", upcoming: "Upcoming", progress: "Progress", exercises: "Exercises", templates: "Templates" };
     const tab = page === "templates" ? "program" : page === "upcoming" ? "history" : page;
     for (const link of document.querySelectorAll("#tabs a, .settings")) {
       link.setAttribute("aria-current", link.hash === "#" + tab ? "page" : "false");
@@ -406,7 +422,7 @@ export async function mountAthlete(root, inspect, methods) {
       const switcher = add(root, "nav", null, "plan-switch");
       switcher.ariaLabel = training ? "Training" : "Training plans";
       for (const key of training ? ["history", "upcoming"] : ["program", "templates"]) {
-        const link = add(switcher, "a", pages[key]);
+        const link = add(switcher, "a", key === "program" ? "Overview" : pages[key]);
         link.href = "#" + key;
         if (key === page) link.setAttribute("aria-current", "page");
       }
@@ -430,7 +446,11 @@ export async function mountAthlete(root, inspect, methods) {
       library(root, ui, {
         athlete, catalog, action,
         addToTemplate: (panel, item) => addToTemplate(panel, item, ui, athlete),
-        progression: (panel, item) => progression(panel, item, ui, athlete, engine, methods),
+        progression: (panel, item) => {
+          guidedExercisePolicy(panel, ui, athlete, item.id, newCycle);
+          authoredPolicyEditor(panel, { ...ui, athlete }, item.id);
+          progression(panel, item, ui, athlete, engine, methods);
+        },
       });
       if (athlete?.workoutId && !canAdd) add(root, "p", "Resume your workout to add exercises.");
       if (!athlete) add(root, "a", "Set up tracking to start a workout").href = "#today";
@@ -758,6 +778,7 @@ export async function mountAthlete(root, inspect, methods) {
     add(parent, "p", planning.definition.displayName + " · " + intent.roleId +
       " · " + (intent.program.exercises.length ? intent.program.exercises.map(e => names[e.exerciseId]).join(" and ") : "Bench and optional fly work"));
     if (!sandbox) {
+      startingGuidance(parent, ui, athlete, config.program, programPreference(config, config.program), config.unit ?? "lb");
       const last = athlete.entries.findLast(e => !e.deleted);
       if (last?.completion) {
         const result = last.superseded ? "History corrected · prior decisions superseded"

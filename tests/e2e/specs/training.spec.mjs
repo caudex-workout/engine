@@ -40,11 +40,47 @@ test("plateau review compares accepted occurrences with original targets without
   expect(await stored(page)).toEqual(before);
 });
 
+test("Programs brings guided choices, saved programs and built-in rotations together", async ({ page }) => {
+  const { coach, click } = await training(page, "Track without a program");
+  await page.locator("#tabs").getByRole("link", { name: "Programs" }).click();
+  await expect(coach.getByRole("heading", { name: "Your schedule" })).toBeVisible();
+  await expect(coach.getByRole("heading", { name: "My programs" })).toBeVisible();
+  await expect(coach.getByRole("button", { name: "New program" })).toBeVisible();
+  await expect(coach.getByLabel("Built-in program")).toBeVisible();
+  await expect(coach.getByRole("link", { name: "Templates" })).toHaveAttribute("href", "#templates");
+  await expect(coach.getByRole("link", { name: "Past workouts" })).toHaveAttribute("href", "#history");
+  const choose = coach.getByText("Choose or change guided program", { exact: true });
+  const guided = coach.getByRole("combobox", { name: "Program", exact: true });
+  await choose.click();
+  await guided.selectOption("full-body");
+  await expect(coach.getByLabel("Program progression")).toHaveValue("double");
+  expect((await stored(page))[0].planning).toBeUndefined();
+  await click("Save guided program");
+  await expect(coach).toContainText("Default progression · Double progression");
+  await expect(coach).toContainText("Barbell squat · Double progression · inherited");
+  await expect(coach.getByRole("link", { name: "Set exercise overrides" })).toHaveAttribute("href", "#exercises");
+  const [saved] = await stored(page);
+  await choose.click();
+  await guided.selectOption("split");
+  page.once("dialog", dialog => dialog.dismiss());
+  await click("Save guided program");
+  expect((await stored(page))[0].planning).toEqual(saved.planning);
+  page.once("dialog", dialog => dialog.accept());
+  await click("Save guided program");
+  await page.reload();
+  await expect(coach).toContainText("2 · lower");
+  await expect(coach.getByLabel("Built-in program")).toBeVisible();
+  const [after] = await stored(page);
+  expect(after.config.program).toBe("split");
+  expect(after.planning.instance.id).not.toBe(saved.planning.instance.id);
+  expect(after.entries).toEqual([]);
+});
+
 test("program discovery previews the installed rotations without synthetic history", async ({ page }) => {
   const { coach } = await training(page, "Track without a program");
   await page.goto("./#program");
-  await coach.getByText("Program library", { exact: true }).click();
-  const selector = coach.getByLabel("Library program");
+  await expect(coach.getByRole("heading", { name: "Built-in rotations" })).toBeVisible();
+  const selector = coach.getByLabel("Built-in program");
   const ids = await selector.locator("option").evaluateAll(options => options.map(o => o.value));
   expect(ids).toHaveLength(11);
   for (const id of ids) {
@@ -67,9 +103,7 @@ test("a first-party rotation uses the chosen kit and waits for explicit advancem
   const { coach, click, workout } = await training(page, "Track without a program");
   async function library() {
     await page.goto("./#program");
-    const panel = coach.locator("summary").filter({ hasText: "Program library" });
-    await expect(panel).toBeVisible();
-    if (!await panel.locator("..").evaluate(element => element.open)) await panel.click();
+    await expect(coach.getByLabel("Built-in program")).toBeVisible();
   }
   await library();
   const kit = coach.getByLabel("Equipment kit");
@@ -146,8 +180,8 @@ test("switching library programs preserves guided progress and each rotation aft
   const { coach, click, workout } = await training(page);
   const [original] = await stored(page);
   await page.goto("./#program");
-  await coach.getByText("Program library", { exact: true }).click();
-  const program = coach.getByLabel("Library program");
+  await expect(coach.getByRole("heading", { name: "Built-in rotations" })).toBeVisible();
+  const program = coach.getByLabel("Built-in program");
   const first = await program.inputValue();
   for (const decision of ["Complete scheduled visit", "Count as extra workout"]) {
     if (decision === "Count as extra workout") await program.selectOption("rolling_recovered");
@@ -958,7 +992,7 @@ test("an assisted set carries editable assistance and effort without converting 
 test("removing a rotation workout preserves the visit and discards its targets", async ({ page }) => {
   const { coach, click, workout } = await training(page, "Track without a program");
   await page.goto("./#program");
-  await coach.getByText("Program library", { exact: true }).click();
+  await expect(coach.getByRole("heading", { name: "Built-in rotations" })).toBeVisible();
   await coach.getByLabel("Equipment kit").selectOption("travel");
   await click("Preview rotation");
   await click("Start rotation workout");
@@ -1025,7 +1059,7 @@ test("a partial home kit needs a rack, while travel and dumbbell rotations remai
   await gear.selectOption("home");
   await expect.poll(async () => (await stored(page))[0].temporaryCollectionId).toBe("home");
   await page.goto("./#program");
-  await coach.getByText("Program library", { exact: true }).click();
+  await expect(coach.getByRole("heading", { name: "Built-in rotations" })).toBeVisible();
   const kit = coach.getByLabel("Equipment kit");
   await kit.selectOption("barbell");
   await expect(kit.locator("option:checked")).toContainText(/missing.*rack/i);
@@ -1040,7 +1074,7 @@ test("a partial home kit needs a rack, while travel and dumbbell rotations remai
   }
   await gear.selectOption("full");
   await expect.poll(async () => (await stored(page))[0].temporaryCollectionId).toBeUndefined();
-  await coach.getByText("Program library", { exact: true }).click();
+  await expect(coach.getByRole("heading", { name: "Built-in rotations" })).toBeVisible();
   await kit.selectOption("barbell");
   await click("Preview rotation");
   const start = coach.getByRole("button", { name: "Start rotation workout" });
@@ -1068,7 +1102,7 @@ test("library prescriptions use the collection’s dumbbell grid and usable rang
   await field("Dumbbell increment (kg)").fill("3");
   await click("Save equipment");
   await page.goto("./#program");
-  await coach.getByText("Program library", { exact: true }).click();
+  await expect(coach.getByRole("heading", { name: "Built-in rotations" })).toBeVisible();
   await coach.getByRole("combobox", { name: "Equipment kit" }).selectOption("dumbbell");
   await field("Main load (kg)").fill("30");
   await field("Assistance load (kg)").fill("3");

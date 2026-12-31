@@ -26,19 +26,24 @@ export function validPrograms(athlete) {
   }
   for (const template of athlete.templates ?? []) consistent(template);
   return athlete.authoredPrograms === undefined || (Array.isArray(athlete.authoredPrograms) &&
-    athlete.authoredPrograms.every(({ id, name, roles }) => {
+    athlete.authoredPrograms.every(({ id, name, roles, defaultMode }) => {
+      if (defaultMode !== undefined && !["fixed", "adaptive"].includes(defaultMode)) return false;
       if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id) || ids.has(id) ||
           typeof name !== "string" || !name.trim() || new TextEncoder().encode(name).length > 200 ||
           !Array.isArray(roles) || !roles.length || roles.length > maxRoles) return false;
       ids.add(id);
-      return roles.every(({ template, modes }) => {
+      return roles.every(({ template, modes, inherited }) => {
         if (!validateTemplates({ customExercises: athlete.customExercises, templates: [template] }) ||
             !consistent(template)) return false;
         const lifts = template.exercises;
+        if (defaultMode === undefined ? inherited !== undefined :
+          !Array.isArray(inherited) || inherited.length !== lifts.length ||
+          !inherited.every((flag, i) => typeof flag === "boolean" &&
+            (!flag || modes?.[i] === (canAdapt(lifts[i], athlete) ? defaultMode : "fixed")))) return false;
         return lifts.length && lifts.length <= maxExercises && Array.isArray(modes) && modes.length === lifts.length &&
           new Set(lifts.map(e => e.exerciseId)).size === lifts.length &&
           lifts.every((e, i) => e.sets.length <= 32 &&
-            (modes[i] === "fixed" || (modes[i] === "adaptive" && canAdapt(e))));
+            (modes[i] === "fixed" || (modes[i] === "adaptive" && canAdapt(e, defaultMode === undefined ? null : athlete))));
       });
     }));
 }
@@ -140,6 +145,9 @@ export function resolveAuthored(program, athlete, ui, clock, minutes, state) {
   });
   // Resolve one complete setup, retaining the full captured definition for tracking.
   const exercises = catalog.map((item, i) => {
+    if (modes[i] === "adaptive" && !canAdapt(template.exercises[i], athlete)) {
+      throw new Error("Edit this program to review incompatible targets for " + item.name + ".");
+    }
     const setup = item.knowledge?.equipmentConfigurations?.find(group => group.every(id => available.includes(equipmentId(id))));
     const required = item.knowledge?.equipmentRequirements?.filter(rule => rule.requirement !== "optional" &&
       available.includes(equipmentId(rule.equipmentId))).map(rule => rule.equipmentId);

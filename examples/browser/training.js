@@ -609,7 +609,12 @@ function setEditor(parent, ui, exercise, set, previous, seconds) {
       record.disabled = true;
       setTimeout(() => { record.disabled = false; }, 350);
     }
-    requestAnimationFrame(() => { notice.textContent = message; });
+    requestAnimationFrame(() => {
+      notice.textContent = message;
+      // Keep the controls under the lifter’s thumb. Each save renders a new
+      // heading, so a previous timeout can only dismiss its own confirmation.
+      setTimeout(() => { notice.style.visibility = "hidden"; }, 3000);
+    });
   });
   if (!editing) {
     const plan = add(parent, "div", null, "set-target");
@@ -803,7 +808,7 @@ function finish(parent, ui) {
     interrupted.type = "checkbox";
     add(feedback, "p", "If checked, your sets still count but this workout won’t be used to judge bench performance for chest volume.");
   }
-  if (athlete.training.rotation) add(panel, "p", "Finish to save your sets and review the next rotation workout on Program.");
+  if (athlete.training.rotation) add(panel, "p", "Finish to save your sets and review the next rotation workout on Programs.");
   else if (!preview && athlete.planning) add(panel, "p", "Compatible sets can inform future targets. This workout goes into history without advancing your program.");
   if (preview && active.workout.exercises.some(e => !active.workout.prescription.some(p =>
     p.membershipId === e.id && p.exerciseId === e.exerciseId))) {

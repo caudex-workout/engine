@@ -1,4 +1,4 @@
-import { validProgressions } from "./guided.js";
+import { validProgressions, validGuidedPolicies } from "./guided.js";
 import { acceptedLoads } from "./corrections.js";
 import { validateLibrary, validCustomProjection } from "./library.js";
 import { activeCollection, validateCollections, validInventory } from "./collections.js";
@@ -494,7 +494,7 @@ function validateAthlete(athlete) {
     if (value !== undefined) check(Number.isInteger(value) && value >= 1 && value <= max);
   }
   if (config.program === "manual") {
-    check(!planning && !preview && !pending);
+    check(!planning && !preview && !pending && validGuidedPolicies(config));
   } else {
     check(planning.instance.athleteId === id &&
       ["full", "home"].includes(config.equipment) && ["strength", "hypertrophy"].includes(config.goal) &&

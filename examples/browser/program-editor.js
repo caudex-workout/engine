@@ -1,14 +1,27 @@
+import { exerciseById } from "./library.js";
 import { moveButton } from "./views.js";
 
 export const maxRoles = 16;
 export const maxExercises = 16;
 
 // A single progression lane can describe only one repeated working target.
-export function canAdapt(exercise) {
+export function canAdapt(exercise, athlete) {
   const amount = (set, code) => set.targetMetrics.find(m => m.code === code)?.value;
   const first = exercise.sets[0];
   const reps = amount(first, "repetitions")?.amount;
   const load = amount(first, "load");
+  // Swapping an exercise preserves template targets for review. A rep
+  // field alone does not make a timed or assisted exercise compatible.
+  if (athlete) {
+    const item = exercise.exerciseId.startsWith("custom:")
+      ? athlete.customExercises?.find(e => e.id === exercise.exerciseId)
+      : exerciseById(athlete, [], exercise.exerciseId);
+    const mode = item?.knowledge?.loadingMode;
+    const capabilities = item?.knowledge?.progressionCapabilities;
+    if (capabilities?.repetitions === false || (load && capabilities?.externalLoad === false)) return false;
+    if (mode && mode !== "other" && !(load ? ["external_load", "machine_load"] :
+      ["bodyweight", "repetitions_only"]).includes(mode)) return false;
+  }
   return Number(reps) > 0 && Number(reps) <= 65535 && (!load || Number(load.amount) > 0) && exercise.sets.every(set => {
     const weight = amount(set, "load");
     return set.kind === "working" && set.targetMetrics.length === (load ? 2 : 1) &&
@@ -17,11 +30,12 @@ export function canAdapt(exercise) {
   });
 }
 
-function pin(template) {
-  return { template: structuredClone(template), modes: template.exercises.map(() => "fixed") };
+function pin(template, defaultMode, athlete) {
+  return { template: structuredClone(template), inherited: template.exercises.map(() => true),
+    modes: template.exercises.map(e => canAdapt(e, athlete) ? defaultMode : "fixed") };
 }
 
-function roleEditor(parent, ui, athlete, roles, redraw) {
+function roleEditor(parent, ui, athlete, roles, redraw, defaultMode) {
   const { add, row, button, field, names, metrics } = ui;
   const headings = [];
   for (const [index, role] of roles.entries()) {
@@ -35,9 +49,9 @@ function roleEditor(parent, ui, athlete, roles, redraw) {
     if (!source) add(panel, "p", "The original template was deleted. This copy is still available.");
     else if (source.revision !== template.revision) {
       add(panel, "p", source.displayName + " · revision " + source.revision +
-        " is available. Updating resets this workout’s choices to fixed targets.");
+        " is available. Updating resets this workout’s choices to the program default where applicable.");
       button(panel, "Use latest revision", () => {
-        roles[index] = pin(source);
+        roles[index] = pin(source, defaultMode, athlete);
         redraw(index);
       }, "secondary");
     }
@@ -55,12 +69,22 @@ function roleEditor(parent, ui, athlete, roles, redraw) {
         const list = add(ui.details(panel, "View set targets"), "ol");
         for (const target of targets) add(list, "li", target);
       }
-      if (canAdapt(exercise)) {
-        const mode = field(panel, name + " targets", modes[i], {
+      if (canAdapt(exercise, athlete)) {
+        const mode = field(panel, name + " targets", role.inherited[i] ? "inherit" : modes[i], {
+          inherit: "Program default · " + defaultMode,
           fixed: "Fixed", adaptive: "Adaptive",
         });
-        mode.onchange = () => { modes[i] = mode.value; };
-      } else add(panel, "small", "Fixed · adaptive targets need identical working sets with positive reps and an optional positive load.");
+        mode.onchange = () => {
+          role.inherited[i] = mode.value === "inherit";
+          modes[i] = role.inherited[i] ? defaultMode : mode.value;
+        };
+      } else {
+        if (modes[i] === "adaptive") {
+          add(panel, "small", "Saving will replace this incompatible adaptive choice with fixed targets.");
+          modes[i] = "fixed";
+        }
+        add(panel, "small", "Fixed · adaptive targets need identical working sets and a matching recording mode for reps or load and reps.");
+      }
     }
     const actions = row(panel);
     function move(to) {
@@ -83,6 +107,8 @@ function edit(parent, athlete, ui, validate, source, duplicate) {
   const programs = athlete.authoredPrograms ?? [];
   const replacing = source && !duplicate;
   const roles = structuredClone(source?.roles ?? []);
+  // Older programs saved a choice per slot with no record of inheritance.
+  for (const role of roles) role.inherited ??= role.modes.map(() => false);
   const name = field(parent, "Program name", duplicate ? source.name + " copy" : source?.name ?? "");
   name.maxLength = 200;
   if (replacing) add(parent, "p", "Saving starts this program again at workout 1 with fresh targets. " +
@@ -92,12 +118,23 @@ function edit(parent, athlete, ui, validate, source, duplicate) {
   add(parent, "p", "Fixed keeps your template targets. Adaptive uses them as starting values. " +
     "After a successful workout, Caudex can propose increasing the load for weighted sets " +
     "or adding a rep for sets without a load. Loads use equipment increments or a 2.5 kg step by default.");
+  const policy = field(parent, "Default targets", source?.defaultMode ?? "fixed", {
+    fixed: "Fixed", adaptive: "Adaptive for compatible sets",
+  });
+  policy.onchange = () => {
+    for (const role of roles) {
+      role.template.exercises.forEach((exercise, i) => {
+        if (role.inherited[i] && canAdapt(exercise, athlete)) role.modes[i] = policy.value;
+      });
+    }
+    redraw();
+  };
   const choices = (athlete.templates ?? []).filter(t => t.exercises.length && t.exercises.length <= maxExercises);
   const controls = row(parent);
   const select = field(controls, "Workout template", choices[0]?.id ?? "",
     Object.fromEntries(choices.map(t => [t.id, t.displayName + " · revision " + t.revision])));
   const append = button(controls, "Add workout", () => {
-    roles.push(pin(choices.find(t => t.id === select.value)));
+    roles.push(pin(choices.find(t => t.id === select.value), policy.value, athlete));
     redraw(roles.length - 1);
   }, "secondary");
   if (choices.length !== athlete.templates?.length || !choices.length) {
@@ -107,7 +144,7 @@ function edit(parent, athlete, ui, validate, source, duplicate) {
   const status = add(parent, "div");
   const actions = row(parent);
   const submit = button(actions, "Save program", () => {
-    const program = { id: crypto.randomUUID(), name: name.value.trim(), roles };
+    const program = { id: crypto.randomUUID(), name: name.value.trim(), defaultMode: policy.value, roles };
     try {
       if (!program.name || new TextEncoder().encode(program.name).length > 200) {
         throw new Error("Enter a program name up to 200 bytes long.");
@@ -132,7 +169,7 @@ function edit(parent, athlete, ui, validate, source, duplicate) {
     list.replaceChildren();
     append.disabled = !choices.length || roles.length >= maxRoles;
     submit.disabled = !roles.length;
-    const headings = roleEditor(list, ui, athlete, roles, redraw);
+    const headings = roleEditor(list, ui, athlete, roles, redraw, policy.value);
     if (index !== undefined) requestAnimationFrame(() => (headings[index] ?? select).focus());
   }
   redraw();
@@ -143,6 +180,7 @@ export function programEditor(root, athlete, ui, validate, renderWorkout) {
   const { add, row, button, save } = ui;
   const panel = add(root, "section");
   add(panel, "h2", "My programs");
+  add(panel, "p", "Build a rotation from saved templates. Each template is a reusable workout. Your program keeps a copy of each version you choose.");
   const body = add(panel, "div");
   function open(source, duplicate = false) {
     body.replaceChildren();
@@ -161,6 +199,7 @@ export function programEditor(root, athlete, ui, validate, renderWorkout) {
           source.revision !== template.revision ? " · update available" : "";
         return template.displayName + " (v" + template.revision + status + ")";
       }).join(" → "));
+      add(item, "small", program.defaultMode ? "Default targets · " + program.defaultMode : "Targets set per workout");
       renderWorkout(item, program);
       const actions = row(item);
       button(actions, "Edit program", () => open(program), "secondary");

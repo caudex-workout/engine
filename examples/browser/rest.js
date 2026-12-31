@@ -42,6 +42,16 @@ async function notify(panel, state, deadline) {
 // Keep delivery local to this device, without writing a workout revision from a timer.
 const recentAlertMs = 30_000;
 let lastSignal;
+function pulse(panel, deadline) {
+  if (document.hidden || Date.now() - deadline >= recentAlertMs ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const settle = () => panel.classList.remove("rest-pulse");
+  panel.addEventListener("animationend", settle, { once: true });
+  panel.addEventListener("animationcancel", settle, { once: true });
+  panel.addEventListener("refresh", settle, { once: true });
+  panel.classList.add("rest-pulse");
+}
+
 function signal(panel, athlete) {
   const state = athlete.training;
   const token = state.restId ?? String(state.restUntil);
@@ -52,10 +62,10 @@ function signal(panel, athlete) {
     if (localStorage.getItem(key) === token) return;
     localStorage.setItem(key, token);
   } catch {
-    panel.classList.add("rest-pulse");
+    pulse(panel, state.restUntil);
     return; // Without a durable receipt a reload could repeat an OS alert.
   }
-  panel.classList.add("rest-pulse");
+  pulse(panel, state.restUntil);
   // Never send a stale alert when reopening an old workout.
   if (Date.now() - state.restUntil < recentAlertMs) {
     void notify(panel, state, state.restUntil);

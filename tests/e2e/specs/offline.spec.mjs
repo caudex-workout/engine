@@ -149,7 +149,7 @@ test("train offline across restarts and use accepted performance in the next ses
     }
     const journal = async () => (await stored(page))[0];
     await coach.getByText("Schedule, exercises & progression").click();
-    await coach.getByLabel("Progression for Bench press").selectOption("double");
+    await coach.getByLabel("Program progression").selectOption("double");
     await click("Create athlete & start guided program");
     await click("Generate workout");
     const first = (await journal()).preview.result.recommendation;

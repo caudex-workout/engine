@@ -10,8 +10,8 @@ test("library loads and increments keep their kilogram policy values across disp
   }
   await click("Track without a program");
   await page.goto("./#program");
-  await coach.getByText("Program library", { exact: true }).click();
-  await coach.getByLabel("Library program").selectOption("full_body_2");
+  await expect(coach.getByRole("heading", { name: "Built-in rotations" })).toBeVisible();
+  await coach.getByLabel("Built-in program").selectOption("full_body_2");
   await coach.getByLabel("Equipment kit").selectOption("barbell");
   const field = label => coach.getByLabel(label, { exact: true });
   await expect(field("Main load (lb)")).toHaveValue("44.092");

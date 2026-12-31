@@ -26,7 +26,7 @@ test("move a paused program to a fresh offline device and progress from the comb
       const coach = source.locator("#coach");
       await coach.getByLabel("Name", { exact: true }).fill("Sam");
       await coach.getByText("Schedule, exercises & progression").click();
-      await coach.getByLabel("Progression for Bench press").selectOption("double");
+      await coach.getByLabel("Program progression").selectOption("double");
       for (const name of ["Create athlete & start guided program", "Generate workout", "Accept & start", "Record set", "Pause"]) {
         await click(source, name);
       }

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { test, expect } from "../test.mjs";
 import { stored } from "./playground.mjs";
 
-async function split(page, withCollections = false) {
+async function split(page, withCollections = false, recording = "external_load") {
   const coach = page.locator("#coach");
   const athlete = async () => (await stored(page))[0];
   const button = name => coach.getByRole("button", { name, exact: true });
@@ -46,6 +46,7 @@ async function split(page, withCollections = false) {
   const open = text => coach.locator("summary").filter({ hasText: text }).first().click();
   await open("New custom exercise");
   await coach.getByLabel("Exercise name", { exact: true }).fill("Bench cable fly");
+  await coach.getByLabel("Record performance").selectOption(recording);
   await coach.getByRole("combobox", { name: "Primary muscle", exact: true }).selectOption("chest");
   await open("Secondary muscles");
   await coach.getByRole("checkbox", { name: "Shoulders", exact: true }).check();
@@ -257,7 +258,8 @@ test("revising or deleting a split leaves its duplicate, prior visit and source 
     await page.goto("./#program");
     await template(program.name).getByRole("button", { name: "Edit program" }).click();
     await click("Use latest revision");
-    await expect(coach.getByLabel("Bodyweight Squat targets")).toHaveValue("fixed");
+    await expect(coach.getByLabel("Bodyweight Squat targets")).toHaveValue("inherit");
+    await expect(coach.getByLabel("Default targets")).toHaveValue("fixed");
     await click("Save program");
     const [edited, unchanged] = (await athlete()).authoredPrograms;
     expect(edited.id).not.toBe(program.id);
@@ -407,6 +409,8 @@ test("restore rejects mismatched program pins, modes, lanes and cursors before r
       row => { row.entries[0].rotation.members[0].sets = []; },
       row => { row.entries[0].rotation.next.definition.id.bytes = "wrong-program"; },
       row => { row.authoredPrograms[0].roles[1].modes[0] = "unknown"; },
+      row => { row.authoredPrograms[0].defaultMode = "unknown"; },
+      row => { row.authoredPrograms[0].roles[0].inherited[0] = true; },
       row => { row.entries[0].rotation.next.session_cursor = 100; },
       row => { row.authoredPrograms[0].roles[0].modes[0] = "fixed"; },
     ]) {
@@ -456,3 +460,74 @@ test("a full rotation preserves timed and varied sets without proposing rep prog
     expect(lift.sets).toEqual(source.exercises[0].sets);
     expect(lift.programming).toBeUndefined();
   });
+
+test("authored defaults preserve overrides and Exercises can restore inheritance", async ({ page }) => {
+  const { coach, athlete, click, program } = await split(page);
+  await click("Edit program");
+  await coach.getByLabel("Default targets").selectOption("adaptive");
+  await click("Save program");
+  const [saved] = (await athlete()).authoredPrograms;
+  expect(saved.roles.map(role => role.modes)).toEqual([["adaptive"], ["adaptive"]]);
+  expect(saved.roles.map(role => role.inherited)).toEqual([[false], [true]]);
+  await click("Duplicate program");
+  await click("Save program");
+  const copy = (await athlete()).authoredPrograms[1];
+  await page.goto("./#exercises");
+  await coach.getByLabel("Search exercises").fill("Bodyweight Squat");
+  const open = () => coach.locator("summary").filter({ hasText: /^Bodyweight Squat$/ }).click();
+  await open();
+  const targets = coach.getByRole("combobox", { name: "My split targets", exact: true });
+  await expect(targets).toHaveValue("adaptive");
+  for (const choice of ["fixed", "inherit"]) {
+    await targets.selectOption(choice);
+    page.once("dialog", dialog => dialog.accept());
+    await click("Save targets for " + program.name);
+    await open();
+    await expect(targets).toHaveValue(choice);
+    const [changed, unchanged] = (await athlete()).authoredPrograms;
+    expect(unchanged).toEqual(copy);
+    expect(changed.roles[0].modes).toEqual([choice === "inherit" ? "adaptive" : "fixed"]);
+    expect(changed.roles[0].inherited).toEqual([choice === "inherit"]);
+  }
+});
+
+test("retained load and rep targets cannot enable adaptation for timed exercise definitions", async ({ page }) => {
+  const { coach, click, athlete } = await split(page, false, "duration");
+  await click("Edit program");
+  await coach.getByLabel("Default targets").selectOption("adaptive");
+  await expect(coach.getByLabel("Bench cable fly targets")).toHaveCount(0);
+  await click("Save program");
+  expect((await athlete()).authoredPrograms[0].roles[1].modes).toEqual(["fixed"]);
+  await page.goto("./#exercises");
+  await coach.getByLabel("Search exercises").fill("Bench cable fly");
+  await coach.locator("summary").filter({ hasText: /^Bench cable fly$/ }).click();
+  await expect(coach).toContainText("requires fixed targets");
+  await expect(coach.getByRole("button", { name: "Save targets for My split" })).toHaveCount(0);
+});
+
+test("review precedes an override and same-named program revisions remain distinguishable", async ({ page }) => {
+  const { coach, click, start, finish } = await split(page);
+  const open = async () => {
+    await page.goto("./#exercises");
+    await coach.getByLabel("Search exercises").fill("Bodyweight Squat");
+    await coach.locator("summary").filter({ hasText: /^Bodyweight Squat$/ }).click();
+  };
+  await start("8");
+  await click("Record set");
+  await click("Finish workout");
+  await open();
+  await expect(coach).toContainText("Review the finished visit");
+  await expect(coach.getByRole("button", { name: "Save targets for My split" })).toHaveCount(0);
+  await page.goto("./#program");
+  await click("Complete scheduled visit");
+  await open();
+  await coach.getByRole("combobox", { name: "My split targets" }).selectOption("fixed");
+  page.once("dialog", dialog => dialog.accept());
+  await click("Save targets for My split");
+  await page.goto("./#program");
+  await start("8");
+  await finish("Complete scheduled visit");
+  await page.goto("./#progress");
+  const options = coach.getByRole("combobox", { name: "Program filter" }).locator("option");
+  await expect(options).toHaveText(["All workouts", "My split · authored · 1 of 2", "My split · authored · 2 of 2"]);
+});

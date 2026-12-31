@@ -139,7 +139,13 @@
 
 /* Native WebKit selects can render below the touch target despite min-height. */
 #coach .training select { height: 3rem; }
-#coach .training > h3 select { width: 100%; font-size: 1.1rem; font-weight: 700; color: var(--acid); }
+#coach .training > h3 select {
+  width: auto; max-width: 100%; padding: .4rem .2rem;
+  font-size: 1.05rem; font-weight: 650; color: var(--acid);
+  background: transparent; border: 0; text-overflow: ellipsis;
+}
+#coach .training > h3 select:focus-visible { outline: 2px solid var(--acid); outline-offset: 2px; }
+#coach .training > h3 option { background: var(--surface); }
 #coach .training .set-notice { display: block; color: var(--acid); }
 #coach .training .set-actions .primary { grid-column: 1 / -1; grid-row: 1; }
 #coach .training .set-target { display: grid; gap: .25rem; }
@@ -147,13 +153,12 @@
 
 #coach .training .rest-source { flex-basis: 100%; grid-column: 1 / -1; }
 #coach .training .rest-source button { margin-left: .75rem; }
-#coach .training .rest-over { border-color: var(--acid); background: var(--surface); }
 #coach .training .rest-over strong { white-space: normal; }
 @media (prefers-reduced-motion: no-preference) {
   .training .rest-pulse { animation: rest-ready 1.8s ease-in-out 3; }
 }
 @keyframes rest-ready {
-  50% { box-shadow: inset 0 0 0 3px var(--acid); }
+  50% { border-color: var(--acid); box-shadow: inset 0 0 0 3px var(--acid); }
 }
 #coach .training .exercise-transition {
   padding: .6rem .8rem;

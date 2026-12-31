@@ -333,3 +333,29 @@ body:has(#training:not([hidden])) footer { display: none; }
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
   gap: .35rem 1.5rem; padding-left: 1.25rem; overflow-wrap: anywhere;
 }
+
+/* Progress charts keep the labels in document order. Narrow devices scroll
+   inside each plot instead of squeezing longer histories into tiny columns. */
+.trend-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
+#coach .trend {
+  margin: 1rem 0; padding: .85rem; background: var(--surface); border: 1px solid var(--line);
+  border-radius: .9rem; font-variant-numeric: tabular-nums;
+}
+.trend figcaption { font-weight: 700; margin-bottom: .8rem; }
+.trend .plot { display: flex; overflow-x: auto; align-items: end; gap: .5rem; padding-bottom: .4rem; }
+.trend .plot-cell { flex: 1 0 4.7rem; display: grid; gap: .3rem; text-align: center; }
+.trend .plot-cell strong { font-size: .92rem; }
+.trend small { font-size: .75rem; color: var(--muted); }
+.trend .plot-scale {
+  height: 6rem; display: flex; justify-content: center; align-items: end; border-bottom: 1px solid var(--muted);
+  background: repeating-linear-gradient(to top, transparent 0 calc(33.333% - 1px), var(--line) calc(33.333% - 1px) 33.333%);
+}
+.trend .plot-column { width: min(72%, 4rem); background: var(--acid); border-radius: .35rem .35rem 0 0; }
+#coach .bar:has(.plot-track) { padding: .35rem 0; margin-block: .5rem; font-size: .9rem; background: none; }
+.plot-track, .plot-fill { display: block; height: .85rem; border-radius: .22rem; }
+.plot-track { margin-top: .25rem; background: var(--line); }
+.plot-fill { background: var(--acid); }
+#coach .bar.comparison:has(.plot-track)::after {
+  bottom: .2rem; height: 1.15rem; border-left-color: var(--ink); box-shadow: -1px 0 var(--canvas);
+}
+.trend-filters + div > .trend:first-child strong { font-size: .8rem; }

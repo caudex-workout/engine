@@ -1,3 +1,4 @@
+import { loadSeries, programChoice, resolutionTime, weeklySeries } from "./progress-series.js";
 import { capturedExercise } from "./history-input.js";
 import { plateauReview, programAdherence, resolvedTurn } from "./plateaus.js";
 import { exerciseById } from "./library.js";
@@ -16,7 +17,9 @@ function bars(parent, rows, add) {
   const max = rows.reduce((n, [, value, , plan]) => Math.max(n, value, plan ?? 0), 0);
   for (const [label, value, text = value, plan] of rows) {
     const bar = add(parent, "div", label + " · " + text, "bar");
-    bar.style.setProperty("--width", (max ? value / max * 100 : 0) + "%");
+    const track = add(bar, "span", null, "plot-track");
+    track.setAttribute("aria-hidden", "true");
+    add(track, "span", null, "plot-fill").style.width = (max ? value / max * 100 : 0) + "%";
     if (plan != null && max) {
       bar.classList.add("comparison");
       bar.style.setProperty("--plan", plan / max * 100 + "%");
@@ -24,9 +27,32 @@ function bars(parent, rows, add) {
   }
 }
 
-function muscleVolume(parent, recent, { add, engine, field }) {
+// Column charts share a zero baseline. The visible, dated readings remain
+// available at high zoom, via keyboard scrolling and without color.
+function columns(parent, title, rows, add, ceiling) {
+  if (!rows.length) return;
+  const figure = add(parent, "figure", null, "trend");
+  add(figure, "figcaption", title);
+  const plot = add(figure, "div", null, "plot");
+  plot.role = "group";
+  plot.setAttribute("aria-label", title);
+  plot.tabIndex = 0;
+  const max = ceiling ?? Math.max(...rows.map(([, value]) => value));
+  for (const [date, value, label = value] of rows) {
+    const cell = add(plot, "div", null, "plot-cell");
+    add(cell, "strong", label);
+    const scale = add(cell, "div", null, "plot-scale");
+    scale.setAttribute("aria-hidden", "true");
+    add(scale, "div", null, "plot-column").style.height = (max ? value / max * 100 : 0) + "%";
+    add(cell, "small", date);
+  }
+  plot.scrollLeft = plot.scrollWidth;
+  if (rows.length === 1) add(figure, "small", "One reading · log another to compare.");
+}
+
+function muscleVolume(parent, recent, weeks, { add, engine, field }) {
   const totals = new Map();
-  const sessions = [];
+  const creditsByEntry = new Map();
   for (const { entry, definitions } of recent) {
     try {
       const volume = engine.calculateVolume({
@@ -41,30 +67,43 @@ function muscleVolume(parent, recent, { add, engine, field }) {
           totals.set(name, (totals.get(name) ?? 0) + completedCredit);
         }
       }
-      sessions.push({ entry, credits });
+      creditsByEntry.set(entry, credits);
     } catch {
       // An incompatible snapshot cannot be interpreted as zero training.
       continue;
     }
   }
-  add(parent, "h3", "Muscle volume · last 12 workouts");
+  add(parent, "h2", "Muscle volume · last 12 workouts");
   add(parent, "p", "Credited working sets. Each set can count toward several muscles. Secondary muscles receive partial credit.");
-  if (sessions.length !== recent.length) add(parent, "p", "Some workouts could not be analyzed and are omitted.");
-  if (!totals.size) return add(parent, "p", "No credited muscle work available.");
+  if (creditsByEntry.size !== recent.length) add(parent, "p", "Some workouts could not be analyzed and are omitted.");
+  if (!totals.size) return add(parent, "p", "No credited muscle work available. Complete working sets with a defined muscle group.");
   const ordered = [...totals].sort((a, b) => b[1] - a[1]);
   bars(parent, ordered.map(([name, credit]) => [name, credit / 1_000_000]), add);
   const muscle = field(parent, "Muscle group", ordered[0][0], Object.fromEntries(ordered.map(([name]) => [name, name])));
   const graph = add(parent, "div");
   muscle.onchange = () => {
     graph.replaceChildren();
-    bars(graph, sessions.map(({ entry, credits }) =>
+    const sets = [], visits = [];
+    for (const { label, workouts } of weeks) {
+      if (!workouts.length || !workouts.every(entry => creditsByEntry.has(entry))) continue;
+      const credits = workouts.map(entry => creditsByEntry.get(entry).get(muscle.value) ?? 0);
+      sets.push([label, credits.reduce((sum, n) => sum + n, 0) / 1_000_000]);
+      visits.push([label, credits.filter(n => n > 0).length]);
+    }
+    add(graph, "p", "Weeks ending on each date. Includes only training weeks fully analyzed within the last 12 workouts.");
+    columns(graph, "Weekly credited working sets", sets, add);
+    columns(graph, "Weekly sessions training this muscle", visits, add);
+    if (!sets.length) add(graph, "p", "No complete training week in this window.");
+    add(graph, "h3", "Credit per workout");
+    bars(graph, [...creditsByEntry].map(([entry, credits]) =>
       [dateLabel(entry), (credits.get(muscle.value) ?? 0) / 1_000_000]), add);
   };
   muscle.onchange();
 }
 
-function workoutTrends(parent, recent, ui) {
+function workoutTrends(parent, recent, weeks, ui) {
   const { add } = ui;
+  add(parent, "h2", "Workouts");
   add(parent, "h3", "Completed sets · last 12 workouts");
   add(parent, "p", "Raw sets including warmups and extras. The marker shows the original prescription when saved.");
   bars(parent, recent.map(({ entry, count }) => {
@@ -86,7 +125,16 @@ function workoutTrends(parent, recent, ui) {
   add(parent, "p", "Elapsed time includes pauses. Markers show estimates, not time limits.");
   if (rows.length < recent.length) add(parent, "p", "Workouts without elapsed time are omitted.");
   bars(parent, rows, add);
-  muscleVolume(parent, recent, ui);
+  if (!rows.length) add(parent, "p", "Record elapsed time to compare workout duration.");
+  const timed = weeks.filter(row => row.timed);
+  if (timed.length) {
+    const span = ms => formatDuration({ amount: String(Math.round(ms / 1000)), unit: "s" });
+    add(parent, "p", "Timed workouts only · weeks ending on each date. Untimed sessions are excluded from both totals and averages.");
+    columns(parent, "Total weekly duration", timed.map(r => [r.label, r.elapsed, span(r.elapsed)]), add);
+    columns(parent, "Average workout duration", timed.map(r =>
+      [r.label, r.elapsed / r.timed, span(r.elapsed / r.timed)]), add);
+  }
+  muscleVolume(parent, recent, weeks, ui);
 }
 
 function capability(engine, id, sessions, now) {
@@ -128,7 +176,7 @@ function strength(parent, id, sessions, now, unit, { engine, add }) {
   const estimates = new Map(estimate.evidence
     .filter(item => item.weight > 0 && item.e1rm_grams != null)
     .map(item => [item.source_id, weight(item.e1rm_grams)]));
-  if (estimates.size > 1) {
+  if (estimates.size) {
     add(parent, "h4", "Contributing set estimates · " + unit);
     bars(parent, sessions.filter(({ entry }) => estimates.has(entry.completion.id)).slice(-12)
       .map(({ entry }) => [dateLabel(entry), estimates.get(entry.completion.id)]), add);
@@ -140,6 +188,30 @@ function strength(parent, id, sessions, now, unit, { engine, add }) {
   }
 }
 
+function loadTrends(parent, id, sessions, unit, { engine, add, field }) {
+  const { maxima, records, volume, byLoad, omitted } = loadSeries(engine, id, sessions);
+  if (omitted) add(parent, "p", "Some sessions could not be analyzed. Their recorded sets remain available.");
+  if (!maxima.length) return;
+  const display = grams => +(grams / (unit === "kg" ? 1000 : 453.59237)).toFixed(2);
+  const readings = rows => rows.map(([date, grams]) => [date, grams, display(grams)]);
+  add(parent, "h3", "Loaded work · last 12 exercise sessions");
+  add(parent, "p", "Unassisted working sets with load and reps. Records start with the first qualifying load in this window.");
+  columns(parent, "Maximum load · " + unit, readings(maxima), add);
+  columns(parent, "Personal records · new load highs in window · " + unit, readings(records), add);
+  columns(parent, "Training volume · " + unit + " × reps", readings(volume), add);
+  const repeated = [...byLoad].filter(([, points]) => points.length > 1)
+    .sort(([a], [b]) => b - a);
+  if (!repeated.length) return add(parent, "p", "Repeat a load in another session to compare repetitions.");
+  const choices = repeated.map(([grams]) => [String(grams), display(grams) + " " + unit]);
+  const load = field(parent, "Compare at load", choices[0][0], Object.fromEntries(choices));
+  const graph = add(parent, "div");
+  load.onchange = () => {
+    graph.replaceChildren();
+    columns(graph, "Best repetitions at this load", byLoad.get(Number(load.value)), add);
+  };
+  load.onchange();
+}
+
 function performance(parent, id, sessions, now, unit, ui) {
   const { add, metrics, details } = ui;
   const latest = sessions.at(-1);
@@ -148,9 +220,11 @@ function performance(parent, id, sessions, now, unit, ui) {
   add(parent, "h3", "Last session · " + dateLabel(latest.entry));
   for (const set of latest.sets) if (set.status !== "skipped") add(parent, "p", line(set));
   const series = new Map();
+  const volume = [];
   let best;
   for (const { entry, sets, definition } of sessions) {
     const seen = new Set();
+    let completed = 0;
     function point(title, value, text) {
       if (seen.has(title) || !Number.isFinite(value) || value < 0) return;
       seen.add(title);
@@ -159,6 +233,7 @@ function performance(parent, id, sessions, now, unit, ui) {
     }
     for (const set of sets) {
       if (set.status !== "completed" || set.kind === "warmup") continue;
+      completed++;
       const metric = code => set.actualMetrics.find(m => m.code === code)?.value;
       const reps = metric("repetitions");
       const load = metric("load");
@@ -184,6 +259,7 @@ function performance(parent, id, sessions, now, unit, ui) {
         best = { weight, reps: Number(reps.amount) };
       }
     }
+    if (completed) volume.push([dateLabel(entry), completed]);
   }
   if (series.size) add(parent, "p", "First completed non-warmup set with each measure per session. Up to 12 readings, oldest first. Missing readings are omitted.");
   else add(parent, "p", "No comparable completed sets in this range.");
@@ -192,8 +268,10 @@ function performance(parent, id, sessions, now, unit, ui) {
     if (title.startsWith("Actual assistance")) add(parent, "small", "Less assistance means more work at the same reps.");
     bars(parent, rows.slice(-12), add);
   }
+  columns(parent, "Exercise volume · completed non-warmup sets", volume.slice(-12), add);
   if (best) {
     add(parent, "p", "Heaviest set · " + best.weight + " " + unit + " × " + best.reps);
+    loadTrends(parent, id, sessions, unit, ui);
     strength(parent, id, sessions, now, unit, ui);
   }
   const log = details(parent, "All recorded sets");
@@ -206,34 +284,28 @@ function performance(parent, id, sessions, now, unit, ui) {
   };
 }
 
-// Rolling turns belong to the acceptance window even when logged later.
-// Legacy journals may only have the completion or original skip date.
-function resolutionTime(entry) {
-  return Date.parse(entry.rotation?.resolvedAt ?? entry.resolvedAt ?? entry.originalMissDate ??
-    (entry.historical ? entry.recordedAt : undefined) ?? entry.date);
-}
-
-const weekMs = 7 * 86400000;
-
-function frequency(parent, completed, resolved, now, weeks, goal, add) {
-  add(parent, "h2", "Frequency & adherence");
+function frequency(parent, resolved, weeks, goal, historical, add) {
   const { numerator, denominator } = programAdherence(resolved);
+  const counts = weeks.map(({ label, workouts, turns }) => {
+    const result = programAdherence(turns);
+    const adherence = result.denominator ? " · Program " + result.numerator + "/" + result.denominator : "";
+    return [label, workouts.length, workouts.length + (workouts.length === 1 ? " workout" : " workouts") + adherence];
+  });
+  const period = historical ? "4 weeks through " + weeks.at(-1).label : "last " + weeks.length + " weeks";
+  columns(parent, "Weekly workouts · " + period, counts, add);
+  if (historical) add(parent, "p", "No recent activity. Weekly charts end at the latest selected workout or resolved turn.");
+  add(parent, "p", "Seven days ending on each date" + (goal ? " · current goal " + goal : ""));
   if (denominator) {
     add(parent, "p", `${numerator} of ${denominator} resolved program sessions completed`);
-    add(parent, "small", "Across programs, turns count when resolved. Missed and deleted turns receive no completion credit. Extra workouts count only toward frequency.");
+    add(parent, "small", "Turns count when resolved. Missed and deleted turns receive no completion credit. Extra workouts count only toward frequency.");
+    const turns = weeks.filter(row => row.turns.length);
+    columns(parent, "Program adherence · completed turns", turns.map(row => {
+      const { numerator, denominator } = programAdherence(row.turns);
+      return [row.label, numerator / denominator, numerator + " / " + denominator];
+    }), add, 1);
+    columns(parent, "Missed sessions · excludes deletions", turns.map(row =>
+      [row.label, row.turns.filter(entry => !entry.completion && !entry.deleted).length]), add);
   } else add(parent, "p", "No resolved program sessions in this range.");
-  const rows = [];
-  for (let i = weeks - 1; i >= 0; i--) {
-    const end = now - i * weekMs;
-    const inWeek = time => time >= end - weekMs && time < end;
-    const turns = programAdherence(resolved.filter(entry => inWeek(resolutionTime(entry))));
-    const workouts = completed.filter(entry => inWeek(Date.parse(entry.completion.completedAt))).length;
-    const adherence = turns.denominator ? " · Program " + turns.numerator + "/" + turns.denominator : "";
-    if (i === 0) add(parent, "p", workouts + " workouts in the last 7 days" + (goal ? " · current goal " + goal : ""));
-    rows.push([new Date(end - 1).toLocaleDateString(), workouts, workouts + (workouts === 1 ? " workout" : " workouts") + adherence]);
-  }
-  add(parent, "p", "Workouts per 7 days ending on each date · last " + weeks + " weeks");
-  bars(parent, rows, add);
 }
 
 export function progress(parent, athlete, ui, catalog) {
@@ -242,17 +314,37 @@ export function progress(parent, athlete, ui, catalog) {
   const history = athlete.entries.filter(e => e.completion || resolvedTurn(e))
     .sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
   if (!history.length) return add(parent, "p", "Complete a workout to see your trends.");
-  const range = field(parent, "Time range", "all", { all: "All history", 4: "Last 4 weeks", 12: "Last 12 weeks" });
+  const filters = add(parent, "div", null, "trend-filters");
+  const choices = new Map(history.map(programChoice));
+  // Editing a saved definition starts a new run, often with the same name.
+  const counts = new Map();
+  for (const name of choices.values()) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const seen = new Map();
+  for (const [key, name] of choices) {
+    if (counts.get(name) < 2) continue;
+    const ordinal = (seen.get(name) ?? 0) + 1;
+    seen.set(name, ordinal);
+    choices.set(key, name + " · " + ordinal + " of " + counts.get(name));
+  }
+  const program = field(filters, "Program filter", "all", { all: "All workouts", ...Object.fromEntries(choices) });
+  const range = field(filters, "Time range", "all", { all: "All history", 4: "Last 4 weeks", 12: "Last 12 weeks" });
   const report = add(parent, "div");
   let selected;
-  range.onchange = () => {
+  program.onchange = range.onchange = () => {
     report.replaceChildren();
-    const weeks = Number(range.value);
+    const span = Number(range.value);
     // Exclusive upper bound includes a workout finished at this clock tick.
     const end = now + 1;
-    const inRange = time => time < end && (!weeks || time >= end - weeks * weekMs);
-    const completed = history.filter(e => e.completion && inRange(Date.parse(e.completion.completedAt)));
-    const resolved = history.filter(e => resolvedTurn(e) && inRange(resolutionTime(e)));
+    const inRange = time => time < end && (!span || time >= end - span * 7 * 86400000);
+    const entries = program.value === "all" ? history : history.filter(entry => programChoice(entry)[0] === program.value);
+    const completed = entries.filter(e => e.completion && inRange(Date.parse(e.completion.completedAt)));
+    const resolved = entries.filter(e => resolvedTurn(e) && inRange(resolutionTime(e)));
+    const latest = resolved.reduce((time, entry) => Math.max(time, resolutionTime(entry)),
+      completed.length ? Date.parse(completed.at(-1).completion.completedAt) : -Infinity);
+    const historical = !span && Number.isFinite(latest) && latest < end - 28 * 86400000;
+    const weeks = weeklySeries(completed, resolved, historical ? latest + 1 : end, span || 4);
+    const goal = !historical && program.value === "all" && athlete.planning && athlete.config.frequency;
+    frequency(report, resolved, weeks, goal, historical, add);
     if (completed.length) {
       const lifts = new Map();
       const recent = [];
@@ -289,9 +381,8 @@ export function progress(parent, athlete, ui, catalog) {
         };
         select.onchange();
       }
-      workoutTrends(report, recent, ui);
+      workoutTrends(report, recent, weeks, ui);
     } else add(report, "p", "No completed workouts in this range.");
-    frequency(report, completed, resolved, end, weeks || 4, athlete.planning && athlete.config.frequency, add);
   };
   range.onchange();
   plateauReview(parent, athlete, ui);

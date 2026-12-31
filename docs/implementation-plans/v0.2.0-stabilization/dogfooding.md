@@ -16,9 +16,17 @@ W12 verified locally on 2026-12-30.
 W13 verified locally on 2026-12-30.
 W14 verified locally on 2026-12-30.**
 **W15 local qualification recorded on 2026-12-30. Field and final release
-gates remain open.** See the [46-observation matrix and trial plan](qualification.md).
+gates remain open.** See the [51-observation matrix and trial plan](qualification.md).
 Use a parallel log until installed phones demonstrate reliable recovery over
 several weeks. The frozen intake and initial probes below remain the baseline.
+
+**Round three · DF47–DF51.** W17–W20 extend W10/W12, W08, W07 and W13
+respectively. W21 revisits the W05/W10/W12 program distinction. W16 was
+unassigned. Source review at `384aaf4` reopened DF01, DF40, DF17, DF15,
+DF35 and DF25. No report establishes a regression from a known good build.
+The [round-three checks](#round-three-qualification) supersede those
+earlier closure decisions. Next, use the [integrated evidence and field gate](qualification.md#integrated-evidence)
+to qualify the same build on installed phones. Keep the release on hold.
 
 Use this sequence for dogfooding. Reuse the [stabilization roadmap](roadmap.md)
 for contracts and gates, [implementation notes](implementation.md) for prior
@@ -31,7 +39,7 @@ accepts replayed proposals.
 Keep the intake frozen. Update the audit by ID with decision, status, change
 reference, failing then passing regression and verification date. Split work
 under the same ID if necessary. Close only after its acceptance checks pass.
-W15 verifies all IDs again. Open decisions and blocking dependencies appear
+Repeat W15 against all 51 IDs after W21. Open decisions and dependencies appear
 in the sequence and corresponding entries. Check the checkout and build
 identity before comparing a deployed app with these results.
 
@@ -88,6 +96,14 @@ identity before comparing a deployed app with these results.
 - DF44 — what does " request persistent storage" do? Isn't that automatic?
 - DF45 — I'm convinced that half the things on the developer page don't actually work (the values don't seem to change when I change inputs)
 - DF46 — does "undo last restore" restore what was there before the backup was loaded or does it just delete?
+
+### Third round
+
+- DF47 — when creating a new athlete, why are there progression drop-downs for specific exercises? That seems like a per exercise preference to establish at a different time/maybe within the exercises page (having a default for the program, then a per program per exercise preference savable on the exercise page)
+- DF48 — the flashing part of the rest timer doesn't return to normal when it's done flashing
+- DF49 — "Barbell squat · Set 1 recorded." Feels like a duplicate of the "Barbell squat · 2 sets left" drop-down; have the former disappear after a few seconds (keep the drop-down, but make it fit in better visually like the equipment selector in the top
+- DF50 — I also don't see any graphs on the progress page; there should be a bunch of graphs
+- DF51 — why is programs separate from library programs?
 
 ## Investigation and verification baseline
 
@@ -334,8 +350,8 @@ and `tests/program_planning_test.ts`. No change to engine or wire semantics.
 
 - **DF25.** Setup previously left the relationship between two program
   selectors unclear. `views.js` and `athlete.js` identify the optional guided
-  program on Today. Settings changes that enrollment. Program → Program
-  library is available with or without it. A program defines roles and
+  program on Today. W21 revisits discoverability. Programs now offers both
+  guided enrollment and built-in rotations. Settings shares the same form. A program defines roles and
   progression. A rotation orders visits. A visit identifies one turn in
   that schedule, independent of dates and reminder days. A prescription is
   the work generated for that turn from constraints, evidence and targets.
@@ -524,7 +540,7 @@ correction draft. Exercise and set moves use named arrow buttons in the
 workout. Template exercise moves use the same helper in `views.js`.
 Focus returns to the moved editor summary.
 
-**DF14, DF15, DF18 · resolved · navigation and feedback.** The exercise
+**DF14 and DF18 resolved, DF15 revisited in W19 · navigation and feedback.** The exercise
 heading is a selector keyed by membership and numbered in workout order.
 Counts include singular or plural set labels. Per-set drafts survive
 navigation. After persistence, a motion-free status names the recorded set
@@ -570,7 +586,7 @@ skips and the final workout set do not announce an automatic transition.
 Recording starts rest only with work remaining. Pause freezes active time
 while the rest deadline continues, including on the paused screen.
 
-**DF17 · resolved in the host.** Refresh, visibility return and reload derive
+**DF17 · visual reset revisited in W18.** Refresh, visibility return and reload derive
 remaining time from the stored deadline. Expiry gives a persistent status
 and three slow border pulses unless reduced motion is enabled. A device-local
 receipt and per-rest notification tag suppress repeats. A new interval gets
@@ -678,7 +694,8 @@ separately from browser packaging. Physical devices remain a W15 gate.
 
 ### W10 — Athlete onboarding, switching, and settings
 
-**Resolved locally on 2026-12-29.** Scope is the personal browser journal.
+**Locally checked on 2026-12-29. DF01 and DF40 revisited in W17.**
+Scope is the personal browser journal.
 The developer lab, catalog records, named chest recipe and W05 comparable
 chest evidence retain their exercise-specific meaning. No engine contract
 or released migration changed.
@@ -867,7 +884,7 @@ never silently dropped or reordered for readiness.
 
 **Changes in flight.** Template duplication creates a new source. Renaming,
 changing or deleting a source leaves pinned revisions usable. Program edits
-can explicitly refresh a position, resetting its choices to Fixed. Saving
+can explicitly refresh a position, restoring its default choices (see W17). Saving
 edits replaces the definition with a new identity and fresh targets. A
 duplicate starts independently, preserving the old run. Deletion removes
 future scheduling. Started workouts retain the captured catalog, targets
@@ -916,7 +933,7 @@ enrollment and rotation controls. Progress remains a separate destination.
   follow-up are labeled separately. First-set targets and minutes can change.
   Inspection records no diagnostic calls, decisions or journal revisions.
 
-**DF35 resolved · Progress.** The host selects dates and renders labeled,
+**DF35 revisited in W20 · Progress.** The host selects dates and renders labeled,
 zero-based bars with text values. All history, four-week and twelve-week
 filters rebuild from reconciled records. Plateau review retains its own
 program window. No new engine, schema or persistence dependency was needed.
@@ -1054,8 +1071,8 @@ and eviction behavior, offline restart and the full cross-browser matrix.
 ### W15 — Integrated regression and release qualification
 
 **Conditional go for a backed-up field trial. Hold sole-tracker sign-off.**
-The [W15 matrix](qualification.md#traceability-matrix) covers both original
-rounds. Product-level journeys check actual engine inputs, accepted proposals,
+The [W15 matrix](qualification.md#traceability-matrix) now includes round
+three. The original run below covers only DF01–DF46. Product-level journeys check actual engine inputs, accepted proposals,
 reconciled history and persisted journals in the packaged application.
 The [field gate](qualification.md#field-gate-for-the-owner-and-volunteers)
 requires multi-week Android and iPhone use, including independent recovery.
@@ -1111,3 +1128,232 @@ No repository dependency changed.
   projects passed tracker v1, shared phone v1, compact phone v1, former-program
   backfill, stepper hold and packaged WASM smoke. This evidence covers the
   local application and the stated engine archive only.
+
+### W17 — Progression policy configuration and exercise-specific overrides
+
+**DF47 · newly clarified requirement.** W10 removed the universal
+bench assumption but left the “why there?” part of DF01 and DF40's
+exercise-specific setup concern open. In W10, `views.js` looped
+over `mainLifts` even during creation. The program/lift key lived in a draft
+Map. Saving serialized the selected program's lift policies. In `guided.js`,
+`validProgressions` required a complete map for that program, with no
+inheritance flag. The `athlete` test “guided progression follows each main
+lift” explicitly expected squat selection here. It proved independent
+methods and seeds while reinforcing the interaction under review.
+
+- Offer a program default without lift-specific controls on creation.
+  Keep manual tracking free of policy prompts. In Exercises, show program,
+  inherited method and effective method. Save or clear an override for
+  one athlete, program and exercise. Changing the default affects only
+  inheriting lifts. Explain unsupported methods and keep unrelated library
+  and authored prescriptions intact.
+- Resolve override before default for prescription and deload. For RPE,
+  use an accepted estimate when available or request a valid lift-specific
+  seed before it is needed. Never copy another lift's max. Explain any
+  cycle restart before applying it. Preserve active snapshots and accepted
+  lanes. Map legacy scalars and explicit maps without guessing that a
+  saved choice equal to a default should follow future changes.
+- Extend `athlete` to create, override, change default, switch between two
+  programs sharing a lift, switch athletes, reload offline, export/restore
+  and reset. Compare actual engine requests, units and lane continuity,
+  including old journals. Retain W10 method and deload assertions.
+
+**Implemented.** In `guided.js`, the athlete stores a default, explicit
+overrides and starting estimates per guided program. The active map feeds
+the existing planner. A legacy map is explicit even when a choice matches
+the default. Scalar chest settings map only to the known recipe lift.
+No cross-program preference is inferred. Compatible accepted targets
+remain shared by lift and method. Adaptive chest retains its disclosed
+135 lb example. New split and full-body plans start with double progression.
+`views.js` removes lift and fly controls from setup. Exercise details
+allow method, seed and inheritance changes. RPE needs estimates for the
+inheriting lifts. Changes to active prescriptions require a cycle restart
+after confirmation. An active workout or preview blocks these edits.
+
+W12 programs use fixed or adaptive defaults. `program-editor.js` stores
+inheritance alongside the effective mode for each pinned slot. Older slots
+remain explicit. `authored-policy.js` changes eligible occurrences together
+from Exercises while preserving independent targets. Only identical
+working rep targets with optional positive load can adapt, and known
+recording modes and capabilities must match. Legacy incompatible pins
+remain readable but require review before another visit. An effective
+change creates a fresh definition after confirmation, preserving history.
+Built-in rotations retain the engine's prescribed methods. See `athlete`
+“guided defaults”, `authored` “authored defaults”, damaged backup cases
+and `adaptive-journey` for accepted-state continuity. Review found that
+the accepted max could overwrite a seed on an unchanged save, and an
+unreviewed visit could lose its definition. The saved seed now survives
+method edits and an outstanding visit blocks replacement until review.
+`authored` also covers mismatched timed targets and same-name revisions.
+
+### W18 — Rest timer visual state lifecycle
+
+**DF48 · incomplete DF17 remediation.** In W08, `watchRest` in `rest.js`
+added `rest-over` and returned. Separately, `signal` added `rest-pulse` once.
+The inset shadow ended after three 1.8-second cycles, but `training.css`
+still applied the accent border and surface background. W08 required
+persistent readable status without defining the settled appearance.
+`training` checks the animation name before and after Resume replaces
+the view. Neither that nor reduced-motion coverage in `mobile-workout`
+checks the original panel after 5.4 seconds.
+
+- Separate expired text and controls from temporary emphasis. Return to
+  neutral timer colors, border and shadow while keeping “Rest over” and
+  Start rest usable. Settle immediately with reduced motion or an already
+  acknowledged expiry. Handle interrupted animation and view disposal
+  without depending solely on an animation-end event.
+- Capture computed styles before expiry, during the pulse and after it
+  settles without interaction. Check running and paused views, reduced
+  motion, background return, reload and restart mid-pulse. An old cleanup
+  must never clear a new interval. Keep W08 receipt, stale-alert and
+  permission behavior and verify no duplicate notification or vibration.
+
+**Implemented.** `rest-over` now controls text and layout only. The keyframes
+own the temporary border and shadow. `rest.js` clears the pulse on completion,
+cancellation or refresh. Replacement panels start neutral. Hidden, stale,
+reduced-motion and receipted intervals do not replay the effect. See
+`mobile-workout` “rest emphasis” for the original panel after 5.4 seconds,
+refresh and restart, plus reduced-motion notification and pause/resume cases.
+
+### W19 — Active workout feedback and visual hierarchy
+
+**DF49 · incomplete DF15 remediation with clarified timing.** W07
+combined the title and selector. After save, `training.js` setEditor added
+a live `.set-notice` to that heading. Its text appeared on the next frame
+and had no dismissal. Both lines used the accent color. The form control
+in `training.css` lacked the transparent, borderless treatment of
+`styles.css`'s `.training-context select`. W15 measured hit area and
+`mobile-workout` checked immediate copy. Both could pass indefinitely
+with the same exercise named twice.
+
+- Keep one persistent exercise picker with DF14 counts. Match the
+  equipment selector while retaining a visible affordance, focus ring,
+  accessible name, native operation and at least 44 px touch height.
+- Announce successful recording once after persistence. Dismiss routine
+  confirmation after three seconds without moving focus or controls. Preserve distinct DF18 transitions,
+  final-set and correction acknowledgments. Never time out actionable
+  errors or let an older timeout erase newer feedback.
+- Test immediately and after dismissal on the same view, then log twice
+  quickly, switch exercises and navigate away. Check drafts, long names,
+  transition visibility, keyboard use and rest controls at 375 × 667
+  in WebKit and Chromium. Compare the settled heading with the header.
+
+**Implemented.** The success status is scoped to the new heading after
+persistence. After three seconds it becomes invisible and leaves the
+accessibility tree. Its space remains reserved until redraw to keep touch
+targets still. A previous timer cannot hide a later status. Failed saves
+retain their alert. The native picker uses the header treatment and a
+visible focus outline. `mobile-workout` “recording feedback” compares
+the next button's bounds across dismissal. “Touch logging” and
+`active-journey` exercise transitions, drafts, hit areas and corrections.
+
+### W20 — Comprehensive progress visualization
+
+**DF50 · unresolved DF35, with broader scope.** W13's `progress.js`
+rendered each datum as text in a div. `styles.css` encoded magnitude in
+a tinted background and a 3 px stripe. A lone full-width row can read
+as a label. Exercise plots depend on the selected lift and qualifying
+sets. No history returns early, and a range without completions skips
+workout trends. W13’s `history` checked visible `.bar` text and corrected values,
+which would still pass without painted fills. The report establishes a
+visibility problem. The reporter's build, data and range are unknown.
+
+- First record build identity, range, selected exercise and eligible
+  sample counts. Compare empty, one-session and varied multi-week
+  journals offline. Distinguish missing data, missing styles and plots
+  that users overlook before attributing a rendering failure.
+- Put recognizable charts directly on Progress. With sufficient history,
+  show weekly frequency and adherence, completed versus planned sets,
+  elapsed versus estimated duration, muscle volume and selected-exercise
+  performance across dates. Include applicable load, reps, timed work,
+  distance and supported strength estimates. Show an overview chart in
+  the first phone viewport and make the remaining plots easy to find.
+- Give plots titles, dates, units, legible scales, distinct marks and
+  legends with accessible exact values. Preserve W13 sample limits,
+  engine credits, confidence and separate plateau window. Explain empty
+  ranges, missing measures and single points without fabricating zeros.
+- In `history` and `athlete`, check visible plot geometry against known
+  varying values, plus exact labels after switching exercise, range and
+  units, correcting, deleting and reloading. Review phone and desktop
+  captures in both themes. Ask a tester to locate multiple graphs and
+  describe a change unaided during the W15 field trial.
+
+**Implemented.** `progress.js` opens with weekly workout columns, then
+groups adherence and misses, exercise performance, workout comparisons
+and muscle charts. `progress-series.js` groups dated observations and
+uses portable analytics rows for eligible load, volume and matched-load
+reps. The engine supplies strength evidence and muscle credits. Distinct
+tracks show actual and prescribed sets and elapsed versus estimated time.
+Weekly duration totals and averages omit untimed workouts. Non-warmup
+set counts cover other modalities alongside their own measurements.
+Filters select program, range, exercise, comparable load and muscle.
+Same-named definitions are numbered in order of appearance in history.
+
+Load highs are records within 12 exercise sessions. The muscle charts
+omit weeks only partially represented by 12 workouts. All-history weekly
+charts cover four weeks and anchor to the latest selected activity when
+nothing is recent. `progress` reopens a four-workout history offline,
+checks marks, sizes and dates in both themes and exercises the filters.
+`history` checks corrections, units and adherence. Field testers still
+need to establish whether the charts are understandable without help.
+
+### W21 — One Programs destination
+
+**DF51 · newly clarified navigation requirement, incomplete DF25 clarity.**
+There was one `#program` route. W05 explained independent rotation cursors,
+W10 put guided enrollment in Settings and W12 added a saved-program editor
+above a collapsed Program library. Tests could open each control by name
+without showing that someone could find them together.
+
+**Implemented.** `athlete.js` shows the active schedule, overrides, upcoming
+turns and history, and reuses guided enrollment inside Programs. The
+`rotations.js` built-in section exposes kit-specific visits with preset
+methods. My programs creates, edits and duplicates pinned template
+sequences. Templates can still launch independently. Backup restore brings
+back saved definitions and instances together. There is no separate
+program-file importer. Prior participation stays in History. Pending
+visit decisions take priority over changing schedules.
+
+**Acceptance.** From Programs, inspect and switch a guided plan, find a
+built-in rotation, reach Templates and create or duplicate an authored
+program. Confirm that previewing does not advance a turn and returning
+resumes the correct athlete, program and kit. Retain existing deep links.
+See `training` “Programs brings”, “program discovery” and “switching
+library programs”, `authored` revision and restore checks and
+`mobile-workout` tab navigation.
+
+### Round-three qualification
+
+Local review on 2026-12-30, base `384aaf4` with working-tree changes.
+The earlier W15 archive still matches the locally packed engine. This
+run changes the browser app and exercises all five new observations. It
+does not qualify a future v0.2.0 archive, deployed site or physical phone.
+
+- `zig build check -j3 --summary failures` passed during development.
+  `zig build check-release -j2 --summary failures` passed again after the
+  review fixes. Node 24.22.3, Zig 0.16.0 and Playwright 1.66.1.
+- The initial timer and feedback run passed 10 of 12. The test expected
+  the first draft after adding two sets. Add set selects the newest draft.
+  Both browsers reported set 3, then set 1 after recording it. The first
+  full Chromium run passed 154 of 155. The exact text-label lookup missed
+  a visible select. Querying the accessible combobox name fixed the test.
+  A concurrent edit invalidated one package build, which was rebuilt.
+- The focused four-project run passed 56 of 56. Review then caught
+  incompatible target choices, unreviewed visits, shared estimate writes
+  and indistinguishable program revisions. The earlier archive rehearsal
+  was stopped after 124 passes to include those fixes. A fresh Chromium
+  and mobile WebKit run passed 16 of 16, including all four regressions.
+- The Progress scenario loads four June workouts with 100, 100, 125 and
+  130 lb working sets. The offline charts show two comparable readings at
+  100 lb and three new highs. The final two workouts contribute 80 minutes
+  total and a 40-minute average to their week. Screenshots are in the
+  `progress` spec's Playwright output alongside the weekly overview.
+- Input SHA-256 `b2b44f5be91355fab0dce7c8df83cdad39d1a0d0262993d6143b2f823ac1ee07`
+- Supplied archive build identity `22d757ebb2725af4f4efb144c6ea4984b57a423ab91ce69cdcfed5125b41e2ea`
+- `node tests/e2e/run.mjs release --tarball /private/tmp/caudex-w15-0042628/engine.tgz`
+  completed in 11.4 minutes with **633 passed, three expected skips and
+  zero failures**. All four projects exercised DF47–DF51. The persistent
+  browser-process recovery test runs only in desktop Chromium. Visual
+  review confirmed the first-screen weekly chart on Pixel 7 and distinct
+  load and record plots on desktop and iPhone 13 emulation. On narrow
+  screens swipe inside a chart to read dates at the edge.

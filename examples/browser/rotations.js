@@ -112,7 +112,7 @@ function prepareLibrary(athlete, library, call, clock, { selection, name, state,
 }
 
 export function rotations(root, athlete, ui, call, clock, start) {
-  const { add, row, field, details, button, save, metrics } = ui;
+  const { add, row, field, button, save, metrics } = ui;
   const last = athlete.entries.findLast(e => e.rotation)?.rotation;
   if (last && !last.decision) {
     add(root, "h2", "Finish scheduled visit");
@@ -153,13 +153,13 @@ export function rotations(root, athlete, ui, call, clock, start) {
     return;
   }
   authored(root, athlete, ui, clock, start);
-  const panel = details(root, "Program library");
-  panel.open = Boolean(last && last.selection.equipment !== "authored");
-  add(panel, "p", "A library program has its own rotation of scheduled workouts. Each visit is a turn in that order, independent of the calendar. Preview builds the workout for that visit.");
-  add(panel, "p", "Resume here by choosing the same program and equipment kit. Each combination keeps its own place and targets. Your guided program on Today stays separate.");
+  const panel = add(root, "section");
+  add(panel, "h2", "Built-in rotations");
+  add(panel, "p", "Each visit is one workout in order, independent of the calendar. Choose the same program and equipment kit to resume your place and targets.");
+  add(panel, "p", "Preview a visit to see its progression rules. These programs have preset exercises and methods. To choose your own, build a program from templates.");
   const library = program_library => ui.engine.adaptVolume({ version: 1, operation: { program_library } }).result.program_library;
   const { entries } = library({ list: {} });
-  const select = field(panel, "Library program", entries.find(e => e.id === last?.selection.id)?.id ?? entries[0].id,
+  const select = field(panel, "Built-in program", entries.find(e => e.id === last?.selection.id)?.id ?? entries[0].id,
     Object.fromEntries(entries.map(e => [e.id, e.name])));
   const body = add(panel, "div");
   select.onchange = () => {
@@ -212,7 +212,7 @@ export function rotations(root, athlete, ui, call, clock, start) {
     const main = loadField("Main load", 20);
     const support = loadField("Assistance load", 5);
     const step = loadField("Increment", 2.5);
-    add(body, "small", "Equipment increments override the rotation increment for matching lifts. Library programs store loads in kilograms to the nearest gram. Guided progression stays separate.");
+    add(body, "small", "Equipment increments override the rotation increment for matching lifts. Built-in rotations store loads in kilograms to the nearest gram. Guided progression stays separate.");
     const readiness = item.id === "rolling_recovered" ? field(body, "Ready to train", "", {
       "": "No observation", chest: "Chest", quads: "Quadriceps", back: "Back",
     }) : null;
@@ -327,7 +327,7 @@ export function upcomingRotations(root, athlete, ui, clock) {
     "Projected visits assume completion using today’s history. First-set targets and timing are estimates until you start.");
   const select = field(root, "Inspect rotation",
     programs.find(p => p.id === latest?.selection.id)?.id ?? programs[0].id,
-    Object.fromEntries(programs.map(p => [p.id, (p.roles ? "My program · " : "Library · ") + p.name])));
+    Object.fromEntries(programs.map(p => [p.id, (p.roles ? "My program · " : "Built-in · ") + p.name])));
   const body = add(root, "div");
   select.onchange = () => {
     body.replaceChildren();
@@ -347,7 +347,7 @@ export function upcomingRotations(root, athlete, ui, clock) {
         " · " + minutes + " min limit" +
         (program.sessions_per_week ? " · " + program.sessions_per_week + " visits per week" : ""));
       if (!prior && kit && equipment !== "travel") {
-        add(visits, "small", "Uses example starting loads. Choose your own loads on Program.");
+        add(visits, "small", "Uses example starting loads. Choose your own loads on Programs.");
       }
       let state = prior?.decision === "advance" ? prior.next : prior?.before;
       if (prior && !prior.decision) {
@@ -375,7 +375,7 @@ export function upcomingRotations(root, athlete, ui, clock) {
           if (readiness) break;
         }
         if (state?.complete) add(visits, "p", prior?.decision === "advance" && prior.next.complete ?
-          "Rotation complete. Restart on Program to begin again." : "The rotation ends after this visit.");
+          "Rotation complete. Restart on Programs to begin again." : "The rotation ends after this visit.");
       } catch (error) {
         add(visits, "p", /[{}]|runtime boundary/.test(error.message) ?
           "Couldn’t project this visit. Check the program, time and equipment." : error.message);

@@ -1,5 +1,5 @@
 import { usualEquipmentField } from "./collection-ui.js";
-import { guided, mainLifts, liftPolicy, laneId } from "./guided.js";
+import { guided, guidedNames, mainLifts, methodNames, programPreference, policyConfig, laneId } from "./guided.js";
 import { durationFields, formatDuration } from "./duration.js";
 import { records } from "@caudex-workout/exercise-catalog";
 
@@ -19,16 +19,27 @@ export function moveButton(parent, ui, item, direction, move) {
   control.title = label;
 }
 
-export function preferences(parent, ui, athlete, submit) {
+export function startingGuidance(parent, ui, athlete, key, draft, unit) {
+  const ids = mainLifts(key).filter(id => (draft.overrides[id] ?? draft.method) === "rpe" &&
+    !athlete?.lanes[laneId(athlete.config, id, "rpe")]?.data.exercises
+      .some(item => item.exerciseId === id && item.estimatedOneRepMax));
+  if (!ids.length) return;
+  const estimates = ids.map(id => ui.names[id] + " " +
+    convert({ amount: draft.estimates[id], unit: "lb" }, unit) + " " + unit);
+  ui.add(parent, "p", "Check the starting max before training · " + estimates.join(", ") +
+    ". The program can use an example until you set your own in Exercises.");
+}
+
+export function preferences(parent, ui, athlete, submit, programFirst = false) {
   const { field, row, add, details, button, names } = ui;
   const current = athlete?.config;
   const c = current ?? {};
-  const lanes = athlete?.lanes ?? {};
   if (!current) {
     add(parent, "h2", "Set up your training");
-    add(parent, "p", "Choose a guided program for Today or track independently. Either way, you can start a separate rotation in Program → Program library. Each schedule keeps its own position and targets.");
+    add(parent, "p", "Choose a guided program for Today or track independently. Open Programs to explore built-in rotations or build one from your templates. Each schedule keeps its own position and targets.");
   }
-  const basic = row(parent);
+  const basics = programFirst ? details(parent, "Athlete, units, rest & equipment") : parent;
+  const basic = row(basics);
   const name = field(basic, "Name", c.name ?? "Athlete");
   name.maxLength = 60;
   name.required = true;
@@ -37,7 +48,7 @@ export function preferences(parent, ui, athlete, submit) {
   const unit = field(basic, "Display loads", c.unit ?? "lb", { lb: "Pounds", kg: "Kilograms" });
   const restFields = parent => durationFields(parent, { field, add }, { amount: String(c.rest ?? 90), unit: "s" }, "Rest");
   const rest = current ? restFields(basic) : null;
-  const gear = usualEquipmentField(parent, ui, athlete);
+  const gear = usualEquipmentField(basics, ui, athlete);
   function applyPreferences(input) {
     // The original config field remains a preset for older guided snapshots.
     const equipment = ["home", "full"].includes(gear.value) ? gear.value : c.equipment ?? "full";
@@ -49,7 +60,7 @@ export function preferences(parent, ui, athlete, submit) {
   if (!current) add(parent, "h3", "Optional guided program for Today");
   const planRow = row(parent);
   const goal = field(planRow, "Primary goal", c.goal ?? "hypertrophy", { hypertrophy: "Build muscle", strength: "Build strength" });
-  const program = field(planRow, "Program", c.program ?? "upper", { manual: "No program", upper: "Adaptive chest", split: "Upper / lower", "full-body": "Full body A / B" });
+  const program = field(planRow, "Program", c.program ?? "upper", { manual: "No program", ...guidedNames });
   const minutes = field(planRow, "Session minutes", c.minutes ?? 45);
   const frequency = field(planRow, "Sessions per week", c.frequency ?? 3);
   const guidance = add(parent, "p");
@@ -60,53 +71,24 @@ export function preferences(parent, ui, athlete, submit) {
   function policyFields() {
     policies.replaceChildren();
     const key = program.value;
-    for (const id of mainLifts(key)) {
-      const saved = liftPolicy(c, id);
-      const accepted = lanes[laneId(c, id, "rpe")]?.data.exercises
-        .find(item => item.exerciseId === id)?.estimatedOneRepMax;
-      const initial = c.program === key || c.progressions?.[id] || c.estimate !== undefined ? saved
-        : guided[key].defaults?.[id] ?? { method: "double" };
-      const draft = edits.get(key + "/" + id) ?? { ...initial };
-      edits.set(key + "/" + id, draft);
-      const fields = row(policies);
-      const method = field(fields, "Progression for " + names[id], draft.method, {
-        rpe: "RPE top set & backoffs", double: "Double progression",
-      });
-      method.onchange = () => {
-        draft.method = method.value;
-        renderEstimate();
-      };
-      const seed = add(fields, "div");
-      function renderEstimate() {
-        seed.replaceChildren();
-        seed.hidden = draft.method !== "rpe";
-        if (seed.hidden) return;
-        if (accepted) {
-          add(seed, "small", "Using your accepted estimated max for " + names[id] + ".");
-          draft.estimate ??= +Number(accepted.amount).toFixed(4);
-          return;
-        }
-        const target = unit.value;
-        const estimate = field(seed, names[id] + " starting max (" + target + ")", 0);
-        estimate.value = draft.estimate == null ? "" : convert({ amount: draft.estimate, unit: "lb" }, target, 4);
-        estimate.oninput = () => {
-          const boundary = [10, 1500].find(amount => convert({ amount, unit: "lb" }, target, 4) === +estimate.value);
-          draft.estimate = estimate.value ? boundary ?? +convert({ amount: estimate.value, unit: target }, "lb", 4).toFixed(4) : null;
-        };
-      }
-      renderEstimate();
+    if (key === "manual") return;
+    const draft = edits.get(key) ?? programPreference(c, key);
+    edits.set(key, draft);
+    const missing = mainLifts(key).filter(id => !draft.overrides[id] && !draft.estimates[id]);
+    const choices = missing.length ? { double: methodNames.double } : methodNames;
+    const method = field(policies, "Program progression", draft.method, choices);
+    const warning = add(policies, "div");
+    function describeSeed() {
+      warning.replaceChildren();
+      startingGuidance(warning, ui, athlete, key, draft, unit.value);
     }
-  }
-  function readPolicies() {
-    return Object.fromEntries(mainLifts(program.value).map(id => {
-      const { method, estimate } = edits.get(program.value + "/" + id);
-      if (method === "double") return [id, { method }];
-      if (!Number.isFinite(estimate) || estimate < 10 || estimate > 1500) {
-        const bounds = [10, 1500].map(amount => convert({ amount, unit: "lb" }, unit.value, 4));
-        throw new Error("Enter a starting max for " + names[id] + " between " + bounds.join(" and ") + " " + unit.value + " or choose double progression.");
-      }
-      return [id, { method, estimate }];
-    }));
+    method.onchange = () => { draft.method = method.value; describeSeed(); };
+    unit.onchange = describeSeed;
+    describeSeed();
+    add(policies, "small", missing.length
+      ? "To enable RPE as the default, save starting maxes in Exercises for " +
+        (current ? missing.map(id => names[id]).join(", ") : "your main lifts after setup") + "."
+      : "Exercise overrides take priority. Edit them in Exercises.");
   }
   const experience = field(methodRow, "Experience", c.experience ?? "", {
     "": "Unspecified", novice: "New", intermediate: "Intermediate", advanced: "Advanced",
@@ -115,7 +97,7 @@ export function preferences(parent, ui, athlete, submit) {
   methodGuide.textContent = "RPE uses a one-rep max to set the first target of 5 reps at effort 8 out of 10, followed by lighter sets. Double progression builds from 8 to 12 reps before adding weight. Each method keeps its own targets.";
   const more = details(parent, "Schedule, exercises & progression");
   const options = row(more);
-  const fly = field(options, "Fly preference", c.fly ?? "either", flyOptions);
+  const fly = current && field(options, "Fly preference", c.fly ?? "either", flyOptions);
   const sessions = field(options, "Build sessions per role", c.sessions ?? 4);
   const duration = rest ?? restFields(options);
   add(more, "p", "Choose 1–12 rounds of the listed workouts before a lighter session. Preferred days are reminders. You can train whenever you’re ready.");
@@ -141,7 +123,7 @@ export function preferences(parent, ui, athlete, submit) {
       return;
     }
     const full = program.value === "full-body";
-    fly.parentElement.hidden = full;
+    if (fly) fly.parentElement.hidden = full;
     const plan = {
       upper: "Bench press with optional cable or dumbbell fly work. Report recovery to review changes in chest volume.",
       split: "Alternate chest work with squats and Romanian deadlifts. Optional rows and presses support upper days, calf raises and lunges support lower days.",
@@ -153,26 +135,26 @@ export function preferences(parent, ui, athlete, submit) {
     guidance.textContent = plan[program.value] + cycle + " Check estimated time on Today before starting.";
   }
   program.onchange = () => { policyFields(); describe(); };
-  unit.onchange = policyFields;
   policyFields();
   minutes.oninput = sessions.oninput = describe;
-  if (current) add(parent, "p", "Equipment and time limits shape the next guided workout without advancing the schedule. Library rotations keep their own position.");
+  if (current) add(parent, "p", "Equipment and time limits shape the next guided workout without advancing the schedule. Other rotations keep their own position.");
   const outcome = current ? null : add(parent, "p");
   if (current && c.program !== "manual") add(parent, "p", "Changing the guided program, build length, progression method or starting estimate starts a new cycle at session 1 with a new volume window. History and accepted loads stay intact. Estimates apply before the first accepted progression.");
-  const apply = button(parent, "Save preferences", () => {
+  if (programFirst) parent.append(basics);
+  const apply = button(parent, programFirst ? "Save guided program" : "Save preferences", () => {
     const restSeconds = Number(duration.read()?.amount);
     if (!Number.isInteger(restSeconds) || restSeconds < 1 || restSeconds > 1800) {
       throw new Error("Enter 1–1800 whole seconds for rest.");
     }
-    if (program.value === "manual") return applyPreferences({ ...c, name: name.value, unit: unit.value, program: "manual", rest: restSeconds });
+    if (program.value === "manual") return applyPreferences({ ...c, ...policyConfig(c, "manual"), name: name.value, unit: unit.value, program: "manual", rest: restSeconds });
     for (const [input, max] of [[frequency, 7], [minutes, 240]]) {
       if (!Number.isInteger(+input.value) || +input.value < 1 || +input.value > max) {
         throw new Error(`Enter 1–${max} for ${input.parentElement.textContent}.`);
       }
     }
     return applyPreferences({ name: name.value, program: program.value, goal: goal.value,
-      progressions: readPolicies(), minutes: +minutes.value, sessions: +sessions.value, unit: unit.value,
-      frequency: +frequency.value, experience: experience.value, fly: program.value === "full-body" ? "either" : fly.value,
+      ...policyConfig(c, program.value, edits.get(program.value)), minutes: +minutes.value, sessions: +sessions.value, unit: unit.value,
+      frequency: +frequency.value, experience: experience.value, fly: program.value === "full-body" ? "either" : fly?.value ?? "either",
       days: boxes.filter(box => box.checked).map(box => box.value), rest: restSeconds });
   });
   describe();
@@ -295,4 +277,72 @@ export function summary(parent, completion, { add, names: current, metrics }, en
       if (set.targetMetrics?.length) add(parent, "small", "Planned · " + metrics(set.targetMetrics));
     }
   }
+}
+
+// Only guided main slots use these two load-and-rep methods. Pinned template
+// slots and catalog rotations have separate policy families and state IDs.
+export function guidedExercisePolicy(panel, ui, athlete, id, restart) {
+  const { add, field, button, names, save } = ui;
+  const { config } = athlete;
+  const programs = Object.keys(guided).filter(key => mainLifts(key).includes(id));
+  if (!programs.length) return;
+  add(panel, "h4", "Guided progression");
+  const program = field(panel, "Configure program", programs.includes(config.program) ? config.program : programs[0],
+    Object.fromEntries(programs.map(key => [key, guidedNames[key] + (key === config.program ? " · active" : "")])));
+  const body = add(panel, "div");
+  function show() {
+    body.replaceChildren();
+    const key = program.value;
+    const active = key === config.program;
+    const draft = programPreference(config, key);
+    const previous = draft.overrides[id] ?? draft.method;
+    add(body, "p", "Effective · " + methodNames[previous] +
+      (draft.overrides[id] ? " · explicit override" : " · inherited from program"));
+    if (athlete.workoutId || athlete.preview || athlete.pending) {
+      add(body, "small", "Finish your session or clear the preview on Today before editing progression.");
+      return;
+    }
+    const choice = field(body, "Progression for " + names[id], draft.overrides[id] ?? "", {
+      "": "Inherit · " + methodNames[draft.method], ...methodNames,
+    });
+    const unit = config.unit ?? "lb";
+    const accepted = athlete.lanes[laneId(config, id, "rpe")]?.data.exercises
+      .find(e => e.exerciseId === id)?.estimatedOneRepMax;
+    // An accepted lane may be shared by several programs. Saving an
+    // override must not replace a program’s original seed with that lane.
+    const initial = draft.estimates[id] ?? (accepted && convert(accepted, "lb", 4));
+    const max = field(body, names[id] + " starting max (" + unit + ")", 0);
+    max.value = initial == null ? "" : convert({ amount: initial, unit: "lb" }, unit, 4);
+    max.disabled = !!accepted;
+    const displayed = max.value;
+    add(body, "small", accepted ? "Your accepted estimated max takes priority over the starting max." :
+      "Required for RPE only. Save a max while inheriting to enable a future RPE program default.");
+    const feedback = add(body, "div");
+    button(body, "Save progression", () => {
+      const effective = choice.value || draft.method;
+      if (max.value || effective === "rpe" || max.validity.badInput) {
+        const boundary = [10, 1500].find(n => convert({ amount: n, unit: "lb" }, unit, 4) === +max.value);
+        const estimate = max.value === displayed ? initial : boundary ?? convert({ amount: max.value, unit }, "lb", 4);
+        if (!Number.isFinite(estimate) || estimate < 10 || estimate > 1500 || +estimate.toFixed(4) !== estimate) {
+          const bounds = [10, 1500].map(amount => convert({ amount, unit: "lb" }, unit, 4));
+          add(feedback, "p", "Enter a starting max between " + bounds.join(" and ") + " " + unit +
+            " with up to four decimal places.", "action-status").role = "alert";
+          return;
+        }
+        draft.estimates[id] = estimate;
+      } else delete draft.estimates[id];
+      if (choice.value) draft.overrides[id] = choice.value;
+      else delete draft.overrides[id];
+      const changed = active && (previous !== effective ||
+        (effective === "rpe" && draft.estimates[id] !== programPreference(config, key).estimates[id]));
+      if (changed && !confirm("Restart " + guidedNames[key] +
+          " at session 1 with a new volume window? History and accepted loads stay intact.")) return;
+      const { estimate, method, progressions, ...base } = config;
+      athlete.config = { ...base, ...policyConfig(config, key, draft, config.program) };
+      if (changed) restart();
+      return save();
+    });
+  }
+  program.onchange = show;
+  show();
 }

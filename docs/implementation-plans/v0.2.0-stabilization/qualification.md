@@ -8,7 +8,7 @@ phone, live deployment or signed v0.2.0 release is certified by this review.
 
 ## What can still interrupt a training week
 
-- **Confirmed in scope** — the matrix gives local evidence for all 46
+- **Historical W15 coverage** — local checks exercised the original 46
   mechanisms. Three needed W15 fixes (DF09, DF15, DF30). No outstanding
   reproducible journal-loss case was found in the exercised paths.
 - **Partial from a user's perspective** — DF04 permits additions in a guided
@@ -22,14 +22,16 @@ phone, live deployment or signed v0.2.0 release is certified by this review.
 - **Recovery boundary** — losing the profile also loses local undo. A backup
   kept elsewhere is the only independent recovery path tested. Changes since
   export could be lost. Do a recovery drill before relying on this workflow.
-- **Deferred** — calendar scheduling, richer charts and cross-device merging
+- **Deferred** — calendar scheduling and cross-device merging
   did not block the single-device journeys. These are separate requests if
   pursued. See the field gate for users whose requirements differ.
 
 ## Traceability matrix
 
-Read against [both frozen rounds and W01–W14](dogfooding.md#immutable-intake).
-The four sections partition the 46 IDs. Each row tests the original concern
+Read against [all three frozen rounds](dogfooding.md#immutable-intake).
+The four original sections cover DF01–DF46. Round three revisits six
+decisions and adds DF47–DF51. Original evidence remains dated to W15.
+Each original row compares the concern
 against the mechanism, the choice visible to the user, a regression and a
 limit. “Resolved” means supported in the packaged app within that limit.
 Clarity is a review of the interaction and wording. Whether a new lifter
@@ -42,6 +44,21 @@ with the `.spec.mjs` suffix omitted.
 - [Completion, history, storage and developer tools](qualification-integrity.md)
 - [Prescription, authoring and inspection](#prescription-authoring-and-inspection)
 
+### Third round · integrated acceptance
+
+The [implementation register](dogfooding.md#w17--progression-policy-configuration-and-exercise-specific-overrides)
+records the gaps in earlier checks. These rows extend W15. Local resolution
+requires the packaged app. Real-device behavior and unaided interpretation
+remain part of the field gate.
+
+| ID | Decision and prior scope | Implementation and packaged evidence | Residual limit |
+| --- | --- | --- | --- |
+| DF47 | W17 · clarified DF01/DF40, extended DF37 | `athlete` verifies creation, effective overrides, program changes, offline reset and engine requests. `authored` checks inheritance, duplication and compatible pins. `athlete-storage` rejects inconsistent maps. | Existing explicit choices stay explicit. Built-in rotation rules remain preset. Review the example chest estimate before training. |
+| DF48 | W18 · completed DF17 visual reset | `mobile-workout` compares border, background, animation and shadow on the original panel after three pulses. Checks receipt, visibility, restart and reduced motion. | Delivery while suspended still depends on the OS. |
+| DF49 | W19 · completed DF15 integration | `mobile-workout` checks two rapid successes, hidden notice, stable button bounds and remaining count. `active-journey` checks transition, hit areas and correction. | Confirmation space remains until redraw to avoid moving controls. Test screen reader announcements on hardware. |
+| DF50 | W20 · reopened DF35 | `progress` checks four dated sessions offline, painted dimensions, duration and muscle series, records, repeated loads, old history and program filters. `history` checks corrections, adherence and units. | New load highs refer to the displayed sample. Muscle weeks with incomplete coverage are omitted. |
+| DF51 | W21 · clarified DF25 and DF37 | `training` checks guided switching, built-in selection, saved programs and Templates together. `authored` verifies pinned revisions and independent visits. | Restored programs come from the athlete backup. No standalone program import. |
+
 ### Prescription, authoring and inspection
 
 | ID | Acceptance and decision | Implementation and user explanation | Packaged regression | Residual limit |
@@ -51,10 +68,16 @@ with the `.spec.mjs` suffix omitted.
 | DF21 | Resolved where evidence permits. Never inherit a displaced lift’s prescription. | W04 `targets.js`, `training.js`. Compose one independent slot through `composeSession`. Explain unavailable targets, offer starter targets or Apply suggested targets. | `customization` timed preview, `training` partial swap, `authored` tracker v1 and `tests/browser_targets.mjs` check independent metrics, overrides, remaining time and no false program credit. | Compatible history needed for load or assistance. Distance stays manual. The host estimates reserved minutes. |
 | DF32 | Resolved. Append inside a populated template, retain existing targets and isolate started copies. | W12 `4b9689b`, `templates.js` uses the shared Add exercise picker, cancel and revisioned saves. | `templates` “template pickers cancel, append and swap” and `authored` “repeating a mixed template” check active copies and later use. | A swap retains targets for review. Saved programs require explicit revision adoption. |
 | DF34 | Resolved. Inspect the next real role and conditional successors without moving the schedule. | W13 `18b0de0`, `athlete.js`, `rotations.js`. Training → Upcoming distinguishes saved, pending and projected work. Resolve on a copied cursor. | `mobile-workout` “Training projects guided turns”, `training` library switching and `authored` tracker v1 check holds, role order, offline inspection and unchanged journal. | Up to six guided turns or four rotation visits. No promised date, readiness or future increase. |
-| DF35 | Resolved. Show trends from reconciled actuals with units and readable values. | W13 `progress.js`, `plateaus.js`. Labeled bars, plan markers, range controls and engine muscle credits distinguish work from adherence. | `history` older manual edit replaces 150 lb with 100, leaves later 125, changes range and kg view. `equipment` checks secondary credits. `training` checks plateau evidence. | Exercise trends use up to 12 first qualifying sets per measure. Heaviest set is separate. Missing data is absent. |
+| DF35 | Resolved locally after W20/DF50 added visible plots. Show trends from reconciled actuals with units and readable values. | W13/W20 `progress.js`, `plateaus.js`. Weekly columns, labeled bars, plan markers, range controls and engine muscle credits distinguish work from adherence. | `history` older manual edit replaces 150 lb with 100, leaves later 125, changes range and kg view. `equipment` checks secondary credits. `training` checks plateau evidence. | Exercise trends use up to 12 first qualifying sets per measure. Heaviest set is separate. Missing data is absent. |
 | DF37 | Resolved. Follow multiple templates with stable revisions and independent adaptive positions. | W12 `program-editor.js`, `authored.js`, `rotations.js`. Save ordered pins, choose fixed or adaptive where supported, explicitly complete a visit or keep it extra. | `authored` tracker v1, mixed template, loaded adaptive, deletion, tampered pins and restored rotation tests check actual proposals, cursor, lane isolation and replay. | 16 positions, 12 rounds. Changing the definition starts a new run. Timed or varied work can remain fixed. |
 
 ## Integrated evidence
+
+The [round-three release rehearsal](dogfooding.md#round-three-qualification)
+on 30 December 2026 exercised DF47–DF51 with all prior journeys on the
+supplied 0.1.0 engine archive. All four projects passed the new checks.
+The full result was 633 passes, three expected skips and no failures.
+Repeat with the actual v0.2.0 release archive before sign-off.
 
 The runners install four local archives into an isolated consumer, bundle the
 site and serve verified bytes under `/engine/`. These journeys use the training
@@ -147,6 +170,15 @@ athletes for destructive drills. Never share an unredacted export.
    current athlete, next role and targets against the later copy. Reopen
    offline and complete the next session. Test fresh-profile recovery too.
 
+**Required round-three trial.** Have the tester find Programs, explain
+which schedule Today follows, and locate a saved rotation and its template
+(DF51). Save and remove an override without changing another program
+(DF47). Watch rest through the last pulse and a foreground return (DF48).
+Log two sets, then change exercises after the notice disappears (DF49).
+Find at least two plots unprompted, interpret their units and dates and
+confirm a correction on the selected exercise (DF50). Record any coaching
+needed. Repeat all five on the final release archive and deployed site.
+
 After each session record build, scenario, expected and observed next role
 and load, actual sets, timer discrepancy, workaround and reproducible steps.
 Stop on lost or duplicated work, leakage, wrong advancement, silent failure
@@ -154,6 +186,6 @@ or an unrecoverable backup. Preserve the affected profile, avoid further
 writes, and reproduce on a copy. Reopen the relevant ID and rerun its journey
 after a fix. Require zero unexplained discrepancies, independent recovery on
 both platforms and ordinary sessions without an external workaround before
-retiring the parallel log. Calendar planning, cross-device merge and richer
-chart choices are separate enhancements. Anyone needing automatic sync or
+retiring the parallel log. Calendar planning and cross-device merge remain separate
+enhancements. Anyone needing automatic sync or
 guaranteed closed-app alerts still needs another solution.

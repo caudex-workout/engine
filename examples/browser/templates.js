@@ -294,7 +294,7 @@ function editExercise(panel, ui, athlete, template, exercise, index) {
 
 export function templates(parent, ui, athlete, start) {
   const { add, row, field, button, save } = ui;
-  add(parent, "p", "Start a template here for an independent workout, or build a rotation in Program. " +
+  add(parent, "p", "Start a template here for an independent workout, or build a rotation in Programs. " +
     "Edits affect future template starts. Saved programs and started workouts keep their copies.");
   const controls = row(parent);
   const name = field(controls, "New template name", "");
