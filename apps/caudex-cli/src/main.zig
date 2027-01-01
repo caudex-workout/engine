@@ -1231,6 +1231,25 @@ fn showWorkout(
     }
 }
 
+fn historySets(arena: std.mem.Allocator, sets: []const tracking.TrackedSet) ![]const output.HistorySet {
+    const result = try arena.alloc(output.HistorySet, sets.len);
+    for (sets, result) |set, *item| {
+        const metrics = try arena.alloc(caudex.canonical.Metric, set.actual_metrics.len);
+        for (set.actual_metrics, metrics) |metric, *actual| {
+            var buffer: [32]u8 = undefined;
+            actual.* = .{
+                .code = metric.code.bytes,
+                .value = .{
+                    .amount = try arena.dupe(u8, try metric.value.value.format(&buffer)),
+                    .unit = metric.value.unit.code(),
+                },
+            };
+        }
+        item.* = .{ .setId = set.id.bytes, .status = @tagName(set.status), .actualMetrics = metrics };
+    }
+    return result;
+}
+
 fn writeWorkoutState(
     allocator: std.mem.Allocator,
     stdout: *std.Io.Writer,
@@ -1240,6 +1259,7 @@ fn writeWorkoutState(
     disposition: ?[]const u8,
     workout: tracking.Workout,
 ) !void {
+    const detailed = settings.format == .json and !settings.quiet and std.mem.eql(u8, document_kind, "caudex.history.show");
     const exercises = try allocator.alloc(
         output.WorkoutExerciseInfo,
         workout.exercises.len,
@@ -1249,6 +1269,7 @@ fn writeWorkoutState(
             .membershipId = exercise.id.bytes,
             .exerciseId = exercise.exercise_id.bytes,
             .setCount = exercise.sets.len,
+            .sets = if (detailed) try historySets(allocator, exercise.sets) else null,
         };
     }
     try output.writeWorkout(stdout, settings, .{

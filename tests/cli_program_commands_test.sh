@@ -52,3 +52,36 @@ test_diagnostics_assert_contains "paused lifecycle" '"lifecycle":"paused"' "$tes
 test_diagnostics_run_capture "end instance" "$cli" --format json program end rotation --instance run-42 --revision 1 --cursor 1
 test_diagnostics_assert_status "end instance" 0 "$test_diagnostics_last_status"
 test_diagnostics_assert_contains "ended lifecycle" '"lifecycle":"ended"' "$test_diagnostics_last_stdout"
+
+for completion in completed substituted_completed skipped partial abandoned unrelated; do
+  test_diagnostics_run_capture "preview $completion" env CAUDEX_DATABASE="$database" \
+    "$cli" --format json program advance rotation --completion "$completion"
+  test_diagnostics_assert_status "preview $completion" 0 "$test_diagnostics_last_status"
+  node -e '
+    const assert = require("node:assert/strict");
+    const preview = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    const [kind, reason] = {
+      completed: ["advancement_proposed", "session_completed"],
+      substituted_completed: ["advancement_proposed", "session_completed"],
+      skipped: ["advancement_proposed", "explicit_skip"],
+      partial: ["host_policy_required", "ambiguous_completion"],
+      abandoned: ["host_policy_required", "ambiguous_completion"],
+      unrelated: ["no_change", "unrelated_workout"],
+    }[process.argv[1]];
+    assert.equal(preview.schemaVersion, 1);
+    assert.equal(preview.kind, "caudex.program." + kind);
+    assert.equal(preview.data.explanationCode, "program.transition." + reason);
+    assert.equal(preview.data.expectedRevision, 0);
+    assert.ok(preview.data.instanceId && preview.data.occurrenceId);
+    if (kind === "advancement_proposed") assert.equal(preview.data.nextState.revision, 1);
+    else assert.ok(!("nextState" in preview.data));
+  ' "$completion" <<<"$test_diagnostics_last_stdout"
+  test_diagnostics_assert_equal "preview $completion stderr" "" "$test_diagnostics_last_stderr"
+done
+test_diagnostics_assert_not_exists "preview database side effect" "$database"
+test_diagnostics_assert_equal "partial text" \
+  "No automatic advancement: host policy required (program.transition.ambiguous_completion)." \
+  "$("$cli" program advance rotation --completion partial)"
+test_diagnostics_assert_equal "unrelated text" \
+  "No advancement proposed (program.transition.unrelated_workout)." \
+  "$("$cli" program advance rotation --completion unrelated)"

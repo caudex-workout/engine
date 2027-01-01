@@ -167,12 +167,39 @@ fn writeIntent(settings: output.Settings, writer: *std.Io.Writer, planned: plann
 
 fn writeProposal(settings: output.Settings, writer: *std.Io.Writer, instance: planning.ProgramInstance, proposal: planning.ProgramStateProposal) !void {
     if (settings.quiet) return;
+    if (settings.format == .json) {
+        const kind: []const u8 = switch (proposal.outcome) {
+            .advance => "caudex.program.advancement_proposed",
+            .require_host_policy => "caudex.program.host_policy_required",
+            .no_change => "caudex.program.no_change",
+        };
+        const next_state = switch (proposal.outcome) {
+            .advance => |next| .{
+                .revision = next.revision,
+                .blockIndex = next.block_index,
+                .microcycleIndex = next.microcycle_index,
+                .sessionCursor = next.session_cursor,
+                .completedOccurrences = next.completed_occurrences,
+                .blockCompletedOccurrences = next.block_completed_occurrences,
+                .complete = next.complete,
+            },
+            .require_host_policy, .no_change => null,
+        };
+        try std.json.Stringify.value(.{
+            .schemaVersion = 1,
+            .kind = kind,
+            .data = .{
+                .instanceId = instance.id,
+                .expectedRevision = proposal.expected_revision,
+                .occurrenceId = proposal.occurrence_id,
+                .explanationCode = proposal.explanation_code,
+                .nextState = next_state,
+            },
+        }, .{ .emit_null_optional_fields = false }, writer);
+        return writer.writeByte('\n');
+    }
     switch (proposal.outcome) {
         .advance => |next| {
-            if (settings.format == .json) {
-                try std.json.Stringify.value(.{ .schemaVersion = 1, .kind = "caudex.program.advancement_proposed", .data = .{ .instanceId = instance.id, .expectedRevision = proposal.expected_revision, .occurrenceId = proposal.occurrence_id, .explanationCode = proposal.explanation_code, .nextState = .{ .revision = next.revision, .blockIndex = next.block_index, .microcycleIndex = next.microcycle_index, .sessionCursor = next.session_cursor, .completedOccurrences = next.completed_occurrences, .blockCompletedOccurrences = next.block_completed_occurrences, .complete = next.complete } } }, .{}, writer);
-                return writer.writeByte('\n');
-            }
             try writer.print("Advancement proposed (not persisted)\nOccurrence: {s}\nExpected revision: {d}\nNext revision: {d}\nNext position: block {d}, microcycle {d}, session {d}\nReason: {s}\n", .{ proposal.occurrence_id, proposal.expected_revision, next.revision, next.block_index, next.microcycle_index, next.session_cursor, proposal.explanation_code });
         },
         .require_host_policy => try writer.print("No automatic advancement: host policy required ({s}).\n", .{proposal.explanation_code}),

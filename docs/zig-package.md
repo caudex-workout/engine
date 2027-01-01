@@ -24,69 +24,82 @@ For a third-party application that builds its own client, see the
 [Zig integrator guide](zig-integrator-guide.md). It demonstrates public-module
 imports only and keeps storage, protocol, and presentation code in the host.
 
-## Add a tagged release
+## Build a staged consumer
 
-From a Zig 0.16.0 consumer project, add the release archive:
+No release tag is published. Use Zig 0.16.0 and the system SQLite development
+library. From the checkout, stage the two packages as siblings so the adapter
+can resolve its own `../core` dependency. Keep the consumer outside the checkout.
 
-```bash
-zig fetch --save \
-  https://github.com/caudex-workout/engine/archive/refs/tags/vX.Y.Z.tar.gz
+```sh
+zig build package-zig
+consumer=$(mktemp -d)
+mkdir "$consumer/packages" "$consumer/host"
+cp -R zig-out/zig-packages/core zig-out/zig-packages/sqlite "$consumer/packages/"
+cd "$consumer/host"
+zig init
 ```
 
-`zig fetch --save` records the content hash calculated by Zig. Do not copy a
-hash from an untrusted source or replace it merely because a remote archive
-changed. The first public tag is not currently published. Until it is, validate the
-package locally with `zig build package-zig` and consume the generated
-`zig-out/zig-packages/core` directory only as a staging dependency.
-
-Expose the package module from the consumer's `build.zig`:
+Keep the generated name and fingerprint. Replace the `.dependencies` field
+in `build.zig.zon` with this field.
 
 ```zig
-const caudex_dependency = b.dependency("caudex", .{
-    .target = target,
-    .optimize = optimize,
-});
-
-const executable = b.addExecutable(.{
-    .name = "workout-host",
-    .root_module = b.createModule(.{
-        .root_source_file = b.path("src/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{
-                .name = "caudex",
-                .module = caudex_dependency.module("caudex"),
-            },
-            .{
-                .name = "caudex_persistence",
-                .module = caudex_dependency.module("caudex_persistence"),
-            },
-            .{
-                .name = "caudex_tracking",
-                .module = caudex_dependency.module("caudex_tracking"),
-            },
-            .{
-                .name = "caudex_sqlite",
-                .module = caudex_dependency.module("caudex_sqlite"),
-            },
-        },
-    }),
-});
+.dependencies = .{
+    .core = .{ .path = "../packages/core" },
+    .sqlite = .{ .path = "../packages/sqlite" },
+},
 ```
 
-Application code imports the public modules it needs:
+Replace `build.zig` with the following. The core package exports programming,
+tracking and persistence contracts. Only the separate SQLite package provides
+the adapter. For an engine-only build, omit the SQLite dependency and its
+module import.
 
 ```zig
-const caudex = @import("caudex");
-const caudex_persistence = @import("caudex_persistence");
-const caudex_tracking = @import("caudex_tracking");
-const caudex_sqlite = @import("caudex_sqlite");
+const std = @import("std");
+
+pub fn build(b: *std.Build) void {
+    const options = .{
+        .target = b.standardTargetOptions(.{}),
+        .optimize = b.standardOptimizeOption(.{}),
+    };
+    const core = b.dependency("core", options);
+    const sqlite = b.dependency("sqlite", options);
+    const host = b.addExecutable(.{
+        .name = "workout-host",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/main.zig"),
+            .target = options.target,
+            .optimize = options.optimize,
+            .imports = &.{
+                .{ .name = "caudex", .module = core.module("caudex") },
+                .{ .name = "caudex_persistence", .module = core.module("caudex_persistence") },
+                .{ .name = "caudex_tracking", .module = core.module("caudex_tracking") },
+                .{ .name = "caudex_sqlite", .module = sqlite.module("caudex_sqlite") },
+            },
+        }),
+    });
+    b.installArtifact(host);
+    b.step("run", "Run the host").dependOn(&b.addRunArtifact(host).step);
+}
 ```
 
-The complete [`examples/zig/consumer`](../examples/zig/consumer) package
-registers a host-defined methodology and inspects the persistence contract
-without importing repository-relative source files.
+Replace `src/main.zig` with this adapter smoke test and run `zig build run`.
+The process exits successfully if the opened database matches the adapter.
+
+```zig
+const sqlite = @import("caudex_sqlite");
+
+pub fn main() !void {
+    const database = try sqlite.openInMemory(.{});
+    defer database.close();
+    const metadata = try database.metadata();
+    if (metadata.schema_version != sqlite.schema_version) return error.WrongSchema;
+}
+```
+
+The [monorepo example](../examples/zig/consumer) also registers a host-defined
+methodology. Its development dependency exposes additional modules from the
+checkout. Use the separate package dependencies above for staged consumers.
 
 ## Tracking contract
 
@@ -171,16 +184,8 @@ but must not depend on that test utility.
 
 ## SQLite adapter
 
-`caudex_sqlite` is the optional public SQLite package. Consumers wire it from
-the same dependency:
-
-```zig
-const caudex_sqlite = @import("caudex_sqlite");
-
-const database = try caudex_sqlite.openInMemory(.{});
-defer database.close();
-const metadata = try database.metadata();
-```
+Use the separate `caudex_sqlite` module in the
+[staged consumer](#build-a-staged-consumer).
 
 The package links the platform SQLite library. Its `Adapter` is opaque, and its
 raw handle, prepared statements, SQL, tables, and migration bodies remain
@@ -203,7 +208,6 @@ Zig does not promise source compatibility across minor releases, so a future
 Caudex release may move to a newer Zig minor version. Such a change is recorded
 in the changelog and never made in a patch release.
 
-CI builds the checked-in consumer from a fresh temporary package containing
-only `build.zig.zon`'s declared paths. This verifies package completeness,
+CI builds isolated consumers from the staged packages. This verifies package completeness,
 module import wiring, the supported compiler, and custom-methodology use without
 workspace-relative source imports.

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- CLI v1 JSON history detail now includes set IDs, statuses and exact actual
+  metrics under each membership. Program previews return JSON for every
+  completion outcome. Human output and exit codes are unchanged. Check each
+  [batch result](apps/caudex-cli/README.md#shell-scripting-json-and-exit-codes).
+  The [C](examples/c/README.md) and [Zig](docs/zig-package.md) examples now
+  use the staged consumer bundles.
+
 - Use the synchronous npm `meters(value)` helper for distance targets.
   Existing measurement objects remain valid. Browser suggestions now use
   UTF-8 ID order within match groups before the candidate limit. Display

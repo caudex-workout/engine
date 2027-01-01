@@ -79,6 +79,24 @@ pub fn main() !void {
     std.debug.print("{d} {d} {d} {d}\\n", .{ caudex.engine.schema_version, tracking.contract_version, sqlite.schema_version, catalog.schema_version }); }
 `);
   runZigBuild(consumer, ["build"], cache, globalCache);
+  // Exercise the published snippets against the same isolated packages.
+  const guide = await readFile(join(root, "docs/zig-package.md"), "utf8");
+  const integrator = await readFile(join(root, "docs/zig-integrator-guide.md"), "utf8");
+  const snippet = (document, prefix) => {
+    const match = [...document.matchAll(/```zig\n([\s\S]*?)```/g)]
+      .find(([, code]) => code.startsWith(prefix));
+    if (!match) throw new Error("Missing Zig guide example starting with " + prefix);
+    return match[1];
+  };
+  const manifest = await readFile(join(consumer, "build.zig.zon"), "utf8");
+  await writeFile(join(consumer, "build.zig.zon"), manifest.replace(
+    /\.dependencies = \.\{[\s\S]*?\n    \},/, snippet(guide, ".dependencies ="),
+  ));
+  await writeFile(join(consumer, "build.zig"), snippet(guide, "const std ="));
+  for (const main of [snippet(guide, "const sqlite ="), snippet(integrator, "const std =")]) {
+    await writeFile(join(consumer, "src/main.zig"), main);
+    runZigBuild(consumer, ["build", "run"], cache, globalCache);
+  }
   console.log("caudex clean Zig package consumers passed");
 } finally {
   await rm(temporary, { recursive: true, force: true });

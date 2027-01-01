@@ -12,46 +12,12 @@ source package. No public release tag is currently available.
 
 ## Add the public package
 
-When a release tag is deliberately published, fetch the immutable release
-archive and let Zig record the content hash:
-
-```sh
-zig fetch --save \
-  https://github.com/caudex-workout/engine/archive/refs/tags/vX.Y.Z.tar.gz
-```
-
-Until then, maintainers can validate the same consumer path without a public
-release by running `zig build package-zig` in the checkout and using the
-generated package under `zig-out/zig-packages/core` as a local dependency. A
-local path is a staging/test mechanism, not the external installation path.
-
-In `build.zig`, expose only the public modules required by the application:
-
-```zig
-const dependency = b.dependency("caudex", .{
-    .target = target,
-    .optimize = optimize,
-});
-
-const app = b.addExecutable(.{
-    .name = "workout-host",
-    .root_module = b.createModule(.{
-        .root_source_file = b.path("src/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "caudex", .module = dependency.module("caudex") },
-            .{ .name = "caudex_persistence", .module = dependency.module("caudex_persistence") },
-            .{ .name = "caudex_tracking", .module = dependency.module("caudex_tracking") },
-            .{ .name = "caudex_sqlite", .module = dependency.module("caudex_sqlite") },
-        },
-    }),
-});
-```
-
-The SQLite import is optional. An engine-only consumer needs only `caudex`;
-an application with its own persistence can add `caudex_persistence` and
-`caudex_tracking` without linking SQLite.
+Follow [Build a staged consumer](zig-package.md#build-a-staged-consumer)
+to create an isolated project and run the SQLite smoke test. Keep the
+`core` and `sqlite` packages side by side. The build obtains the public modules `caudex`,
+`caudex_persistence` and `caudex_tracking` from `core` and obtains
+`caudex_sqlite` from `sqlite`. An application that manages its own
+persistence can omit the adapter dependency and import.
 
 The corresponding application imports are ordinary public package imports:
 
@@ -73,9 +39,8 @@ const caudex = @import("caudex");
 
 pub fn recommend(request: caudex.engine.RecommendationRequest) !void {
     var output = caudex.engine.Output{};
-    const result = caudex.engine.recommendSession(request, &output) catch |err| {
+    const result = caudex.engine.recommendSession(request, &output) catch {
         // Map execution failures to the host's own runtime error policy.
-        _ = err;
         return error.EngineFailed;
     };
     if (!result.ok) {
@@ -87,8 +52,8 @@ pub fn recommend(request: caudex.engine.RecommendationRequest) !void {
 }
 ```
 
-The following is a complete minimal recommendation using the first-party
-double-progression implementation. `exercises` may contain as many as
+In the staged project, replace `src/main.zig` with this complete first-party
+double-progression example and run `zig build run`. `exercises` may contain as many as
 `caudex.engine.max_recommended_exercises` entries; all result storage remains
 caller-owned and statically bounded:
 
@@ -203,10 +168,8 @@ integrator.
 
 ## Verify a clean consumer
 
-The repository's third-party-style consumer under
-[`examples/zig/consumer`](../examples/zig/consumer) imports only the four
-public modules shown above, registers a host-defined methodology, and exercises
-the optional SQLite adapter. Run its clean package verification with:
+From the repository root, verify the staged guides and the separate
+catalog and host-defined policy consumer.
 
 ```sh
 zig build test-zig-package

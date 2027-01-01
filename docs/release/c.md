@@ -56,20 +56,9 @@ only the current host's static and shared C link tests:
 zig build test-c-release
 ```
 
-The host bundle is the convenient path for an ordinary C developer testing a
-local checkout:
-
-```bash
-zig build package-c
-cc -std=c11 \
-  -Izig-out/c-release-host/aarch64-macos/include \
-  examples/c/conformance.c \
-  zig-out/c-release-host/aarch64-macos/lib/libcaudex.a \
-  -o /tmp/caudex-c-conformance
-/tmp/caudex-c-conformance
-```
-
-Replace `aarch64-macos` with the host target. The static archive is linkable
+Follow the [isolated C example](../../examples/c/README.md) to compile
+against `zig-out/c-release-host/<target>` and run the bundled request.
+The static archive is linkable
 with the platform C compiler. Unix static archives are built as position-
 independent code so ordinary Linux compiler defaults can link them into PIE
 executables. Shared consumers must arrange an rpath or the platform loader

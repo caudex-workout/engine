@@ -1,6 +1,6 @@
 # Caudex architectural remediation plan
 
-1 January 2027 · Planning baseline `4499c78` · S1–S3 and B1–B3 complete · B4 ready
+1 January 2027 · Planning baseline `4499c78` · S1–S3 and B1–B4 complete · P-A ready
 
 This is the implementation reference for the three responsibility audits.
 Use the package dependencies and dispositions here when their recommendations
@@ -446,6 +446,43 @@ Log, restart, read and correct a repeated exercise. Parse JSON for completed,
 skipped, partial and unrelated results and a mixed-success batch. Preserve
 existing text and exit contracts. No TUI scraping or private table access.
 
+**Implementation on baseline `d160f78` (1 January 2027).** Reproduced
+missing sets on fresh-process history detail and prose for partial and
+unrelated JSON previews. The CLI now projects ordered set IDs, status and
+actual metrics with exact amount strings and units from each tracked
+membership in `caudex.history.show`. The additive v1 field is `sets`.
+Use membership and set IDs for correction, even when exercise IDs repeat.
+Summary commands and human output are unchanged. Tracking finish and
+correction still do not publish programming history.
+
+All six completion inputs now produce JSON in JSON mode. Only an advancement
+proposal has `nextState`. The other outcomes report host policy required or
+no change, with the planner's reason. Program previews do not enroll athletes.
+Batch scripts must check every record, count and process exit. A returned
+item error can precede successful replay and aggregate exit 0.
+
+The C guide uses the host bundle and its fixture. Both Zig guides use
+separate staged core and SQLite dependencies. The clean package test now
+builds and runs both guide examples. This resolves C2 automation and the
+readback, entry and guide portions of C5, C8 and C9. No shared operation,
+ABI, storage format, PWA behavior or approved decision changed.
+
+**Verification passed.** Ran
+`zig build -j3 example-c test-zig-package test-cli-history test-cli-programs test-caudex-cli check --summary failures`
+and `zig build -j3 example-c test-c-release package-zig --summary failures`.
+On Apple silicon macOS, compiled the standalone C example with the staged
+archive and ran the bundled request. Its fingerprint matched conformance.
+Ran both printed Zig examples in a fresh Zig 0.16.0 project. SQLite opened
+and the recommendation returned eight reps at 45.0 lb. Ran the first workout,
+correction, summary and batch examples in a temporary CLI database. Focused
+CLI tests also verified a skipped set with empty actuals and an unchanged
+sibling membership after correction. Packed browser examples passed in
+`check`. The desktop Playwright run remains the B3 baseline.
+
+P-A is next in plan order. P-C and V1 are also ready. P-B needs P-A,
+P-D needs P-C and L9 still needs Q1. Nine packages remain through Q1,
+followed by nine roadmap packages.
+
 ## Phase 3 — Establish compatible planning inputs
 
 ### P-A · Planner identity and parity baseline · Z1–Z2, C4, R2
@@ -712,14 +749,14 @@ Package references give the implementation and verification criteria.
 | C1 · Dropped collections | S1 implemented | Schema 7 preserves all three collections. |
 | C1 · Directional capacity | S3 implemented for limits and refusal. Study L8 for larger transfers. | Buffer retry cannot raise the hard cap. Reject chunked replace because it can erase earlier chunks. |
 | C2 · CLI retries | S2 implemented | Replay uses supplied intent and the original result. |
-| C2 · Automation | Before B4 for JSON and explicit batch semantics. Keep aggregate exit behavior. | Scripts need parseable results. Silently changing exit policy breaks existing automation. |
+| C2 · Automation | B4 JSON and batch semantics implemented. Keep aggregate exit behavior. | Scripts need parseable results. Silently changing exit policy breaks existing automation. |
 | C3 · Consumed evidence | Before V2–V4 | Correct raw calls alone cannot prevent duplicate advancement. Keep existing method rules. |
 | C4 · Planning and context | Before P-A through P-C. Later L1 for structural convergence. | Name similarity cannot establish replay equivalence. |
-| C5 · Restore, history and recovery | Before V1, P-B, V4, B4 | Tracking, reporting and programming have different scopes. Reject implicit publication on CLI finish. |
+| C5 · Restore, history and recovery | B4 readback implemented. Before V1, P-B, V4 | Tracking, reporting and programming have different scopes. Reject implicit publication on CLI finish. |
 | C6 · Registry, schemas and types | B1 implemented | A clean client needs an executable, offline-decodable contract. |
 | C7 · Errors and representation | B2 diagnostics and ranges implemented. Before V2 for conversion. | A generic recommendation error violates other result types. Shape checks cannot decide evidence validity. |
-| C8 · Existing decisions and entry points | B1 guidance, B2 diagnostics and B3 parity implemented. Before B4, P-D, V2–V3. Later L3–L4. Study L5. | Reach existing facts first. Keep aliases, bounded preview and compact ABI. Reject a symbol per method, mutable athlete runtime and chart framework. |
-| C9 · Packaging guidance | B1 offline bundles implemented. Before B4 and Q1 | Broken instructions undermine otherwise usable staged artifacts. |
+| C8 · Existing decisions and entry points | B1 guidance, B2 diagnostics, B3 parity and B4 CLI entry implemented. Before P-D, V2–V3. Later L3–L4. Study L5. | Reach existing facts first. Keep aliases, bounded preview and compact ABI. Reject a symbol per method, mutable athlete runtime and chart framework. |
+| C9 · Packaging guidance | B1 offline bundles and B4 guides implemented. Before Q1 | Broken instructions undermine otherwise usable staged artifacts. |
 | C9 · Wider distribution | Study L9 for mobile qualification. Reject new SDKs, MCP service and full programming CLI in this remediation. | Host Swift and Python probes and mobile compilation establish neither device support nor demand for maintained distributions. |
 
 ## Final scope check

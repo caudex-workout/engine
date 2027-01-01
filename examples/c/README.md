@@ -1,7 +1,6 @@
 # C conformance example
 
-This is a repository validation example and documents the public v0.1.0 C
-bundle. The consumer bundle contains `caudex.h`, a static or shared library,
+This example uses the locally staged C bundle. The consumer bundle contains `caudex.h`, a static or shared library,
 checksums, and build metadata.
 
 `conformance.c` is a dependency-free C11 consumer of `caudex.h`. It:
@@ -22,18 +21,25 @@ Run it from the repository root:
 zig build example-c
 ```
 
-To exercise the same consumer path from a local staged bundle, build the host
-artifacts and compile with an ordinary C compiler:
+For an isolated consumer on Apple silicon macOS, start in the repository
+root. The host-only build stages a matching bundle, including the request
+fixture. Copy the bundle and C source together into a new directory.
 
 ```bash
-zig build package-c
-cc -std=c11 \
-  -Izig-out/c-release-host/aarch64-macos/include \
-  examples/c/conformance.c \
-  zig-out/c-release-host/aarch64-macos/lib/libcaudex.a \
-  -o /tmp/caudex-c-conformance
-/tmp/caudex-c-conformance
+zig build test-c-release
+consumer=$(mktemp -d)
+cp -R zig-out/c-release-host/aarch64-macos "$consumer/caudex"
+cp examples/c/conformance.c "$consumer/"
+(
+  cd "$consumer" || exit 1
+  cc -std=c11 -Icaudex/include conformance.c caudex/lib/libcaudex.a -lm -o conformance
+  ./conformance caudex/fixtures/operations/recommendation-v1.json
+)
 ```
+
+On a supported Linux host, substitute `x86_64-linux-gnu` or
+`aarch64-linux-gnu` for `aarch64-macos`. Keep `-lm` after the archive.
+See [native releases](../../docs/release/c.md) for the full target matrix.
 
 The static archive includes the compiler runtime needed by the public C
 interface. For a shared build, link `libcaudex.dylib` with an rpath such as

@@ -69,3 +69,54 @@ test_diagnostics_assert_status "correct history set" 0 "$test_diagnostics_last_s
 corrected=$test_diagnostics_last_stdout
 test_diagnostics_assert_contains "correction event kind" '"kind":"caudex.history.set_corrected"' "$corrected"
 test_diagnostics_assert_contains "correction revision" '"revision":6' "$corrected"
+
+# Each invocation reopens the database. Two memberships share one catalog ID.
+run_cli() { "$cli" "${common[@]}" "$@"; }
+run_cli workout start --workout repeated --command-id start-repeat \
+  --started-at 2026-07-27T12:00:00Z --occurred-at 2026-07-27T12:00:00Z >/dev/null
+for i in 1 2; do
+  run_cli workout add-exercise bench-press --workout repeated --membership-id "press-$i" \
+    --command-id "add-$i" --occurred-at "2026-07-27T12:0${i}:00Z" >/dev/null
+  run_cli set log --workout repeated --exercise "press-$i" --set "work-$i" \
+    --command-id "perform-$i" --occurred-at "2026-07-27T12:0${i}:30Z" 70.50kg 8r @2rir >/dev/null
+done
+run_cli set log --workout repeated --exercise press-1 --set extra \
+  --command-id extra-log --occurred-at 2026-07-27T12:02:40Z 5r >/dev/null
+run_cli set reopen --workout repeated --exercise press-1 --set extra \
+  --command-id extra-reopen --occurred-at 2026-07-27T12:02:45Z >/dev/null
+run_cli set skip --workout repeated --exercise press-1 --set extra \
+  --command-id extra-skip --occurred-at 2026-07-27T12:02:50Z >/dev/null
+run_cli workout finish --workout repeated --command-id finish-repeat --occurred-at 2026-07-27T12:03:00Z >/dev/null
+read_detail() {
+  run_cli history show repeated | node -e '
+    const assert = require("node:assert/strict");
+    const result = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(result.schemaVersion, 1);
+    assert.equal(result.kind, "caudex.history.show");
+    const { exercises } = result.data;
+    assert.equal(exercises.length, 2);
+    for (const [index, member] of exercises.entries()) {
+      assert.equal(member.exerciseId, "bench-press");
+      assert.equal(member.membershipId, "press-" + (index + 1));
+      assert.equal(member.setCount, index ? 1 : 2);
+      assert.equal(member.sets.length, member.setCount);
+      if (!index) assert.deepEqual(member.sets[1], {
+        setId: "extra", status: "skipped", actualMetrics: [],
+      });
+      const [set] = member.sets;
+      assert.equal(set.setId, "work-" + (index + 1));
+      assert.equal(set.status, "completed");
+      assert.deepEqual(Object.fromEntries(set.actualMetrics.map(m => [m.code, m.value])), {
+        load: { amount: "70.50", unit: "kg" },
+        repetitions: { amount: index ? process.argv[1] : "8", unit: "count" },
+        rir: { amount: "2", unit: "rir" },
+      });
+    }
+    console.log(exercises[1].membershipId, exercises[1].sets[0].setId);
+  ' "$1"
+}
+ids=$(read_detail 8)
+read -r membership set_id <<<"$ids"
+run_cli history correct-set --yes --workout repeated --exercise "$membership" --set "$set_id" \
+  --command-id correct-repeat --occurred-at 2026-07-27T12:04:00Z 70.50kg 9r @2rir >/dev/null
+read_detail 9 >/dev/null

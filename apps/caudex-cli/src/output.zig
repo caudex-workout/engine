@@ -55,6 +55,13 @@ pub const WorkoutExerciseInfo = struct {
     membershipId: []const u8,
     exerciseId: []const u8,
     setCount: usize,
+    sets: ?[]const HistorySet = null,
+};
+
+pub const HistorySet = struct {
+    setId: []const u8,
+    status: []const u8,
+    actualMetrics: []const @import("caudex").canonical.Metric,
 };
 
 pub const ExerciseInfo = struct {

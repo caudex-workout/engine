@@ -96,6 +96,10 @@ caudex --database caudex.sqlite --format json \
 
 ## Program planning snapshots
 
+All line-client program commands are previews. They reconstruct the supplied
+snapshot on each invocation. Starting, pausing or ending a program creates
+no durable enrollment. A later `status` does not remember a previous pause.
+
 The `program` noun demonstrates the public deterministic planner without
 turning the workout database into hidden engine state. It can list and inspect
 the four structural presets, create an initial instance/state snapshot, resolve
@@ -111,8 +115,14 @@ caudex --format json program advance rotation --instance program-42 \
   --revision 0 --block 0 --microcycle 0 --cursor 0 --completed 0
 ```
 
-`advance` prints a proposal; it does not persist or silently accept it. To
-continue, pass the proposal's `nextState` fields to `status`, `next`, or a later
+With `--format json`, inspect the v1 result kind even on exit 0.
+`--completion completed`, `substituted_completed` and `skipped` yield
+`caudex.program.advancement_proposed`. Partial or abandoned visits yield
+`caudex.program.host_policy_required`. An unrelated workout yields
+`caudex.program.no_change`. Each includes `data.explanationCode`,
+`instanceId`, `occurrenceId` and `expectedRevision`. Only an advancement
+includes `nextState`. If the host accepts it, pass the proposal's
+`nextState` fields to `status`, `next`, or a later
 `advance` call. Fixed-weekday plans require the host's explicit civil-date
 interpretation:
 
@@ -180,14 +190,30 @@ Changed input under the same ID conflicts (exit 6). Logs made before this
 upgrade lack a recoverable snapshot. Inspect the workout before retrying those
 operations or correcting an open set left by an earlier failed log.
 
-Completed workout history is available from a fresh client process:
+A fresh client reads completed **tracked workouts** from the same database
+and scope. Finish and correction do not publish or update the separate
+programming history used for recommendations and portable completed rows.
+Hosts publish that projection explicitly with `appendCompletedWorkout`.
+
+`--format json history show WORKOUT` retains the v1 envelope and adds
+`sets` to each `data.exercises[]` entry. Each set has `setId`, `status`
+and `actualMetrics` with `code`, `value.amount` (a decimal string) and
+`value.unit`. Keep the membership ID when the same exercise occurs twice.
+Use the first workout above to inspect and correct one set.
 
 ```sh
-caudex --database caudex.sqlite history list --from 2026-07-01T00:00:00Z
-caudex --database caudex.sqlite history exercise bench-press
-caudex --database caudex.sqlite --format json history last bench-press
-caudex --database caudex.sqlite history correct-set --yes \
-  --workout workout-example --exercise membership-example --set set-example 8r @8rpe
+caudex --database "$db" --format json history show workout-1
+caudex --database "$db" history correct-set --yes \
+  --workout workout-1 --exercise membership-1 --set set-1 \
+  --command-id correction-1 --occurred-at 2026-07-26T12:05:00Z 70kg 9r @2rir
+```
+
+List, exercise and last return summaries.
+
+```sh
+caudex --database "$db" history list --from 2026-07-01T00:00:00Z
+caudex --database "$db" history exercise bench-press
+caudex --database "$db" --format json history last bench-press
 ```
 
 `history correct-set` requires `--yes` outside a TTY. It is revision-checked,
@@ -209,11 +235,6 @@ caudex config set table wide
 Missing preferences use defaults. If the file cannot be read or exceeds 4096
 bytes, both `config show` and `config set` fail and leave it untouched.
 
-For bounded automation, `caudex batch FILE` accepts at most 100 JSON Lines
-records (64 KiB total). Each record has an `args` array containing ordinary CLI
-arguments; each result is emitted as its usual versioned JSON document. Batch
-operations preserve normal command IDs and retry behavior.
-
 `--format human|json` selects human output or a versioned JSON envelope.
 Diagnostics use stderr and the same selected format; requested data remains on
 stdout. `--color auto|always|never` controls human styling, while JSON and
@@ -232,7 +253,7 @@ caudex command-reference
 
 ## Shell scripting, JSON, and exit codes
 
-Use `--format json` for machine consumers. Successful data is written to
+Use `--format json` for machine consumers. For a single command, successful data is written to
 stdout; failures are written to stderr, leaving stdout empty. JSON documents
 have `schemaVersion: 1` and a stable `kind`. `--quiet` suppresses successful
 human and JSON output without changing the operation.
@@ -244,9 +265,21 @@ result=$(caudex --database "$db" --format json \
 printf '%s\n' "$result" | jq -r '.data.workoutId'
 ```
 
-`caudex batch FILE` accepts bounded JSON Lines input. Each line contains an
-`args` array of ordinary CLI arguments, and each result is emitted as a JSON
-document. Batch files are limited to 64 KiB and 100 operations.
+**Batch exception.** `caudex batch FILE` processes up to 100 JSON Lines
+operations (64 KiB total). Supply an `args` array per line, including the
+database and scope for that operation. Use ordinary JSON-producing commands
+without `--quiet`. A command failure returned as `caudex.error` appears on
+stdout in sequence. Processing continues and the batch can exit 0 even when
+an item failed. Malformed input or an execution error can stop processing.
+Earlier successful writes remain committed. Check the exit status, result
+count and every outcome. For example, for two expected history reads:
+
+```sh
+set -euo pipefail
+caudex batch reads.jsonl | jq -es '
+  length == 2 and all(.[]; .schemaVersion == 1 and .kind == "caudex.history.show")
+'
+```
 
 | Exit | Meaning |
 | ---: | --- |
