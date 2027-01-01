@@ -53,7 +53,7 @@ compare-and-set remain explicit host capabilities.
 
 ## Measurement helpers
 
-`lb`, `kg`, `reps`, `rpe`, `rir`, `seconds`, and `minutes` create canonical
+`lb`, `kg`, `reps`, `rpe`, `rir`, `meters`, `seconds`, and `minutes` create canonical
 exact-decimal values or metrics. Strings preserve spelling such as `"185.00"`.
 Numbers are accepted only when their normal JavaScript spelling is a bounded,
 non-exponential decimal. Invalid values throw `CaudexMeasurementError` with the
@@ -61,13 +61,18 @@ machine-readable code `measurement.invalid`.
 
 The double-progression `hypertrophy` preset explicitly chooses 8–12 repetitions,
 three sets, advancement after all three sets reach 12, hold-on-partial,
-regress-on-failure, and nearest-quantum rounding. Its return value is an ordinary
+regress-on-failure, and nearest-quantum rounding. The default increment,
+regression amount and rounding quantum are each five in the initial load unit
+(5 kg or 5 lb). Its return value is an ordinary
 inspectable canonical methodology reference. Use
 `methodologies.doubleProgression({...})` for fully explicit configuration.
 
 ## Runtime and canonical layers
 
-Advanced integrators may call `caudex.runtime.recommend(completeRequest)` and
+For complete requests use the [top-level methods](contracts/operation-index.md).
+For host-assisted start and reload use `caudex.workflows`. The `/runtime`
+subpath provides types only. The initialized instance also retains direct
+aliases on the same runtime. Advanced integrators may call `caudex.runtime.recommend(completeRequest)` and
 `caudex.runtime.evaluate(completeRequest)`. The `runtime` and `canonical`
 subpath exports expose advanced types without making internal files public.
 The v0.1 aliases `recommendSession`, `evaluatePerformance`, `workflows`, and all

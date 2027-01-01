@@ -107,29 +107,43 @@ pub const ProgramPresetDescriptor = struct {
 
 const all_operations = [_]Operation{ .recommend, .evaluate, .validateConfig, .validateState };
 const rpe_operations = [_]Operation{ .recommend, .validateConfig, .validateState };
-const canonical_operations = [_][]const u8{
-    "recommend",
-    "evaluate",
-    "applyTrackingCommand",
-    "applyTrackingBatch",
-    "instantiateRecommendation",
-    "instantiateTemplate",
-    "completeForEvaluation",
-    "listMethodologies",
-    "describeMethodology",
-    "validateMethodologyConfig",
-    "validateMethodologyState",
-    "listCapabilities",
-    "composeSession",
-    "recommendProgram",
-    "evaluateProgram",
-    "validateProgramDefinition",
-    "instantiateProgram",
-    "prepareProgram",
-    "resolvePlannedSession",
-    "proposeProgramAdvancement",
-    "adaptVolume",
-    "reviewPreferences",
+/// Envelope tags in discovery order. The executor switches exhaustively on this type.
+pub const ExecutionOperation = enum {
+    recommend,
+    evaluate,
+    applyTrackingCommand,
+    applyTrackingBatch,
+    instantiateRecommendation,
+    instantiateTemplate,
+    completeForEvaluation,
+    listMethodologies,
+    describeMethodology,
+    validateMethodologyConfig,
+    validateMethodologyState,
+    listCapabilities,
+    composeSession,
+    recommendProgram,
+    evaluateProgram,
+    validateProgramDefinition,
+    instantiateProgram,
+    prepareProgram,
+    resolvePlannedSession,
+    proposeProgramAdvancement,
+    adaptVolume,
+    reviewPreferences,
+    rankExercises,
+    findSubstitutes,
+    calculateVolume,
+    estimateVolume,
+    exportPortable,
+    validatePortableImport,
+};
+
+const canonical_operations = blk: {
+    const fields = std.meta.fields(ExecutionOperation);
+    var names: [fields.len][]const u8 = undefined;
+    for (fields, 0..) |field, i| names[i] = field.name;
+    break :blk names;
 };
 
 const rounding_choices = [_][]const u8{ "nearest", "up", "down" };

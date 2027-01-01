@@ -7,6 +7,11 @@
   "properties": {
     "schemaVersion": { "const": 1 },
     "operation": { "enum": ["recommend", "evaluate", "recommendProgram", "evaluateProgram", "rankExercises", "findSubstitutes", "validateProgramDefinition", "instantiateProgram", "prepareProgram", "resolvePlannedSession", "proposeProgramAdvancement", "composeSession", "calculateVolume", "estimateVolume", "adaptVolume", "reviewPreferences", "applyTrackingCommand", "applyTrackingBatch", "instantiateRecommendation", "instantiateTemplate", "completeForEvaluation", "listMethodologies", "describeMethodology", "validateMethodologyConfig", "validateMethodologyState", "listCapabilities", "exportPortable", "validatePortableImport"] },
+    "diagnostics": {
+      "type": "boolean",
+      "default": false,
+      "description": "Return structured programming rejections for recommend, evaluate, recommendProgram and evaluateProgram."
+    },
     "payload": { "type": "object" }
   },
   "if": { "properties": { "operation": { "const": "composeSession" } } },

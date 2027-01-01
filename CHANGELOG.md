@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+- Use the synchronous npm `meters(value)` helper for distance targets.
+  Existing measurement objects remain valid. Browser suggestions now use
+  UTF-8 ID order within match groups before the candidate limit. Display
+  order, progression rules, wire formats and ABI signatures are unchanged.
+
+- Request structured [programming diagnostics](docs/contracts/operation-index.md#diagnose-a-rejected-request)
+  with the optional v1 envelope flag `diagnostics`. Existing raw calls retain
+  their status behavior. Upgrade npm and WASM together. Direct and persisted
+  recommendations now share Zig validation. Handle composition errors via
+  `invalid.code` and check all numeric inputs and outputs for safe integers.
+  TypeScript narrows adaptive responses by operation.
+
+- Discover all 28 executor operations and use the [offline index](docs/contracts/operation-index.md)
+  with native and npm artifacts. Fix workflow schema references and export
+  tracking and workflow schemas. TypeScript now checks command fields and
+  original prescriptions. Callers using generic records should follow the
+  [migration guide](docs/contracts/tracking-v1.md#typescript-migration).
+  JSON, runtime aliases and ABI signatures are unchanged.
+
+- Publish [portable transfer limits](docs/persistence/portable-data.md#transfer-capacity)
+  in the C header and npm `portableTransferLimits`. Handle new ABI v2 status 8
+  for oversized requests or payloads previously reported as invalid input.
+  Status 6 remains a hard output limit. Only status 7 permits a buffer retry.
+
+- Make CLI `set log` atomic with SQLite `quickLog` and `replayQuickLog`.
+  Retry with the same explicit command ID and arguments to recover the first
+  result, even after later edits. Older receipts retain conflict behavior.
+
+- Fix silent loss of accepted program recommendations, progression states and
+  program states in IndexedDB portable transfers. Schema 7 upgrades existing
+  databases in place. Merge previews now report destination conflicts.
+  [Recover earlier incomplete imports](docs/persistence/portable-data.md#recover-an-incomplete-indexeddb-import)
+  from a retained source.
+
 - Follow one [browser program](examples/browser/README.md#build-your-own-program)
   across Programs, Today and Upcoming. Order reusable workouts and rest days,
   choose linear or double progression and confirm missed visits. Changing

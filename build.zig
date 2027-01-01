@@ -772,6 +772,7 @@ pub fn build(b: *std.Build) void {
         "packages/persistence-indexeddb",
     });
     indexeddb_adapter_test.step.dependOn(&indexeddb_package_build.step);
+    indexeddb_adapter_test.step.dependOn(&npm_package_build.step);
     const indexeddb_clean_smoke = namedSystemCommand(b, "IndexedDB clean-consumer packaging", &.{
         "node",
         "tests/indexeddb_clean_smoke.mjs",
@@ -836,6 +837,7 @@ pub fn build(b: *std.Build) void {
             },
         }),
     });
+    sqlite_tracking_tests.root_module.addIncludePath(b.path("vendor/sqlite"));
     const run_sqlite_tracking_tests = b.addRunArtifact(sqlite_tracking_tests);
     run_sqlite_tracking_tests.setName("SQLite tracking behavior");
     const sqlite_test_step = b.step(

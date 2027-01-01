@@ -490,8 +490,21 @@ pub fn recommendExerciseWithConstraints(
     exercise_id: primitives.Id,
     constraints: RecommendationConstraints,
 ) RecommendationError!Recommendation {
-    const input = try prepare(config, state, history, exercise_id);
-    const prior = try input.evidence(input.state_load);
+    var failure: diagnostics.ProgrammingFailure = .{};
+    return recommendWithDiagnostics(config, state, history, exercise_id, constraints, &failure);
+}
+
+pub fn recommendWithDiagnostics(
+    config: Config,
+    state: ?State,
+    history: training.HistorySnapshot,
+    exercise_id: primitives.Id,
+    constraints: RecommendationConstraints,
+    failure: *diagnostics.ProgrammingFailure,
+) RecommendationError!Recommendation {
+    failure.* = .{};
+    const input = try prepare(config, state, history, exercise_id, failure);
+    const prior = try input.evidenceWithDiagnostics(input.state_load, failure);
     var recommendation = try requested(input, prior);
     switch (recommendation.decision) {
         .initial, .load_advanced, .partial_regressed, .failure_regressed => {
@@ -544,7 +557,7 @@ pub fn recommendExerciseWithEquipment(
     constraint: equipment.Constraint,
 ) !EquippedRecommendation {
     if (constraint.inventory.semantics == .assistance) return error.InvalidInventory;
-    const input = try prepare(config, state, history, exercise_id);
+    const input = try prepare(config, state, history, exercise_id, null);
     // The incoming state may predate the inventory. Completed sets can carry
     // its realized load instead of the original, unattainable state load.
     const prior = if (input.performance != null and input.state_load != null) blk: {
@@ -584,11 +597,22 @@ const Prepared = struct {
     initial_load: primitives.Measurement,
     state_entry: ?*const ExerciseState,
     state_load: ?primitives.Measurement,
-    performance: ?*const training.CompletedExercise,
+    performance: ?history_helpers.ExercisePerformance,
 
     fn evidence(self: Prepared, load: ?primitives.Measurement) RecommendationError!?PriorPerformance {
-        const exercise = self.performance orelse return null;
-        return analyzePerformance(exercise, self.state_entry, load, self.resolved);
+        var failure: diagnostics.ProgrammingFailure = .{};
+        return self.evidenceWithDiagnostics(load, &failure);
+    }
+
+    fn evidenceWithDiagnostics(self: Prepared, load: ?primitives.Measurement, failure: *diagnostics.ProgrammingFailure) RecommendationError!?PriorPerformance {
+        const row = self.performance orelse return null;
+        return analyzePerformance(row.exercise, self.state_entry, load, self.resolved, failure) catch |err| {
+            if (err == error.InvalidHistory or err == error.IncompatibleUnit) {
+                failure.evidence = row;
+                if (failure.rule == null) failure.rule = "double_progression.load_unit";
+            }
+            return err;
+        };
     }
 };
 
@@ -597,6 +621,7 @@ fn prepare(
     state: ?State,
     history: training.HistorySnapshot,
     exercise_id: primitives.Id,
+    failure: ?*diagnostics.ProgrammingFailure,
 ) RecommendationError!Prepared {
     var validation_storage: [64]canonical.ValidationIssue = undefined;
     var validation_issues: diagnostics.IssueWriter = .init(&validation_storage);
@@ -605,7 +630,10 @@ fn prepare(
         validateState(config, value, &validation_issues) catch
             return error.InvalidConfig;
     }
-    if (validation_issues.items().len != 0) return error.InvalidConfig;
+    if (validation_issues.items().len != 0) {
+        if (failure) |out| out.issue = validation_issues.items()[0];
+        return error.InvalidConfig;
+    }
 
     const resolved = resolvedForExercise(config, exercise_id.bytes);
     const initial_load = parseBoundaryMeasurement(resolved.initialLoad) catch
@@ -624,7 +652,7 @@ fn prepare(
         .initial_load = initial_load,
         .state_entry = state_entry,
         .state_load = state_load,
-        .performance = if (performance) |value| value.exercise else null,
+        .performance = performance,
     };
 }
 
@@ -730,6 +758,7 @@ fn analyzePerformance(
     state_entry: ?*const ExerciseState,
     state_load: ?primitives.Measurement,
     resolved: ResolvedConfig,
+    failure: *diagnostics.ProgrammingFailure,
 ) RecommendationError!?PriorPerformance {
     const baseline = state_load orelse parseBoundaryMeasurement(resolved.initialLoad) catch
         return error.InvalidConfig;
@@ -758,8 +787,8 @@ fn analyzePerformance(
             },
             .completed => {},
         }
-        const set_load = try metricMeasurement(set.actual_metrics, "load");
-        const set_repetitions = try metricRepetitions(set.actual_metrics);
+        const set_load = metricMeasurement(set.actual_metrics, "load") catch return failure.incompatible("double_progression.working_load_required");
+        const set_repetitions = metricRepetitions(set.actual_metrics) catch return failure.incompatible("double_progression.working_repetitions");
         if (set_load.unit != baseline.unit) return error.IncompatibleUnit;
         if ((guard.Limits{}).suspect(set_repetitions, set_load.value, baseline.value)) {
             return .{
@@ -775,7 +804,7 @@ fn analyzePerformance(
         if (set_load.unit != load.?.unit or
             !decimalEqual(set_load.value, load.?.value))
         {
-            return error.InvalidHistory;
+            return failure.incompatible("double_progression.working_load_mismatch");
         }
         max_actual_repetitions = @max(max_actual_repetitions, set_repetitions);
         if (inferred_target == null) {
@@ -789,7 +818,7 @@ fn analyzePerformance(
         resolved.advancementCriteria.minimumRepetitions,
     );
 
-    if (target < resolved.repRange.min or target > resolved.repRange.max) return error.InvalidHistory;
+    if (target < resolved.repRange.min or target > resolved.repRange.max) return failure.incompatible("double_progression.target_range");
 
     for (completed_exercise.sets) |set| {
         if (!std.mem.eql(u8, set.kind.bytes, "working") or
@@ -1716,6 +1745,18 @@ test "history alone cannot put a target outside the resolved rep range into stat
         try performance.init(.completed, 45, 8, target, .lb);
         try std.testing.expectError(error.InvalidHistory, recommendExercise(validConfig(&.{}), null, performance.history(), try .parse("squat")));
     }
+}
+
+test "history rejection names the rule and clears borrowed evidence on reuse" {
+    var performance: TestPerformance = undefined;
+    try performance.init(.completed, 45, 8, 13, .lb);
+    var failure: diagnostics.ProgrammingFailure = .{};
+    const id = try primitives.Id.parse("squat");
+    try std.testing.expectError(error.InvalidHistory, recommendWithDiagnostics(validConfig(&.{}), null, performance.history(), id, .{}, &failure));
+    try std.testing.expectEqualStrings("double_progression.target_range", failure.rule.?);
+    try std.testing.expectEqual(0, failure.evidence.?.exercise_index);
+    _ = try recommendWithDiagnostics(validConfig(&.{}), null, .{}, id, .{}, &failure);
+    try std.testing.expect(failure.rule == null and failure.evidence == null);
 }
 
 test "a quantum that blocks a load change preserves both load and repetitions" {

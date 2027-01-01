@@ -1,4 +1,5 @@
 //! Validate canonical references before constructing a shared lifecycle schedule.
+const program_planning = @import("../program_planning.zig");
 const std = @import("std");
 const canonical = @import("../canonical.zig");
 const definition = @import("definition.zig");
@@ -72,7 +73,7 @@ const Context = struct {
             return self.invalid("program.schedule.entries_invalid", "Supply 1 to 366 dates.", path, .{});
         const result = try self.arena.alloc(definition.DatedEntry, entries.len);
         for (entries, result, 0..) |entry, *item, i| {
-            if (!validDate(entry.localDate))
+            if (!program_planning.validDate(entry.localDate))
                 return self.invalid("program.schedule.date_invalid", "Supply a valid YYYY-MM-DD date.", path ++ "/{d}/localDate", .{i});
             for (entries[0..i]) |prior| if (std.mem.eql(u8, entry.localDate, prior.localDate))
                 return self.invalid("program.schedule.date_duplicate", "Use each date once.", path ++ "/{d}/localDate", .{i});
@@ -84,14 +85,6 @@ const Context = struct {
         return .{ .explicit_dates = .{ .entries = result } };
     }
 };
-
-pub fn validDate(date: []const u8) bool {
-    if (date.len != 10 or std.mem.startsWith(u8, date, "0000")) return false;
-    var midnight = "0000-00-00T00:00:00Z".*;
-    @memcpy(midnight[0..10], date);
-    _ = primitives.Timestamp.parse(&midnight) catch return false;
-    return true;
-}
 
 /// The compiler has already bounded and validated the block's role IDs.
 /// Output arrays and diagnostics live in the caller's arena.

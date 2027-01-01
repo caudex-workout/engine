@@ -952,7 +952,22 @@ fn changeSet(
 ) !?errors.Failure {
     var options = try parseSetOptions(args, action);
     const scope = try trackingScope(global);
-    var workout = switch (try use_cases.resolveWorkout(adapter, allocator, scope, if (options.workout_id) |id| try tracking.Id.parse(id) else null)) {
+    const command_id = try tracking.Id.parse(options.command_id orelse
+        try generateId(io, allocator, "command"));
+    const intent: sqlite.QuickLogIntent = .{
+        .scope = scope,
+        .command_id = command_id,
+        .workout_id = options.workout_id,
+        .exercise_id = options.exercise_id,
+        .set_id = options.set_id,
+        .occurred_at = options.occurred_at,
+        .actual_metrics = options.metrics[0..options.metric_count],
+    };
+    if (action == .log) {
+        if (try adapter.replayQuickLog(allocator, intent)) |prior|
+            return writeSetResult(allocator, stdout, settings, action, prior);
+    }
+    const workout = switch (try use_cases.resolveWorkout(adapter, allocator, scope, if (options.workout_id) |id| try tracking.Id.parse(id) else null)) {
         .found => |value| value,
         .not_found => return errors.workoutNotFound(),
         .ambiguous => |values| return errors.ambiguousWorkout(try workoutIds(allocator, values)),
@@ -960,42 +975,22 @@ fn changeSet(
     const membership = resolveMembership(workout, options.exercise_id) orelse
         return errors.membershipNotFound();
     const occurred_at = options.occurred_at orelse try currentTimestamp(io, allocator);
-    var set_id = options.set_id;
-    if (action == .log and (set_id == null or !hasSet(membership.sets, set_id.?))) {
-        const generated = set_id orelse try generateId(io, allocator, "set");
-        const add_result = try adapter.addSet(allocator, .{
-            .metadata = .{ .command_id = try tracking.Id.parse(try generateId(io, allocator, "command")), .occurred_at = try tracking.Timestamp.parse(occurred_at) },
-            .scope = scope,
-            .workout_id = workout.id,
-            .expected_revision = workout.revision,
-            .membership_id = membership.id,
-            .set_id = try tracking.Id.parse(generated),
-            .kind = try tracking.Id.parse("working"),
-            .anchor = .end,
-        });
-        workout = switch (add_result) {
-            .accepted => |accepted| accepted.workout,
-            .rejected => |rejected| return errors.fromTrackingIssue(rejected.issues[0]),
-        };
-        set_id = generated;
-    }
-    const selected_set = set_id orelse inferSet(membership.sets, action) orelse
-        return errors.setNotFound();
-    const command_id = options.command_id orelse try generateId(io, allocator, "command");
+    const selected_set = options.set_id orelse if (action == .log)
+        try generateId(io, allocator, "set")
+    else
+        inferSet(membership.sets, action) orelse return errors.setNotFound();
     const metadata: tracking.CommandMetadata = .{
-        .command_id = try tracking.Id.parse(command_id),
+        .command_id = command_id,
         .occurred_at = try tracking.Timestamp.parse(occurred_at),
     };
     const result = switch (action) {
-        .log => try adapter.logSet(allocator, .{
-            .metadata = metadata,
-            .scope = scope,
+        .log => try adapter.quickLog(allocator, intent, .{
             .workout_id = workout.id,
             .expected_revision = workout.revision,
             .membership_id = membership.id,
             .set_id = try tracking.Id.parse(selected_set),
-            .actual_metrics = options.metrics[0..options.metric_count],
-            .completed_at = metadata.occurred_at,
+            .add_command_id = try tracking.Id.parse(try generateId(io, allocator, "command")),
+            .occurred_at = metadata.occurred_at,
         }),
         .skip => try adapter.skipSet(allocator, .{
             .metadata = metadata,
@@ -1015,6 +1010,16 @@ fn changeSet(
             .set_id = try tracking.Id.parse(selected_set),
         }),
     };
+    return writeSetResult(allocator, stdout, settings, action, result);
+}
+
+fn writeSetResult(
+    allocator: std.mem.Allocator,
+    stdout: *std.Io.Writer,
+    settings: output.Settings,
+    action: SetAction,
+    result: tracking.CommandResult,
+) !?errors.Failure {
     switch (result) {
         .accepted => |accepted| {
             try writeWorkoutState(allocator, stdout, settings, switch (action) {
@@ -1026,11 +1031,6 @@ fn changeSet(
         },
         .rejected => |rejected| return errors.fromTrackingIssue(rejected.issues[0]),
     }
-}
-
-fn hasSet(sets: []const tracking.TrackedSet, id: []const u8) bool {
-    for (sets) |set| if (std.mem.eql(u8, set.id.bytes, id)) return true;
-    return false;
 }
 
 fn resolveMembership(workout: tracking.Workout, reference: ?[]const u8) ?tracking.ExerciseMembership {

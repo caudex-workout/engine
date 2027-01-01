@@ -7,11 +7,11 @@ pointer/capacity, and a pointer to a
 exact-capacity call.
 
 It consumes the same versioned execution envelope and operation discriminators
-as the native C boundary. There is no separate evaluation export.
+as the native C boundary. See the [offline operation index](operation-index.md). There is no separate evaluation export.
 This includes program-definition validation, instantiation, planned-session
 resolution, proposal-only advancement, and `adaptVolume` operations.
 The [preference review](preferences.md) operation is available as
-`caudex.reviewPreferences` and `caudex.runtime.reviewPreferences`.
+`caudex.reviewPreferences`.
 Pass accepted records to selection in `context.preferenceReview`.
 
 The [declarative compiler](declarative-programs.md) uses
@@ -35,17 +35,28 @@ Inspect `result.bounds` for a blocked plan and `result.session.bounds` for warni
 Adaptive `compose` supports [multiple goals](goals.md) with optional
 `goal_intent` on success and a structured `goal_conflict` result.
 
-The npm methods `caudex.adaptVolume` and `caudex.runtime.adaptVolume` take an
-`AdaptiveRequest` and return an `AdaptiveResponse` synchronously. Both use the
+The npm method `caudex.adaptVolume` takes an
+`AdaptiveRequest` and returns an `AdaptiveResponse` synchronously. It uses the
 same [versioned payload](../../schemas/adaptation/v1/adaptation.schema.json)
 as the C dispatcher. Host acceptance is explicit and the caller stores the state.
+
+Raw callers can opt into [programming diagnostics](c-abi-v2.md#execution-and-ownership).
+The initialized npm facade requests them for direct and persistence-backed
+calls. It rejects unsafe integer inputs and outputs with `CaudexRuntimeError`.
+For example, a revision of 9007199254740992 cannot round-trip through this
+binding. Retain exact source data before parsing it into JS numbers. No wider
+numeric encoding is defined in v1.
 
 Request and result bytes are allocated with `caudex_wasm_alloc` and released
 with `caudex_wasm_free`. There is no runtime-owned result or disposal export.
 The npm facade handles this ownership automatically. A single allocation is
 bounded to 4 MiB plus 1 KiB, matching the largest portable payload and its
 execution envelope. Zero-length or larger requests return zero without
-allocating.
+allocating. Check the encoded request length before allocation so a size
+refusal is distinguishable from memory exhaustion. The [C executor limits](c-abi-v2.md#execution-and-ownership)
+apply in linear memory too. Status 8 means the request or compact payload is
+too large, 6 means the result exceeds 1 MiB and only 7 supplies a retry size.
+See [portable transfer capacity](../persistence/portable-data.md#transfer-capacity).
 
 One runtime requires external serialization. Independent runtimes share no
 mutable state. Runtime destruction does not invalidate caller-owned results.

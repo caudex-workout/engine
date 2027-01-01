@@ -2,6 +2,7 @@ import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripTypeScriptTypes } from "node:module";
+import { installOperationBundle } from "../../../../tools/release/operation-bundle.mjs";
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repositoryRoot = resolve(packageRoot, "../../..");
@@ -79,9 +80,7 @@ await writeFile(
   'export * from "../methodologies.js";\n',
 );
 await cp(wasmSource, resolve(packageRoot, "wasm/caudex.wasm"));
-await cp(resolve(repositoryRoot, "schemas"), resolve(packageRoot, "schemas"), {
-  recursive: true,
-});
+await installOperationBundle(packageRoot);
 await cp(resolve(repositoryRoot, "fixtures/requests"), resolve(
   packageRoot,
   "fixtures/requests",

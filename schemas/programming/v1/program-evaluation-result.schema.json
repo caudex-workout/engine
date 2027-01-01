@@ -3,12 +3,15 @@
   "$id": "https://caudex.dev/schemas/programming/v1/program-evaluation-result.schema.json",
   "title": "ProgramEvaluationResultV1",
   "type": "object",
-  "required": ["ok", "progressionStateProposals", "metadata"],
+  "required": ["ok", "metadata"],
+  "if": { "properties": { "ok": { "const": true } } },
+  "then": { "required": ["evaluation", "progressionStateProposals"] },
+  "else": { "required": ["issues"], "properties": { "issues": { "minItems": 1 } } },
   "properties": {
     "ok": { "type": "boolean" }, "evaluation": { "type": "object" },
     "nextProgramState": { "type": "object" },
     "progressionStateProposals": { "type": "array", "items": { "type": "object", "required": ["stateId", "progression", "state"] } },
-    "explanations": { "type": "array" }, "warnings": { "type": "array" }, "issues": { "type": "array" },
+    "explanations": { "type": "array" }, "warnings": { "type": "array" }, "issues": { "type": "array", "items": { "$ref": "../../v0/canonical.schema.json#/$defs/issue" } },
     "metadata": { "type": "object", "required": ["engineVersion", "schemaVersion", "programStrategy", "inputFingerprint", "resultFingerprint"] }
   },
   "additionalProperties": false

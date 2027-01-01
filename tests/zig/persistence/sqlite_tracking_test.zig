@@ -833,6 +833,13 @@ test "paused recommendation survives reopen, edits, replay and portable transfer
         } },
     };
     try expectAccepted(try db.logSet(allocator, log), .applied, id.bytes);
+    // A legacy single-command receipt cannot recover the original CLI selectors.
+    try expectRejected((try db.replayQuickLog(allocator, .{
+        .scope = scope,
+        .command_id = log.metadata.command_id,
+        .set_id = set.bytes,
+        .actual_metrics = log.actual_metrics,
+    })).?, tracking.issue_codes.command_payload_conflict);
     revision.metadata = metadata("stale");
     try expectRejected(try db.reviseSet(allocator, revision), tracking.issue_codes.revision_conflict);
     try expectAccepted(try db.annotate(allocator, .{
@@ -949,4 +956,153 @@ test "start replay leaves paused state intact and command IDs cannot cross recei
     const current = (try db.readWorkout(allocator, .{ .scope = scope, .workout_id = start.workout_id })).found;
     try std.testing.expectEqual(.paused, current.status);
     try std.testing.expectEqual(2, current.revision);
+}
+
+test "quick log rolls back stale, rejected and interrupted attempts before a clean retry" {
+    const c = @cImport({
+        @cInclude("sqlite3.h");
+    });
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const path = try databasePath(temporary, "quick-log.sqlite");
+    defer std.testing.allocator.free(path);
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const client = try sqlite.open(path, .{});
+    defer client.close();
+    const writer = try sqlite.open(path, .{});
+    defer writer.close();
+    try writer.replaceCatalog(allocator, .{
+        .host_scope_key = scope.host_scope_key.bytes,
+        .as_of = start.started_at.bytes,
+    }, &.{.{ .id = "bench" }});
+    _ = try writer.startWorkout(allocator, start);
+    const query: tracking.ReadWorkoutQuery = .{ .scope = scope, .workout_id = start.workout_id };
+    const intent: sqlite.QuickLogIntent = .{
+        .scope = scope,
+        .command_id = .{ .bytes = "quick-log" },
+        .actual_metrics = &.{loadMetric(75)},
+    };
+    var resolved: sqlite.QuickLogResolution = .{
+        .workout_id = start.workout_id,
+        .membership_id = .{ .bytes = "bench-membership" },
+        .set_id = .{ .bytes = "generated-set" },
+        .add_command_id = .{ .bytes = "quick-add" },
+        .occurred_at = metadata("quick-log").occurred_at,
+        .expected_revision = (try client.readWorkout(allocator, query)).found.revision,
+    };
+    const before = (try writer.addExercise(allocator, .{
+        .metadata = metadata("add-bench"),
+        .scope = scope,
+        .workout_id = start.workout_id,
+        .expected_revision = 1,
+        .membership_id = resolved.membership_id,
+        .exercise_id = .{ .bytes = "bench" },
+        .anchor = .end,
+    })).accepted.workout;
+    try expectRejected(try client.quickLog(allocator, intent, resolved), tracking.issue_codes.revision_conflict);
+    try std.testing.expectEqualDeep(before, (try writer.readWorkout(allocator, query)).found);
+
+    resolved.expected_revision = before.revision;
+    var invalid = intent;
+    var weight = loadMetric(75);
+    weight.value.unit = .rpe;
+    invalid.actual_metrics = &.{weight};
+    try expectRejected(try client.quickLog(allocator, invalid, resolved), tracking.issue_codes.invalid_metric);
+    try std.testing.expectEqualDeep(before, (try writer.readWorkout(allocator, query)).found);
+
+    // Abort the last statement only once the internal receipt is visible in this transaction.
+    var raw: ?*c.sqlite3 = null;
+    try std.testing.expectEqual(c.SQLITE_OK, c.sqlite3_open(path.ptr, &raw));
+    defer _ = c.sqlite3_close(raw);
+    const inject =
+        \\CREATE TRIGGER interrupt_log BEFORE INSERT ON tracking_set_command_receipts
+        \\WHEN NEW.command_id = 'quick-log' AND EXISTS
+        \\  (SELECT 1 FROM tracking_set_command_receipts WHERE command_id = 'quick-add')
+        \\BEGIN SELECT RAISE(ABORT, 'interrupted quick log'); END
+    ;
+    try std.testing.expectEqual(c.SQLITE_OK, c.sqlite3_exec(raw, inject, null, null, null));
+    try std.testing.expectError(error.OperationFailed, client.quickLog(allocator, intent, resolved));
+    try std.testing.expectEqualDeep(before, (try writer.readWorkout(allocator, query)).found);
+    try std.testing.expectEqual(c.SQLITE_OK, c.sqlite3_exec(raw, "DROP TRIGGER interrupt_log", null, null, null));
+
+    if (@import("builtin").os.tag == .macos or @import("builtin").os.tag == .linux) {
+        try crashAfterAddReceipt(path, intent, resolved);
+        try std.testing.expectEqualDeep(before, (try writer.readWorkout(allocator, query)).found);
+    }
+
+    // Retry both IDs to prove neither receipt survived the interruption.
+    const logged = (try client.quickLog(allocator, intent, resolved)).accepted;
+    try std.testing.expectEqual(.applied, logged.disposition);
+    try std.testing.expectEqual(4, logged.workout.revision);
+    try std.testing.expectEqual(1, logged.workout.exercises[0].sets.len);
+    try std.testing.expectEqualDeep(intent.actual_metrics, logged.workout.exercises[0].sets[0].actual_metrics);
+    const reopened = (try writer.reopenSet(allocator, .{
+        .metadata = metadata("reopen"),
+        .scope = scope,
+        .workout_id = start.workout_id,
+        .expected_revision = 4,
+        .membership_id = resolved.membership_id,
+        .set_id = resolved.set_id,
+    })).accepted.workout;
+    resolved.expected_revision = reopened.revision;
+    var existing = intent;
+    existing.command_id = .{ .bytes = "existing-log" };
+    existing.set_id = resolved.set_id.bytes;
+    existing.actual_metrics = &.{loadMetric(80)};
+    resolved.add_command_id = .{ .bytes = "unused-add" };
+    const updated = (try client.quickLog(allocator, existing, resolved)).accepted.workout;
+    try std.testing.expectEqual(6, updated.revision);
+    try std.testing.expectEqual(1, updated.exercises[0].sets.len);
+    try std.testing.expectEqualDeep(existing.actual_metrics, updated.exercises[0].sets[0].actual_metrics);
+    // A concurrent retry can have generated different defaults before taking the writer lock.
+    resolved.set_id = .{ .bytes = "other-generated-set" };
+    resolved.occurred_at = .{ .bytes = "2026-07-26T12:09:00Z" };
+    const replay = (try client.quickLog(allocator, intent, resolved)).accepted;
+    try std.testing.expectEqual(.replayed, replay.disposition);
+    try std.testing.expectEqualDeep(logged.workout, replay.workout);
+    try std.testing.expectEqualDeep(updated, (try writer.readWorkout(allocator, query)).found);
+}
+
+// Install the hook only in a child, on a newly opened connection. Exit without
+// unwinding Zig or SQLite so the next reader must recover any journal itself.
+fn crashAfterAddReceipt(
+    path: [:0]const u8,
+    intent: sqlite.QuickLogIntent,
+    resolved: sqlite.QuickLogResolution,
+) !void {
+    const c = @cImport({
+        @cInclude("sqlite3.h");
+    });
+    const hook = struct {
+        fn install(db: ?*c.sqlite3, _: ?*anyopaque, _: ?*anyopaque) callconv(.c) c_int {
+            _ = c.sqlite3_update_hook(db, onWrite, null);
+            return c.SQLITE_OK;
+        }
+
+        fn onWrite(
+            _: ?*anyopaque,
+            operation: c_int,
+            _: [*c]const u8,
+            table: [*c]const u8,
+            _: c.sqlite3_int64,
+        ) callconv(.c) void {
+            if (operation == c.SQLITE_INSERT and
+                std.mem.eql(u8, std.mem.span(table), "tracking_set_command_receipts"))
+                std.c._exit(71);
+        }
+    };
+    const pid = std.c.fork();
+    if (pid < 0) return error.ForkFailed;
+    if (pid == 0) {
+        if (c.sqlite3_auto_extension(@ptrCast(&hook.install)) != c.SQLITE_OK) std.c._exit(72);
+        const child = sqlite.open(path, .{}) catch std.c._exit(73);
+        _ = child.quickLog(std.heap.page_allocator, intent, resolved) catch std.c._exit(74);
+        std.c._exit(75);
+    }
+    var status: c_int = 0;
+    try std.testing.expectEqual(pid, std.c.waitpid(pid, &status, 0));
+    try std.testing.expect(std.c.W.IFEXITED(@bitCast(status)));
+    try std.testing.expectEqual(71, std.c.W.EXITSTATUS(@bitCast(status)));
 }

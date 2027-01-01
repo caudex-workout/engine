@@ -10,6 +10,11 @@ extern "C" {
 
 #define CAUDEX_ABI_VERSION 2u
 
+/* UTF-8 byte ceilings. Individual operations may impose smaller limits. */
+#define CAUDEX_MAX_EXECUTION_REQUEST_BYTES 4195328u
+#define CAUDEX_MAX_PAYLOAD_BYTES 4194304u
+#define CAUDEX_MAX_RESULT_BYTES 1048576u
+
 typedef struct caudex_runtime caudex_runtime;
 
 typedef enum caudex_status {
@@ -21,6 +26,7 @@ typedef enum caudex_status {
     CAUDEX_STATUS_UNSUPPORTED_METHODOLOGY = 5,
     CAUDEX_STATUS_OUTPUT_LIMIT_REACHED = 6,
     CAUDEX_STATUS_INSUFFICIENT_OUTPUT = 7,
+    CAUDEX_STATUS_INPUT_LIMIT_REACHED = 8,
     CAUDEX_STATUS_INTERNAL_ERROR = 255
 } caudex_status;
 

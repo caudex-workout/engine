@@ -1,0 +1,1 @@
+{"schemaVersion":1,"operation":"adaptVolume","payload":{"version":1,"operation":{"estimate":{"exercise_id":{"bytes":"bench"},"target_reps":5,"target_rir":2,"as_of":{"bytes":"2026-08-16T12:00:00Z"},"catalog":{"exercises":[{"id":{"bytes":"bench"}}]}}}}}

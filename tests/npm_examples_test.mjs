@@ -97,6 +97,8 @@ try {
   await cp(resolve("tests/browser_targets.mjs"), join(project, "browser_targets.mjs"));
   run(process.execPath, ["browser_targets.mjs"], project);
   await bundleBrowser(project);
+  await cp(resolve("tests/browser_picker.mjs"), join(project, "browser_picker.mjs"));
+  run(process.execPath, ["browser_picker.mjs"], project);
 
   await writeFile(
     join(project, "browser-node-smoke.mjs"),
@@ -157,7 +159,19 @@ await import("./browser/dist/app.js");
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async () => ({ ok: true, json: async () => (await import("./browser/adaptive.json", { with: { type: "json" } })).default });
 const { volumeEvidence, reviewVolume } = await import("./browser/volume-coach.js");
-const { capturedExercise } = await import("./browser/history-input.js");
+const { capturedExercise, recommendWithHistory } = await import("./browser/history-input.js");
+const evidence = { history: { workouts: [{ exercises: [{ exerciseId: "bench" }] }] },
+  program: { exercises: [{ exerciseId: "bench" }] } };
+for (const code of ["protocol.invalid_request", "progression.config_invalid", "history.incompatible"]) {
+  let calls = 0;
+  const preview = recommendWithHistory((_, request) => {
+    calls++;
+    return request.history.workouts.length ? { ok: false, issues: [{ code }] } : { ok: true };
+  }, evidence, {});
+  if (code === "history.incompatible" ? !preview.result.ok || !preview.historyWarning : calls !== 1 || preview.result.ok) {
+    throw new Error("Only a history rejection may retry without a recorded lift.");
+  }
+}
 const oldPress = { id: "free-exercise-db:Clean_and_Press", muscleContributions: [
   { muscleId: "caudex.muscle:shoulders", role: "primary" },
   { muscleId: "caudex.muscle:triceps", role: "secondary" },

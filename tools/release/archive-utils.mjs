@@ -112,7 +112,19 @@ export async function readArchiveEntry(file, wanted) {
 
 function tarHeader(name, size, mode) {
   const header = Buffer.alloc(512);
-  writeString(header, 0, 100, name);
+  // A prerelease stem plus a nested schema path can exceed the USTAR name field.
+  if (Buffer.byteLength(name) > 100) {
+    const split = name.lastIndexOf("/");
+    const prefix = name.slice(0, split);
+    const leaf = name.slice(split + 1);
+    if (split < 1 || Buffer.byteLength(prefix) > 155 || Buffer.byteLength(leaf) > 100) {
+      throw new Error(`archive path exceeds USTAR bounds: ${name}`);
+    }
+    writeString(header, 345, 155, prefix);
+    writeString(header, 0, 100, leaf);
+  } else {
+    writeString(header, 0, 100, name);
+  }
   writeOctal(header, 100, 8, mode);
   writeOctal(header, 108, 8, 0);
   writeOctal(header, 116, 8, 0);
@@ -142,7 +154,9 @@ function tarEntries(data) {
   let offset = 0;
   while (offset + 512 <= data.length && data.subarray(offset, offset + 512).some(Boolean)) {
     const header = data.subarray(offset, offset + 512);
-    const name = readString(header, 0, 100);
+    const prefix = readString(header, 345, 155);
+    const leaf = readString(header, 0, 100);
+    const name = prefix ? `${prefix}/${leaf}` : leaf;
     const size = parseInt(readString(header, 124, 12).trim() || "0", 8);
     const bodyOffset = offset + 512;
     entries.push({ name, data: data.subarray(bodyOffset, bodyOffset + size) });

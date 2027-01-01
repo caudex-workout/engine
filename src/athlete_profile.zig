@@ -261,9 +261,24 @@ pub fn resolve(
     session: Context,
     request: Context,
 ) ResolveError!OwnedResolved {
+    return resolveWithIssue(backing_allocator, profile, program, session, request, null);
+}
+
+pub fn resolveWithIssue(
+    backing_allocator: std.mem.Allocator,
+    profile: AthleteProfile,
+    program: ProgramContext,
+    session: Context,
+    request: Context,
+    first_issue: ?*?Issue,
+) ResolveError!OwnedResolved {
+    if (first_issue) |out| out.* = null;
     var issue_storage: [64]Issue = undefined;
-    if ((validate(profile, program, session, request, &issue_storage) catch return error.InvalidProfile).len != 0)
+    const issues = validate(profile, program, session, request, &issue_storage) catch return error.InvalidProfile;
+    if (issues.len != 0) {
+        if (first_issue) |out| out.* = issues[0];
         return error.InvalidContext;
+    }
 
     var arena = std.heap.ArenaAllocator.init(backing_allocator);
     errdefer arena.deinit();

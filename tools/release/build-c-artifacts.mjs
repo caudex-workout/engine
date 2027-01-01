@@ -12,6 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { installOperationBundle, operationFiles } from "./operation-bundle.mjs";
 import { compilerLinkerTimeoutMs, run as runProcess } from "./subprocess.mjs";
 
 const matrix = [
@@ -60,6 +61,7 @@ for (const entry of selected) {
   await cp(resolve("LICENSE"), join(directory, "LICENSE"));
   await cp(resolve("NOTICE"), join(directory, "NOTICE"));
 
+  await installOperationBundle(directory);
   const names = libraryNames(entry.os);
   const staticPath = join(libraryDirectory, names.static);
   const sharedPath = join(libraryDirectory, names.shared);
@@ -308,7 +310,7 @@ async function assertDarwinArchiveLayout(archive) {
 }
 
 async function testLinks(entry, directory, names, execute) {
-  const fixture = resolve("fixtures/operations/recommendation-v1.json");
+  const fixture = join(directory, "fixtures/operations/recommendation-v1.json");
   const include = join(directory, "include");
   const library = join(directory, "lib");
   for (const linkage of ["static", "shared"]) {
@@ -363,7 +365,7 @@ async function testLinks(entry, directory, names, execute) {
 }
 
 async function testNativeCompiler(entry, directory, names) {
-  const fixture = resolve("fixtures/operations/recommendation-v1.json");
+  const fixture = join(directory, "fixtures/operations/recommendation-v1.json");
   const include = join(directory, "include");
   const library = join(directory, "lib");
   const compiler = process.env.CC ?? "cc";
@@ -445,6 +447,7 @@ async function writeChecksums(directory) {
     "NOTICE",
     "build-metadata.json",
     "include/caudex.h",
+    ...operationFiles,
     ...(await readdir(join(directory, "lib"))).sort().map((file) => `lib/${file}`),
   ];
   const lines = [];

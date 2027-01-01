@@ -24,14 +24,60 @@ if (!result.ok) throw new Error(result.issues[0].message);
 console.log(result.recommendation.exercises);
 ```
 
-Use `caudex.runtime` or the existing v0.1 top-level methods when you want to
-supply complete canonical request snapshots directly. The convenience facade
-does not add hidden engine state; clocks and IDs remain injectable.
+Use the synchronous `meters("12.50")` export for distance measurements.
+It returns `{ amount: "12.50", unit: "m" }` and checks nonnegative decimals
+without initializing WASM. The hypertrophy preset expands to an inspectable
+v1 double-progression configuration. Its default increment, regression amount
+and rounding quantum each use five in the initial load unit (5 lb or 5 kg).
+
+## Handling rejected inputs
+
+Use matching package and WASM versions. Recommendation and evaluation calls
+request structured diagnostics automatically. Check `ok`, then branch on
+`issues[].code` and use the path and parameters to locate the affected input.
+For `history.incompatible`, keep the recorded workout intact. Storage conflicts
+require a fresh host read. Initialization and runtime failures throw.
+
+For `composeSession`, inspect `invalid.code`, `unsatisfiable.violations` or
+`searchExhausted.exploredStateCount` before accessing a plan. A malformed
+composition now returns the declared `invalid` variant. For `adaptVolume`,
+pass a single operation and narrow the returned `result` by tag. Keep the
+response's optional trace alongside any conflict or decision.
+
+All numeric input and output must be safe integers (±9007199254740991),
+subject to narrower field limits. Canonical amounts use base-10 strings
+with 0–18 fractional digits and a signed 64-bit unscaled value. Adaptive
+decimal objects use a safe integer mantissa and scale 0–18. Preserve the
+original text when parsing external records. An already rounded JS number
+cannot recover the original digits.
+
+## Choose an entry point
+
+- Use the program handle above for recurring calls with stable host context.
+  The facade retains accepted state for that handle. The engine has no session.
+- Use top-level methods such as `caudex.recommendSession(request)` for complete
+  snapshots. `caudex.runtime` exposes direct calls on the same instance,
+  including the compatible `recommend` and `evaluate` spellings. The
+  `@caudex-workout/engine/runtime` import provides types only.
+- Use `caudex.workflows` for starting and reloading active workouts with host
+  clocks, IDs and persistence. For pure tracking pass a complete snapshot and
+  command to `caudex.applyTrackingCommand`.
+- Call `caudex.listCapabilities()` for the compiled registry. The
+  `listMethodologies()` alias returns the same data. Check host permissions
+  separately. Dispose the initialized instance when finished.
+
+Read the [offline index](docs/contracts/operation-index.md) via
+`import.meta.resolve("@caudex-workout/engine/operation-index")`. It maps raw
+operations to actual npm methods and links the installed schemas and examples.
+Tracking and workflow schemas are exported under `/schema/tracking` and
+`/schema/workflow`. For typed commands use `satisfies TrackingCommand`
+where a record is built. Validate stored JSON against the command request
+schema before narrowing it. Original targets use `PrescribedExercise[]` with
+`setId` on each set.
 
 ## Exercise preference review
 
-In builds that advertise `reviewPreferences`, call `caudex.reviewPreferences`
-or `caudex.runtime.reviewPreferences` with a `PreferenceReviewRequest`.
+In builds that advertise `reviewPreferences`, call `caudex.reviewPreferences` with a `PreferenceReviewRequest`.
 The schema is available at `@caudex-workout/engine/schema/preferences`.
 
 ```ts
@@ -69,8 +115,7 @@ to preview up to eight independent changes to a compose request. Choose a
 scenario by ID and overlay its evidence on the referenced session before
 instantiation. See the [comparison example](https://github.com/caudex-workout/engine/blob/main/docs/contracts/session-scenarios.md).
 
-In builds with adaptive-volume support, `caudex.adaptVolume(request)` and
-`caudex.runtime.adaptVolume(request)` share the same synchronous
+In builds with adaptive-volume support, `caudex.adaptVolume(request)` uses the synchronous
 `AdaptiveRequest` and `AdaptiveResponse` types. The matching schema is exported
 at `@caudex-workout/engine/schema/adaptation`. Use version 1 and a single
 operation per request. Numeric values must be safe integers.
@@ -294,6 +339,26 @@ both return the appropriate resulting snapshot, while transport failures throw
 `CaudexRuntimeError`. Linear-memory addresses, allocation functions, result
 descriptors, and runtime handles remain private to the loader.
 
+### Portable transfer limits
+
+Import `portableTransferLimits` from `@caudex-workout/engine`. Limits count UTF-8
+bytes of JSON, including punctuation and escaping.
+
+| Field | Bytes | What counts |
+| --- | ---: | --- |
+| `maxDocumentBytes` | 4,194,304 | Compact payload, including the import options and document wrapper for validation |
+| `maxRequestBytes` | 4,195,328 | Complete request including the executor envelope |
+| `maxResultBytes` | 1,048,576 | Complete result including the export outcome wrapper |
+
+A valid import can be too large to export through WASM. Before relying on a
+round trip, run `exportPortable(document)` and check for an accepted outcome
+or retain the original until you verify a complete backup through an adapter.
+Never split a replace across writes. `CaudexRuntimeError.status` is `8` for
+oversized input and `6` for oversized output. Neither can be fixed by retrying
+with a larger buffer. The loader handles ordinary buffer sizing (status `7`).
+
+### Session composition
+
 `composeSession()` accepts a resolved multi-slot program intent, catalog,
 history, and today's temporary equipment and duration constraints. Its tagged
 result distinguishes `successful`, `constrained`, `unsatisfiable`, `invalid`,
@@ -364,7 +429,7 @@ does not depend on a database package.
 
 ```ts
 const caudex = await createCaudex({ persistence, clock, ids });
-const recommendation = caudex.workflows.recommend(request);
+const recommendation = caudex.recommendSession(request);
 const workout = await caudex.workflows.startRecommendation(recommendation, {
   catalog: request.catalog,
   scope: { hostScopeKey: "profile-1" },

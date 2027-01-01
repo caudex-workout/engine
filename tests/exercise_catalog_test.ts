@@ -12,6 +12,7 @@ import {
   projectKnowledge,
   records,
   search,
+  supportsProgressionCapability,
   version,
 } from "../packages/exercise-catalog/src/index.ts";
 
@@ -40,6 +41,17 @@ const customPress = {
     equipmentConfigurations: [["bar", "bench"], ["db", "support"]],
   },
 };
+const variant = { ...customPress, knowledge: {
+  ...customPress.knowledge, progressionCapabilities: { externalLoad: true, duration: false },
+} };
+const unknown = { ...variant, knowledge: null, equipment: null };
+if (!supportsProgressionCapability(variant, "externalLoad") ||
+    supportsProgressionCapability(variant, "duration") ||
+    supportsProgressionCapability(variant, "distance") ||
+    supportsProgressionCapability(unknown, "externalLoad") ||
+    search({ availableEquipmentIds: ["bar"] }, [unknown]).length) {
+  throw new Error("inventory and capability searches require explicit facts");
+}
 for (const [availableEquipmentIds, expected] of [
   [["bar", "bench"], 1], [["db", "support"], 1], [["bar"], 0], [["bar", "support"], 0],
 ] as const) {

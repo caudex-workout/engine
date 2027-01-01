@@ -216,3 +216,148 @@ test "profile-free fixed sessions enforce program exclusions only on selected sl
         try std.testing.expectEqual(blocked, required == 0);
     }
 }
+
+test "portable executor distinguishes full envelope, short buffer and hard input limit" {
+    const allocator = std.testing.allocator;
+    var runtime: ?*c.Runtime = null;
+    try std.testing.expectEqual(c.Status.ok, c.caudex_runtime_create(&runtime));
+    defer c.caudex_runtime_destroy(runtime);
+
+    const limit = 4 * 1024 * 1024 + 1024;
+    const input = try allocator.alloc(u8, limit + 1);
+    defer allocator.free(input);
+    const request =
+        \\{"schemaVersion":1,"operation":"exportPortable","payload":{"schemaVersion":1,
+        \\"exportedAt":"2026-08-04T12:00:00Z"}}
+    ;
+    @memcpy(input[0..request.len], request);
+    @memset(input[request.len..], ' ');
+    var required: usize = 0;
+    for ([_]usize{ limit - 1, limit }) |len| {
+        try std.testing.expectEqual(c.Status.insufficient_output, c.caudex_runtime_execute(
+            runtime,
+            input.ptr,
+            len,
+            null,
+            0,
+            &required,
+        ));
+        try std.testing.expect(required > 1);
+    }
+
+    const output = try allocator.alloc(u8, required);
+    defer allocator.free(output);
+    @memset(output, 0xaa);
+    try std.testing.expectEqual(c.Status.insufficient_output, c.caudex_runtime_execute(
+        runtime,
+        input.ptr,
+        limit,
+        output.ptr,
+        output.len - 1,
+        &required,
+    ));
+    try std.testing.expectEqual(output.len, required);
+    try std.testing.expect(std.mem.allEqual(u8, output, 0xaa));
+    try std.testing.expectEqual(c.Status.input_limit_reached, c.caudex_runtime_execute(
+        runtime,
+        input.ptr,
+        limit + 1,
+        output.ptr,
+        output.len,
+        &required,
+    ));
+    try std.testing.expectEqual(0, required);
+    try std.testing.expect(std.mem.allEqual(u8, output, 0xaa));
+    try std.testing.expectEqual(c.Status.ok, c.caudex_runtime_execute(
+        runtime,
+        input.ptr,
+        limit,
+        output.ptr,
+        output.len,
+        &required,
+    ));
+    try std.testing.expectEqual(output.len, required);
+    const portable = @import("caudex_portable");
+    const result = try std.json.parseFromSlice(portable.ExportResult, allocator, output, .{});
+    defer result.deinit();
+    try std.testing.expect(result.value.outcome == .accepted);
+    try std.testing.expectEqualStrings("2026-08-04T12:00:00Z", result.value.outcome.accepted.exportedAt);
+}
+
+test "programming diagnostic survives repeated sizing and a short caller buffer" {
+    const t = std.testing;
+    const input = try std.Io.Dir.cwd().readFileAlloc(
+        t.io,
+        "fixtures/operations/incompatible-history-v1.json",
+        t.allocator,
+        .limited(4096),
+    );
+    defer t.allocator.free(input);
+    var runtime: ?*c.Runtime = null;
+    try t.expectEqual(c.Status.ok, c.caudex_runtime_create(&runtime));
+    defer c.caudex_runtime_destroy(runtime);
+    var required: usize = 0;
+    try t.expectEqual(c.Status.insufficient_output, c.caudex_runtime_execute(
+        runtime,
+        input.ptr,
+        input.len,
+        null,
+        0,
+        &required,
+    ));
+    try t.expect(required > 0);
+    const output = try t.allocator.alloc(u8, required);
+    defer t.allocator.free(output);
+    @memset(output, 0xaa);
+    for ([_]usize{ 0, output.len - 1 }) |capacity| {
+        try t.expectEqual(c.Status.insufficient_output, c.caudex_runtime_execute(
+            runtime,
+            input.ptr,
+            input.len,
+            output.ptr,
+            capacity,
+            &required,
+        ));
+        try t.expectEqual(output.len, required);
+        try t.expect(std.mem.allEqual(u8, output, 0xaa));
+    }
+    try t.expectEqual(c.Status.ok, c.caudex_runtime_execute(
+        runtime,
+        input.ptr,
+        input.len,
+        output.ptr,
+        output.len,
+        &required,
+    ));
+    const parsed = try std.json.parseFromSlice(std.json.Value, t.allocator, output, .{});
+    defer parsed.deinit();
+    const issue = (try field(parsed.value.object, "issues")).array.items[0].object;
+    try t.expectEqualStrings("history.incompatible", (try field(issue, "code")).string);
+    const parameters = (try field(issue, "parameters")).object;
+    try t.expectEqualStrings("workout-103", (try field(parameters, "workoutId")).string);
+    try t.expectEqualStrings("leg-extension", (try field(parameters, "exerciseId")).string);
+}
+
+test "context diagnostics never turn allocation failure into a profile rejection" {
+    const profile = caudex.athlete_profile;
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    var issue: ?profile.Issue = null;
+    try std.testing.expectError(error.InvalidContext, profile.resolveWithIssue(
+        failing.allocator(),
+        .{ .id = "" },
+        .{},
+        .{},
+        .{},
+        &issue,
+    ));
+    try std.testing.expectEqualStrings("profile.id_required", issue.?.code);
+    try std.testing.expectError(error.OutOfMemory, profile.resolveWithIssue(
+        failing.allocator(),
+        .{ .id = "athlete" },
+        .{},
+        .{ .equipment = .{ .additions = &.{"bar"} } },
+        .{},
+        &issue,
+    ));
+    try std.testing.expect(issue == null);
+}

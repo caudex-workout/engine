@@ -11,6 +11,7 @@ export declare function kg(value: DecimalInput): MassMeasurement;
 export declare function reps(value: number): Metric;
 export declare function rpe(value: DecimalInput): Metric;
 export declare function rir(value: DecimalInput): Metric;
+export declare function meters(value: DecimalInput): Measurement;
 export declare function seconds(value: DecimalInput): Measurement;
 export declare function minutes(value: DecimalInput): Measurement;
 export declare function load(value: MassMeasurement): Metric;

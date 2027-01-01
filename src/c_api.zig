@@ -32,7 +32,7 @@ pub const abi_version: u32 = 2;
 // portable request envelope. Keep this separate from the input limit so a
 // caller can never infer an unbounded output allocation from a valid request.
 const max_result_bytes: usize = 1 * 1024 * 1024;
-const max_execution_request_bytes: usize = portable.max_input_bytes + 1024;
+pub const max_execution_request_bytes: usize = portable.max_input_bytes + 1024;
 const tracking_workspace_items: usize = 4096;
 
 pub const Status = enum(c_int) {
@@ -44,6 +44,7 @@ pub const Status = enum(c_int) {
     unsupported_methodology = 5,
     output_limit_reached = 6,
     insufficient_output = 7,
+    input_limit_reached = 8,
     internal_error = 255,
 };
 
@@ -103,6 +104,7 @@ pub export fn caudex_runtime_execute(
     required.* = 0;
     if (request_data == null and request_len != 0) return .invalid_argument;
     if (output_data == null and output_capacity != 0) return .invalid_argument;
+    if (request_len > max_execution_request_bytes) return .input_limit_reached;
     const input = if (request_len == 0)
         @as([]const u8, &.{})
     else
@@ -118,42 +120,12 @@ pub export fn caudex_runtime_execute(
 }
 
 const ExecuteError = canonical_json.DecodeError || engine.RecommendError ||
-    error{InvalidRequest};
-
-const Operation = enum {
-    recommend,
-    evaluate,
-    recommendProgram,
-    evaluateProgram,
-    applyTrackingCommand,
-    applyTrackingBatch,
-    instantiateRecommendation,
-    instantiateTemplate,
-    completeForEvaluation,
-    listMethodologies,
-    describeMethodology,
-    validateMethodologyConfig,
-    validateMethodologyState,
-    listCapabilities,
-    exportPortable,
-    validatePortableImport,
-    composeSession,
-    validateProgramDefinition,
-    instantiateProgram,
-    prepareProgram,
-    resolvePlannedSession,
-    proposeProgramAdvancement,
-    rankExercises,
-    findSubstitutes,
-    calculateVolume,
-    estimateVolume,
-    adaptVolume,
-    reviewPreferences,
-};
+    error{ InvalidRequest, PayloadTooLarge };
 
 const ExecutionRequest = struct {
     schemaVersion: u32,
-    operation: Operation,
+    operation: discovery.ExecutionOperation,
+    diagnostics: bool = false,
     payload: std.json.Value,
 };
 
@@ -164,12 +136,12 @@ fn executeDispatch(runtime: *Runtime, input: []const u8, out: *OwnedBuffer) Exec
     const payload = runtime.allocator().alloc(u8, portable.max_input_bytes) catch return error.OutOfMemory;
     defer runtime.allocator().free(payload);
     var writer: std.Io.Writer = .fixed(payload);
-    std.json.Stringify.value(document.value.payload, .{}, &writer) catch return error.InvalidRequest;
+    std.json.Stringify.value(document.value.payload, .{}, &writer) catch return error.PayloadTooLarge;
     return switch (document.value.operation) {
-        .recommend => executeRecommendation(runtime, writer.buffered(), out),
-        .evaluate => executeEvaluation(runtime, writer.buffered(), out),
-        .recommendProgram => executeProgramRecommendation(runtime, writer.buffered(), out),
-        .evaluateProgram => executeProgramEvaluation(runtime, writer.buffered(), out),
+        .recommend => executeRecommendation(runtime, writer.buffered(), out, document.value.diagnostics),
+        .evaluate => executeEvaluation(runtime, writer.buffered(), out, document.value.diagnostics),
+        .recommendProgram => executeProgramRecommendation(runtime, writer.buffered(), out, document.value.diagnostics),
+        .evaluateProgram => executeProgramEvaluation(runtime, writer.buffered(), out, document.value.diagnostics),
         .applyTrackingCommand => executeTrackingCommand(runtime, writer.buffered(), out),
         .applyTrackingBatch => executeTrackingBatch(runtime, writer.buffered(), out),
         .instantiateRecommendation => executeRecommendationInstantiation(runtime, writer.buffered(), out),
@@ -429,7 +401,7 @@ fn executeProgramInstantiation(
     if (issues.len != 0) return error.InvalidRequest;
     _ = primitives.Id.parse(request.value.instanceId) catch return error.InvalidRequest;
     _ = primitives.Id.parse(request.value.athleteId) catch return error.InvalidRequest;
-    if (request.value.startedOn) |date| try validateLocalDateText(date);
+    if (request.value.startedOn) |date| if (!program_planning.validDate(date)) return error.InvalidRequest;
 
     const reference = canonicalDefinitionReference(request.value.definition);
     const instance = canonical.ProgramInstanceDocument{
@@ -442,16 +414,11 @@ fn executeProgramInstantiation(
     };
     return encodeOwned(runtime, canonical.ProgramInstantiationResult{
         .instance = instance,
-        .state = .{
-            .instanceId = instance.id,
-            .definition = reference,
-            .revision = 0,
-            .blockIndex = 0,
-            .microcycleIndex = 0,
-            .sessionCursor = 0,
-            .completedOccurrenceCount = 0,
-            .strategyState = request.value.strategyState,
-        },
+        .state = programPlanningStateToCanonical(
+            program_planning.initialState(try translateProgramInstance(instance)),
+            reference,
+            request.value.strategyState,
+        ),
     }, out);
 }
 
@@ -517,7 +484,7 @@ fn executePlannedSessionResolution(
     const instance = try translateProgramInstance(request.value.instance);
     const state = try translateProgramPlanningState(request.value.state);
     const local_date: ?program_planning.LocalDate = if (request.value.localDate) |date| blk: {
-        try validateLocalDateText(date.isoDate);
+        if (!program_planning.validDate(date.isoDate)) return error.InvalidRequest;
         break :blk .{
             .iso_date = date.isoDate,
             .weekday = @enumFromInt(@intFromEnum(date.weekday)),
@@ -691,12 +658,7 @@ fn executeComposeSession(runtime: *Runtime, input: []const u8, out: *OwnedBuffer
     ) catch return error.OutOfMemory;
     for (source.musclePriorities, muscle_priorities) |priority, *translated| translated.* = .{
         .muscle_id = primitives.Id.parse(priority.muscleId) catch return error.InvalidRequest,
-        .weight = priority.weight orelse switch (priority.priority) {
-            .emphasize => 100,
-            .balanced => 50,
-            .maintain => 25,
-            .deprioritize => 1,
-        },
+        .weight = programming.compositionPriorityWeight(@enumFromInt(@intFromEnum(priority.priority)), priority.weight),
     };
     const as_of = primitives.Timestamp.parse(source.asOf) catch return error.InvalidRequest;
     if ((source.volumeState == null) != (source.volumePolicy == null))
@@ -1110,7 +1072,7 @@ fn translateProgramSchedule(
                 value.entries.len,
             ) catch return error.OutOfMemory;
             for (value.entries, entries) |entry, *translated| {
-                try validateLocalDateText(entry.localDate);
+                if (!program_planning.validDate(entry.localDate)) return error.InvalidRequest;
                 translated.* = .{ .local_date = entry.localDate, .role_id = entry.roleId };
             }
             break :blk .{ .explicit_dates = .{ .entries = entries } };
@@ -1365,9 +1327,7 @@ fn resolveCanonicalProgression(
     item: canonical.ProgramSessionItem,
 ) ?canonical.ProgressionAssignment {
     return switch (item) {
-        inline else => |value| value.progression orelse
-            role.defaultProgression orelse
-            block.defaultProgression,
+        inline else => |value| program_planning.progressionFallback(block.defaultProgression, role.defaultProgression, value.progression),
     };
 }
 
@@ -1392,28 +1352,6 @@ fn plannedTrainingContext(
     var result = role.trainingContext;
     result.musclePriorities = priorities;
     return result;
-}
-
-fn validateLocalDateText(value: []const u8) ExecuteError!void {
-    if (value.len != 10 or value[4] != '-' or value[7] != '-') {
-        return error.InvalidRequest;
-    }
-    for (value, 0..) |byte, index| {
-        if (index == 4 or index == 7) continue;
-        if (!std.ascii.isDigit(byte)) return error.InvalidRequest;
-    }
-    const year = std.fmt.parseInt(u16, value[0..4], 10) catch
-        return error.InvalidRequest;
-    const month = std.fmt.parseInt(u8, value[5..7], 10) catch
-        return error.InvalidRequest;
-    const day = std.fmt.parseInt(u8, value[8..10], 10) catch
-        return error.InvalidRequest;
-    if (year == 0 or month == 0 or month > 12 or day == 0) {
-        return error.InvalidRequest;
-    }
-    const leap = (year % 4 == 0 and year % 100 != 0) or year % 400 == 0;
-    const days = [_]u8{ 31, if (leap) 29 else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
-    if (day > days[month - 1]) return error.InvalidRequest;
 }
 
 fn executePortableExport(runtime: *Runtime, input: []const u8, out: *OwnedBuffer) ExecuteError!void {
@@ -1779,6 +1717,7 @@ fn statusForError(err: ExecuteError) Status {
         error.UnsupportedVersion => .unsupported_version,
         error.UnsupportedMethodology => .unsupported_methodology,
         error.OutputLimitReached => .output_limit_reached,
+        error.PayloadTooLarge => .input_limit_reached,
         error.CatalogLimitReached,
         error.InvalidRequest,
         error.InputTooLarge,
@@ -1809,31 +1748,151 @@ fn validateLegacyGoals(
     }
 }
 
+const Rejection = struct {
+    code: []const u8,
+    path: []const u8,
+    message: []const u8,
+    rule: ?[]const u8 = null,
+    slot: ?canonical.ProgramExerciseSlot = null,
+    provenance: ?canonical.ExerciseProgrammingProvenance = null,
+    workout_id: ?[]const u8 = null,
+    exercise_id: ?[]const u8 = null,
+    severity: canonical.Severity = .@"error",
+};
+
+fn reject(runtime: *Runtime, out: *OwnedBuffer, source: anytype, failure: Rejection) ExecuteError!void {
+    const T = @TypeOf(source);
+    const program = T == canonical.ProgramRecommendationRequest or T == canonical.ProgramEvaluationRequest;
+    const component = if (T == canonical.ProgramRecommendationRequest) source.program.strategy else if (T == canonical.ProgramEvaluationRequest)
+        if (source.recommendation.programming) |p| p.strategy else canonical.ResolvedComponent{ .id = "unresolved", .version = "unresolved", .configVersion = 0 }
+    else
+        source.methodology;
+    const ref: canonical.ResolvedComponent = .{ .id = component.id, .version = "unresolved", .configVersion = component.configVersion };
+    const slot = failure.slot;
+    const provenance = failure.provenance;
+    const issue = .{
+        .code = failure.code,
+        .message = failure.message,
+        .path = failure.path,
+        .severity = failure.severity,
+        .parameters = .{
+            .rule = failure.rule orelse failure.code,
+            .sourceId = if (slot) |s| s.progression.methodology.id else if (provenance) |p| p.progression.id else component.id,
+            .slotId = if (slot) |s| s.slotId else if (provenance) |p| p.slotId else null,
+            .stateId = if (slot) |s| s.progression.stateId else if (provenance) |p| p.stateId else null,
+            .exerciseId = failure.exercise_id orelse if (slot) |s| s.exerciseId else null,
+            .workoutId = failure.workout_id,
+        },
+    };
+
+    return encodeOwned(runtime, .{
+        .ok = false,
+        .issues = .{issue},
+        .metadata = .{
+            .engineVersion = engine.engine_version,
+            .schemaVersion = 1,
+            .inputFingerprint = "unresolved",
+            .resultFingerprint = "unresolved",
+            .programStrategy = @as(?canonical.ResolvedComponent, if (program) ref else null),
+            .methodology = @as(?canonical.ResolvedComponent, if (program) null else ref),
+        },
+    }, out);
+}
+
+fn contextRejection(allocator: std.mem.Allocator, issue: athlete_profile.Issue) ExecuteError!Rejection {
+    const path = if (std.mem.startsWith(u8, issue.path, "/profile"))
+        try std.mem.concat(allocator, u8, &.{ "/athleteProfile", issue.path["/profile".len..] })
+    else if (std.mem.eql(u8, issue.code, "context.location_unknown")) "/trainingContext/locationId" else if (std.mem.eql(u8, issue.code, "context.equipment_delta_conflict")) "/trainingContext/equipment" else if (std.mem.startsWith(u8, issue.path, "/program")) "/program/trainingContext" else "/trainingContext";
+    return .{ .code = issue.code, .path = path, .message = issue.message };
+}
+
+fn laneRejection(allocator: std.mem.Allocator, source: canonical.ProgramRecommendationRequest, index: usize, err: anyerror) ExecuteError!Rejection {
+    const slot = source.program.exercises[index];
+    const detail: struct { []const u8, []const u8, []const u8 } = switch (err) {
+        error.DuplicateSlotId => .{ "program_strategy.duplicate_slot_id", "/slotId", "Exercise slot identities must be unique." },
+        error.DuplicateStateId => .{ "progression.duplicate_state_id", "/progression/stateId", "Progression state identities must be unique." },
+        error.UnsupportedMethodology => .{ "progression.unknown", "/progression/methodology/id", "The requested progression method is unavailable." },
+        error.UnsupportedVersion => .{ "progression.unsupported_version", "/progression/methodology", "The requested progression version is unsupported." },
+        error.IncompatibleProgression => .{ "exercise.rejected.incompatible_progression", "", "The exercise does not support this progression." },
+        error.EquipmentUnavailable => .{ "exercise.rejected.equipment_unavailable", "", "Required equipment is unavailable." },
+        error.ExerciseNotFound => .{ "session.required_exercise_unavailable", "/exerciseId", "The exercise is missing from the catalog." },
+        error.ProgressionStateMismatch => .{ "progression.state_mismatch", "/progression/state", "State does not match the assigned progression." },
+        error.InvalidProgressionState => .{ "progression.state_invalid", "/progression/state", "The assigned progression state is invalid." },
+        else => .{ "progression.config_invalid", "/progression/methodology/config", "The assigned progression configuration is invalid." },
+    };
+    return .{ .slot = slot, .code = detail[0], .path = try std.fmt.allocPrint(allocator, "/program/exercises/{d}{s}", .{ index, detail[1] }), .message = detail[2], .rule = @errorName(err) };
+}
+
+fn recommendationRejection(allocator: std.mem.Allocator, source: anytype, failure: caudex.diagnostics.ProgrammingFailure, err: anyerror) ExecuteError!?Rejection {
+    if (failure.issue) |issue| {
+        if (@hasField(@TypeOf(source), "program")) {
+            if (failure.slot_index) |i| {
+                const state = std.mem.startsWith(u8, issue.path, "/methodologyState");
+                const suffix = if (state) issue.path["/methodologyState".len..] else issue.path;
+                const path = try std.fmt.allocPrint(allocator, "/program/exercises/{d}/progression{s}{s}", .{
+                    i, if (state) "/state" else "", suffix,
+                });
+                return .{ .code = issue.code, .path = path, .message = issue.message, .severity = issue.severity, .slot = source.program.exercises[i] };
+            }
+        }
+        return .{ .code = issue.code, .path = issue.path, .message = issue.message, .severity = issue.severity };
+    }
+    if (failure.training_issue) |issue| switch (issue) {
+        .duplicate_exercise_id => |v| return .{ .code = issue.code(), .path = try std.fmt.allocPrint(allocator, "/catalog/{d}/id", .{v.duplicate_index}), .message = "Exercise IDs must be unique.", .exercise_id = source.catalog[v.duplicate_index].id },
+        .invalid_exercise_knowledge => |v| return .{ .code = issue.code(), .path = try std.fmt.allocPrint(allocator, "/catalog/{d}/knowledge", .{v.exercise_index}), .message = "Invalid exercise knowledge.", .exercise_id = source.catalog[v.exercise_index].id },
+        .missing_exercise_reference => |v| {
+            if (@hasField(@TypeOf(source), "completedWorkout")) {
+                const workout = source.completedWorkout;
+                return .{
+                    .code = issue.code(),
+                    .path = try std.fmt.allocPrint(allocator, "/completedWorkout/exercises/{d}/exerciseId", .{v.exercise_index}),
+                    .message = "Completed exercise is missing from the catalog.",
+                    .workout_id = workout.id,
+                    .exercise_id = workout.exercises[v.exercise_index].exerciseId,
+                };
+            }
+            const workout = source.history.workouts[v.workout_index];
+            return .{ .code = issue.code(), .path = try std.fmt.allocPrint(allocator, "/history/workouts/{d}/exercises/{d}/exerciseId", .{ v.workout_index, v.exercise_index }), .message = "Historical exercise is missing from the catalog.", .workout_id = workout.id, .exercise_id = workout.exercises[v.exercise_index].exerciseId };
+        },
+    };
+    if (failure.evidence) |row| return .{
+        .code = "history.incompatible",
+        .path = try std.fmt.allocPrint(allocator, "/history/workouts/{d}/exercises/{d}", .{ row.workout_index, row.exercise_index }),
+        .message = "This lift's recorded sets are incompatible with the progression method.",
+        .rule = failure.rule,
+        .workout_id = row.workout.id.bytes,
+        .exercise_id = row.exercise.exercise_id.bytes,
+        .slot = if (failure.slot_index) |i| if (@hasField(@TypeOf(source), "program")) source.program.exercises[i] else null else null,
+    };
+    if (@hasField(@TypeOf(source), "program")) {
+        if (failure.slot_index) |i| return try laneRejection(allocator, source, i, err);
+    }
+    return null;
+}
+
 fn resolveRecommendationContext(
     allocator: std.mem.Allocator,
     profile: ?canonical.AthleteProfile,
     program: canonical.ProgramTrainingContext,
     session: canonical.TrainingContext,
+    issue: *?athlete_profile.Issue,
 ) ExecuteError!athlete_profile.OwnedResolved {
     // Session constraints apply even without a persistent profile. Keep the
     // empty base internal so no synthetic identity enters the wire snapshot.
-    return athlete_profile.resolve(
+    return athlete_profile.resolveWithIssue(
         allocator,
         if (profile) |value| try translateAthleteProfile(allocator, value) else .{ .id = "anonymous" },
         try translateProgramContext(allocator, program),
         try translateTrainingContext(allocator, session),
         .{},
+        issue,
     ) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         else => error.InvalidRequest,
     };
 }
 
-fn executeRecommendation(
-    runtime: *Runtime,
-    input: []const u8,
-    out: *OwnedBuffer,
-) ExecuteError!void {
+fn executeRecommendation(runtime: *Runtime, input: []const u8, out: *OwnedBuffer, diagnose: bool) ExecuteError!void {
     const document = try canonical_json.decodeRecommendationRequest(
         runtime.allocator(),
         input,
@@ -1850,18 +1909,28 @@ fn executeRecommendation(
         rpe_top_set_backoff.methodology_id,
     )) {
         return executeRpeRecommendation(
+            diagnose,
             runtime,
             arena.allocator(),
             document.value,
             out,
         );
     }
-    var resolved = try resolveRecommendationContext(arena.allocator(), document.value.athleteProfile, .{}, document.value.trainingContext);
+    var context_issue: ?athlete_profile.Issue = null;
+    var resolved = resolveRecommendationContext(arena.allocator(), document.value.athleteProfile, .{}, document.value.trainingContext, &context_issue) catch |err| {
+        if (diagnose) if (context_issue) |issue| return reject(runtime, out, document.value, try contextRejection(arena.allocator(), issue));
+        return err;
+    };
     defer resolved.deinit();
     const request = try translateRequest(arena.allocator(), document.value, resolved.value);
     try validateSelectedCatalog(arena.allocator(), request.catalog, resolved.value);
     var engine_output: engine.Output = .{};
-    var result = try engine.recommendSession(request, &engine_output);
+    var result = engine.recommendSession(request, &engine_output) catch |err| {
+        if (diagnose and err == error.InvalidRequest) {
+            if (try recommendationRejection(arena.allocator(), document.value, engine_output.failure, err)) |failure| return reject(runtime, out, document.value, failure);
+        }
+        return err;
+    };
     if (document.value.athleteProfile != null) {
         if (result.recommendation) |*recommendation| {
             recommendation.resolvedTrainingContext = try resolvedToCanonical(arena.allocator(), resolved.value);
@@ -1897,12 +1966,17 @@ const RpeWireResult = struct {
 };
 
 fn executeRpeRecommendation(
+    diagnose: bool,
     runtime: *Runtime,
     allocator: std.mem.Allocator,
     source: canonical.RecommendationRequest,
     out: *OwnedBuffer,
 ) ExecuteError!void {
-    var resolved = try resolveRecommendationContext(allocator, source.athleteProfile, .{}, source.trainingContext);
+    var context_issue: ?athlete_profile.Issue = null;
+    var resolved = resolveRecommendationContext(allocator, source.athleteProfile, .{}, source.trainingContext, &context_issue) catch |err| {
+        if (diagnose) if (context_issue) |issue| return reject(runtime, out, source, try contextRejection(allocator, issue));
+        return err;
+    };
     defer resolved.deinit();
     if (source.methodology.configVersion != rpe_top_set_backoff.config_version) {
         return error.UnsupportedVersion;
@@ -1914,14 +1988,17 @@ fn executeRpeRecommendation(
         allocator,
         source.methodology.config,
         .{ .ignore_unknown_fields = false },
-    ) catch return error.InvalidRequest;
+    ) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidRequest;
     const state = try translateRpeState(allocator, source.methodologyState);
     const catalog = try translateCatalog(allocator, source.catalog);
     const history = try translateHistory(allocator, source.history);
     const exercise = catalog.exercises[0];
     var issues: [64]training.ValidationIssue = undefined;
     const validation = training.validate(catalog, history, &issues) catch return error.OutputLimitReached;
-    if (validation.len != 0) return error.InvalidRequest;
+    if (validation.len != 0) {
+        if (diagnose) if (try recommendationRejection(allocator, source, .{ .training_issue = validation[0] }, error.InvalidRequest)) |issue| return reject(runtime, out, source, issue);
+        return error.InvalidRequest;
+    }
     const as_of = primitives.Timestamp.parse(source.asOf) catch return error.InvalidRequest;
     for (history.workouts) |workout| {
         if (workout.completed_at.before(workout.started_at) or as_of.before(workout.completed_at)) return error.InvalidRequest;
@@ -1931,61 +2008,31 @@ fn executeRpeRecommendation(
     if (!caudex.exercise_knowledge.requiredEquipmentSatisfied(exercise, available)) return error.InvalidRequest;
     const method = programming.Method{ .rpe_top_set_backoff = .{ .config = config, .state = state } };
     if (method.compatibility(exercise) == .incompatible) return error.InvalidRequest;
-    const top = rpe_top_set_backoff.recommendTopSet(
+    var failure: caudex.diagnostics.ProgrammingFailure = .{};
+    const top = rpe_top_set_backoff.recommendWithDiagnostics(
         config,
         state,
         history,
         exercise.id,
-    ) catch return error.InvalidRequest;
+        &failure,
+    ) catch |err| {
+        if (diagnose) {
+            if (try recommendationRejection(allocator, source, failure, err)) |issue| return reject(runtime, out, source, issue);
+        }
+        return error.InvalidRequest;
+    };
     const backoff = rpe_top_set_backoff.recommendBackoffs(
         config,
         top,
     ) catch return error.InvalidRequest;
 
-    const set_count: usize = @as(usize, backoff.set_count) + 1;
-    const sets = allocator.alloc(canonical.SetRecommendation, set_count) catch
-        return error.OutOfMemory;
-    const metrics = allocator.alloc(canonical.Metric, 3 + backoff.set_count * 2) catch
-        return error.OutOfMemory;
-    const top_refs = try allocator.alloc([]const u8, 2);
-    top_refs[0] = "explanation-1";
-    top_refs[1] = "explanation-2";
-    const backoff_refs = try allocator.alloc([]const u8, 1);
-    backoff_refs[0] = "explanation-3";
-    metrics[0] = .{ .code = "load", .value = try boundaryMeasurement(allocator, top.load) };
-    metrics[1] = .{
-        .code = "repetitions",
-        .value = .{ .amount = try std.fmt.allocPrint(allocator, "{d}", .{top.repetitions}), .unit = "count" },
-    };
-    metrics[2] = .{
-        .code = "rpe",
-        .value = .{ .amount = try formatDecimal(allocator, top.target_rpe), .unit = "rpe" },
-    };
-    sets[0] = .{
-        .kind = "top",
-        .targetMetrics = metrics[0..3],
-        .explanationRefs = top_refs,
-    };
-    var metric_index: usize = 3;
-    for (1..set_count) |set_index| {
-        metrics[metric_index] = .{
-            .code = "load",
-            .value = try boundaryMeasurement(allocator, backoff.load),
-        };
-        metrics[metric_index + 1] = .{
-            .code = "repetitions",
-            .value = .{
-                .amount = try std.fmt.allocPrint(allocator, "{d}", .{backoff.repetitions}),
-                .unit = "count",
-            },
-        };
-        sets[set_index] = .{
-            .kind = "backoff",
-            .targetMetrics = metrics[metric_index .. metric_index + 2],
-            .explanationRefs = backoff_refs,
-        };
-        metric_index += 2;
-    }
+    const sets = try programming.assembleRpeSets(
+        allocator,
+        top,
+        backoff,
+        &.{ "explanation-1", "explanation-2" },
+        &.{"explanation-3"},
+    );
     const selection_refs = [_][]const u8{ "explanation-1", "explanation-2", "explanation-3" };
     const exercises = [_]canonical.ExerciseRecommendation{.{
         .exerciseId = exercise.id.bytes,
@@ -2061,41 +2108,71 @@ fn executeRpeRecommendation(
     out.* = .{ .data = bytes.ptr, .len = encoded.len, .capacity = bytes.len };
 }
 
-fn executeProgramRecommendation(runtime: *Runtime, input: []const u8, out: *OwnedBuffer) ExecuteError!void {
+fn executeProgramRecommendation(runtime: *Runtime, input: []const u8, out: *OwnedBuffer, diagnose: bool) ExecuteError!void {
     const document = try canonical_json.decodeProgramRecommendationRequest(runtime.allocator(), input, .{});
     defer document.deinit();
     const source = document.value;
     try validateLegacyGoals(source.athleteProfile, source.program.trainingContext.goals, source.trainingContext.goals);
-    if (!std.mem.eql(u8, source.program.strategy.id, programming.fixed_session_id)) return error.UnsupportedMethodology;
-    if (source.program.strategy.configVersion != programming.fixed_session_config_version) return error.UnsupportedVersion;
-    if (source.program.strategy.config != .object or source.program.strategy.config.object.count() != 0) return error.InvalidRequest;
-    _ = try resolvedVersion(source.program.strategy.versionRequirement);
-    if (source.program.exercises.len == 0 or source.program.exercises.len > programming.max_exercises) return error.InvalidRequest;
+    if (!std.mem.eql(u8, source.program.strategy.id, programming.fixed_session_id)) {
+        if (diagnose) return reject(runtime, out, source, .{ .code = "program_strategy.unknown", .path = "/program/strategy/id", .message = "The requested strategy is unavailable." });
+        return error.UnsupportedMethodology;
+    }
+    if (source.program.strategy.configVersion != programming.fixed_session_config_version) {
+        if (diagnose) return reject(runtime, out, source, .{ .code = "program_strategy.unsupported_version", .path = "/program/strategy", .message = "Unsupported strategy version." });
+        return error.UnsupportedVersion;
+    }
+    if (source.program.strategy.config != .object or source.program.strategy.config.object.count() != 0) {
+        if (diagnose) return reject(runtime, out, source, .{ .code = "program_strategy.config_invalid", .path = "/program/strategy/config", .message = "Invalid fixed-session configuration." });
+        return error.InvalidRequest;
+    }
+    _ = resolvedVersion(source.program.strategy.versionRequirement) catch |err| {
+        if (diagnose) return reject(runtime, out, source, .{ .code = "program_strategy.unsupported_version", .path = "/program/strategy", .message = "Unsupported strategy version." });
+        return err;
+    };
+    if (source.program.exercises.len == 0 or source.program.exercises.len > programming.max_exercises) {
+        if (diagnose) return reject(runtime, out, source, .{ .code = "program_strategy.config_invalid", .path = "/program/exercises", .message = "Invalid fixed-session configuration." });
+        return error.InvalidRequest;
+    }
 
     var arena = std.heap.ArenaAllocator.init(runtime.allocator());
     defer arena.deinit();
     const allocator = arena.allocator();
-    var resolved = try resolveRecommendationContext(allocator, source.athleteProfile, source.program.trainingContext, source.trainingContext);
+    var context_issue: ?athlete_profile.Issue = null;
+    var resolved = resolveRecommendationContext(allocator, source.athleteProfile, source.program.trainingContext, source.trainingContext, &context_issue) catch |err| {
+        if (diagnose) if (context_issue) |issue| return reject(runtime, out, source, try contextRejection(allocator, issue));
+        return err;
+    };
     defer resolved.deinit();
     const slots = allocator.alloc(programming.ExerciseSlot, source.program.exercises.len) catch return error.OutOfMemory;
-    for (source.program.exercises, slots) |slot, *translated| {
+    for (source.program.exercises, slots, 0..) |slot, *translated, i| {
+        if (diagnose) programming.validateLaneIdentity(slots[0..i], slot.slotId, slot.progression.stateId) catch |err| return reject(runtime, out, source, try laneRejection(allocator, source, i, err));
+        var parsing_state = false;
         translated.* = .{
             .slot_id = primitives.Id.parse(slot.slotId) catch return error.InvalidRequest,
             .exercise_id = primitives.Id.parse(slot.exerciseId) catch return error.InvalidRequest,
             .state_id = primitives.Id.parse(slot.progression.stateId) catch return error.InvalidRequest,
-            .progression = try translateProgression(allocator, slot.progression),
+            .progression = translateAssignment(allocator, slot.progression, &parsing_state) catch |err| {
+                if (!diagnose or err == error.OutOfMemory) return err;
+                return reject(runtime, out, source, try laneRejection(allocator, source, i, if (parsing_state) error.ProgressionStateMismatch else err));
+            },
         };
     }
     const translated_catalog = try translateCatalog(allocator, source.catalog);
     try validateResolvedProgramContext(allocator, translated_catalog, slots, resolved.value);
-    var recommendation = programming.recommendFixedSession(runtime.allocator(), .{
+    var failure: caudex.diagnostics.ProgrammingFailure = .{};
+    var recommendation = programming.recommendFixedSessionWithDiagnostics(runtime.allocator(), .{
         .as_of = primitives.Timestamp.parse(source.asOf) catch return error.InvalidRequest,
         .catalog = translated_catalog,
         .history = try translateHistory(allocator, source.history),
         .available_equipment_ids = try translateIds(allocator, resolved.value.available_equipment_ids),
         .slots = slots,
         .program_state = if (source.program.state) |state| .{ .schema_version = state.schemaVersion, .data = state.data } else null,
-    }) catch |err| return mapProgrammingError(err);
+    }, &failure) catch |err| {
+        if (diagnose and mapProgrammingError(err) == error.InvalidRequest) {
+            if (try recommendationRejection(allocator, source, failure, err)) |issue| return reject(runtime, out, source, issue);
+        }
+        return mapProgrammingError(err);
+    };
     defer recommendation.deinit();
     if (source.athleteProfile != null) {
         const resolved_wire = try resolvedToCanonical(allocator, resolved.value);
@@ -2132,7 +2209,7 @@ fn validateResolvedProgramContext(allocator: std.mem.Allocator, catalog: trainin
     const restrictions = try equipmentRestrictions(allocator, context);
     for (slots) |slot| {
         const exercise = catalog.find(slot.exercise_id) orelse return error.InvalidRequest;
-        try validateSelectedExercise(exercise, context, restrictions);
+        try programming.validateSelectedExercise(exercise, context, restrictions);
     }
 }
 
@@ -2143,7 +2220,7 @@ fn validateSelectedCatalog(allocator: std.mem.Allocator, catalog: training.Exerc
         if (catalog.find(id) == null) return error.InvalidRequest;
     }
     const restrictions = try equipmentRestrictions(allocator, context);
-    for (catalog.exercises) |*exercise| try validateSelectedExercise(exercise, context, restrictions);
+    for (catalog.exercises) |*exercise| try programming.validateSelectedExercise(exercise, context, restrictions);
 }
 
 fn equipmentRestrictions(allocator: std.mem.Allocator, context: athlete_profile.Resolved) ExecuteError!caudex.exercise_knowledge.SetupFilter {
@@ -2156,24 +2233,7 @@ fn equipmentRestrictions(allocator: std.mem.Allocator, context: athlete_profile.
     return .{ .available = try translateIds(allocator, context.available_equipment_ids), .excluded = excluded.items };
 }
 
-fn validateSelectedExercise(exercise: *const training.Exercise, context: athlete_profile.Resolved, restrictions: caudex.exercise_knowledge.SetupFilter) ExecuteError!void {
-    for (context.excluded_exercises) |excluded| if (std.mem.eql(u8, excluded.exercise_id, exercise.id.bytes)) return error.InvalidRequest;
-    // Missing inventory is a domain issue. Only classify a host restriction
-    // as a request error if it removes every otherwise feasible setup.
-    if (restrictions.available) |available| {
-        if (caudex.exercise_knowledge.requiredEquipmentSatisfied(exercise.*, available) and
-            !caudex.exercise_knowledge.equipmentAllowed(exercise.*, available, restrictions.excluded)) return error.InvalidRequest;
-    }
-    for (context.restrictions) |restriction| switch (restriction.value.target_kind) {
-        .exercise => if (std.mem.eql(u8, restriction.value.target_id, exercise.id.bytes)) return error.InvalidRequest,
-        .movement_pattern => if (caudex.exercise_knowledge.hasMovementPattern(exercise.*, restriction.value.target_id)) return error.InvalidRequest,
-        .restriction_tag => if (caudex.exercise_knowledge.hasRestriction(exercise.*, restriction.value.target_id)) return error.InvalidRequest,
-        .equipment => {},
-        .exercise_family => if (exercise.knowledge) |knowledge| if (knowledge.familyId) |family| if (std.mem.eql(u8, family, restriction.value.target_id)) return error.InvalidRequest,
-    };
-}
-
-fn executeProgramEvaluation(runtime: *Runtime, input: []const u8, out: *OwnedBuffer) ExecuteError!void {
+fn executeProgramEvaluation(runtime: *Runtime, input: []const u8, out: *OwnedBuffer, diagnose: bool) ExecuteError!void {
     const document = try canonical_json.decodeProgramEvaluationRequest(runtime.allocator(), input, .{});
     defer document.deinit();
     var arena = std.heap.ArenaAllocator.init(runtime.allocator());
@@ -2191,8 +2251,38 @@ fn executeProgramEvaluation(runtime: *Runtime, input: []const u8, out: *OwnedBuf
     const completed_snapshot = [_]training.CompletedWorkout{completed};
     var validation_storage: [64]training.ValidationIssue = undefined;
     const validation_issues = training.validate(catalog, .{ .workouts = &completed_snapshot }, &validation_storage) catch return error.OutputLimitReached;
-    if (validation_issues.len != 0) return error.InvalidRequest;
-    var evaluated = programming.evaluateFixedSession(runtime.allocator(), document.value.recommendation, completed) catch |err| return mapProgrammingError(err);
+    if (validation_issues.len != 0) {
+        if (diagnose) if (try recommendationRejection(allocator, document.value, .{ .training_issue = validation_issues[0] }, error.InvalidRequest)) |issue| return reject(runtime, out, document.value, issue);
+        return error.InvalidRequest;
+    }
+    var failure: programming.EvaluationFailure = .{};
+    const prescription = document.value.recommendation;
+    var evaluated = programming.evaluateFixedSessionWithDiagnostics(runtime.allocator(), prescription, completed, &failure) catch |err| {
+        if (!diagnose or err == error.OutOfMemory or err == error.OutputLimitReached) return mapProgrammingError(err);
+        const path = switch (err) {
+            error.UnsupportedProgressionVersion,
+            error.RecommendationProvenanceMismatch,
+            error.ProgressionStateMismatch,
+            error.InvalidProgressionConfig,
+            => if (failure.prescription_index) |i|
+                try std.fmt.allocPrint(allocator, "/recommendation/exercises/{d}/programming", .{i})
+            else
+                "/recommendation/programming",
+            else => if (failure.completed_index) |i|
+                try std.fmt.allocPrint(allocator, "/completedWorkout/exercises/{d}", .{i})
+            else
+                "/completedWorkout",
+        };
+        return reject(runtime, out, document.value, .{
+            .code = "evaluation.rejected",
+            .path = path,
+            .workout_id = completed.id.bytes,
+            .exercise_id = if (failure.completed_index) |i| completed.exercises[i].exercise_id.bytes else null,
+            .provenance = if (failure.prescription_index) |i| prescription.exercises[i].programming else null,
+            .rule = @errorName(err),
+            .message = "The recorded workout could not be evaluated against this prescription.",
+        });
+    };
     defer evaluated.deinit();
     const exercise_results = evaluated.evaluation.exercises;
     const proposals = allocator.alloc(canonical.ProgressionStateProposal, evaluated.evaluation.state_proposals.len) catch return error.OutOfMemory;
@@ -2230,18 +2320,26 @@ fn executeProgramEvaluation(runtime: *Runtime, input: []const u8, out: *OwnedBuf
 }
 
 fn translateProgression(allocator: std.mem.Allocator, source: canonical.ProgressionAssignment) ExecuteError!programming.Method {
+    var parsing_state = false;
+    return translateAssignment(allocator, source, &parsing_state);
+}
+
+fn translateAssignment(allocator: std.mem.Allocator, source: canonical.ProgressionAssignment, parsing_state: *bool) ExecuteError!programming.Method {
     if (source.methodology.configVersion != 1) return error.UnsupportedVersion;
     _ = try resolvedVersion(source.methodology.versionRequirement);
     if (std.mem.eql(u8, source.methodology.id, double_progression.methodology_id)) {
-        const config = std.json.parseFromValueLeaky(double_progression.Config, allocator, source.methodology.config, .{ .ignore_unknown_fields = false }) catch return error.InvalidRequest;
+        const config = std.json.parseFromValueLeaky(double_progression.Config, allocator, source.methodology.config, .{ .ignore_unknown_fields = false }) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidRequest;
+        parsing_state.* = true;
         return .{ .double_progression = .{ .config = config, .state = try translateState(allocator, source.state, config) } };
     }
     if (std.mem.eql(u8, source.methodology.id, rpe_top_set_backoff.methodology_id)) {
-        const config = std.json.parseFromValueLeaky(rpe_top_set_backoff.Config, allocator, source.methodology.config, .{ .ignore_unknown_fields = false }) catch return error.InvalidRequest;
+        const config = std.json.parseFromValueLeaky(rpe_top_set_backoff.Config, allocator, source.methodology.config, .{ .ignore_unknown_fields = false }) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidRequest;
+        parsing_state.* = true;
         return .{ .rpe_top_set_backoff = .{ .config = config, .state = try translateRpeState(allocator, source.state) } };
     }
     if (std.mem.eql(u8, source.methodology.id, exercise_policy.methodology_id)) {
         const config = std.json.parseFromValueLeaky(exercise_policy.Config, allocator, source.methodology.config, .{}) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidRequest;
+        parsing_state.* = true;
         const state: ?exercise_policy.State = if (source.state) |input| blk: {
             if (input.schemaVersion != exercise_policy.state_schema_version) return error.UnsupportedVersion;
             const data = std.json.parseFromValueLeaky(exercise_policy.StateData, allocator, input.data, .{}) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidRequest;
@@ -2266,24 +2364,6 @@ fn valueToJson(allocator: std.mem.Allocator, value: anytype) ExecuteError!std.js
     return std.json.parseFromSliceLeaky(std.json.Value, allocator, bytes, .{}) catch return error.InvalidRequest;
 }
 
-fn boundaryMeasurement(
-    allocator: std.mem.Allocator,
-    measurement: primitives.Measurement,
-) ExecuteError!canonical.Measurement {
-    return .{
-        .amount = try formatDecimal(allocator, measurement.value),
-        .unit = measurement.unit.code(),
-    };
-}
-
-fn formatDecimal(
-    allocator: std.mem.Allocator,
-    decimal: primitives.Decimal,
-) ExecuteError![]const u8 {
-    const storage = try allocator.alloc(u8, 64);
-    return decimal.format(storage) catch return error.OutputLimitReached;
-}
-
 fn translateRpeState(
     allocator: std.mem.Allocator,
     source: ?canonical.MethodologyState,
@@ -2297,7 +2377,7 @@ fn translateRpeState(
         allocator,
         state.data,
         .{ .ignore_unknown_fields = false },
-    ) catch return error.InvalidRequest;
+    ) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidRequest;
     return .{ .schemaVersion = state.schemaVersion, .data = data };
 }
 
@@ -2311,11 +2391,7 @@ const EvaluationWireResult = struct {
     metadata: canonical.ResultMetadata,
 };
 
-fn executeEvaluation(
-    runtime: *Runtime,
-    input: []const u8,
-    out: *OwnedBuffer,
-) ExecuteError!void {
+fn executeEvaluation(runtime: *Runtime, input: []const u8, out: *OwnedBuffer, diagnose: bool) ExecuteError!void {
     const document = try canonical_json.decodeEvaluationRequest(
         runtime.allocator(),
         input,
@@ -2330,7 +2406,20 @@ fn executeEvaluation(
         document.value,
     );
     var engine_output: engine.EvaluationOutput = .{};
-    const evaluation = try engine.evaluatePerformance(request, &engine_output);
+    const evaluation = engine.evaluatePerformance(request, &engine_output) catch |err| {
+        if (diagnose and err == error.InvalidRequest) {
+            const failure = engine_output.failure;
+            if (try recommendationRejection(arena.allocator(), document.value, failure, err)) |issue| return reject(runtime, out, document.value, issue);
+            return reject(runtime, out, document.value, .{
+                .code = "evaluation.rejected",
+                .path = "/completedWorkout",
+                .workout_id = document.value.completedWorkout.id,
+                .rule = failure.rule orelse @errorName(err),
+                .message = "The recorded workout could not be evaluated.",
+            });
+        }
+        return err;
+    };
 
     const exercise_count = evaluation.exercises.len;
     const exercises = arena.allocator().alloc(
@@ -2455,7 +2544,7 @@ fn translateEvaluationRequest(
         allocator,
         request.methodology.config,
         .{ .ignore_unknown_fields = false },
-    ) catch return error.InvalidRequest;
+    ) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidRequest;
     const completed_workout = allocator.create(training.CompletedWorkout) catch
         return error.OutOfMemory;
     completed_workout.* = .{
@@ -2532,7 +2621,7 @@ fn translateRequest(
         allocator,
         request.methodology.config,
         .{ .ignore_unknown_fields = false },
-    ) catch return error.InvalidRequest;
+    ) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidRequest;
     const catalog = try translateCatalog(allocator, request.catalog);
     const history = try translateHistory(allocator, request.history);
     const equipment = try translateIds(allocator, context.available_equipment_ids);
@@ -3186,7 +3275,7 @@ fn translateState(
             allocator,
             exercise_value,
             .{},
-        ) catch return error.InvalidRequest;
+        ) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidRequest;
         return .{
             .schemaVersion = state.schemaVersion,
             .data = .{ .exercises = exercises },
@@ -3213,7 +3302,7 @@ fn translateState(
             allocator,
             load_value,
             .{},
-        ) catch return error.InvalidRequest;
+        ) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidRequest;
         exercises[index] = .{
             .exerciseId = entry.key_ptr.*,
             .load = load,
@@ -3581,4 +3670,19 @@ test "declarative program validation localizes invalid schedules and pins normal
             try t.expectError(error.InvalidRequest, translateProgramDefinition(t.allocator, document));
         }
     }
+}
+
+test "adaptive operation schema covers the nested request union exactly" {
+    const schema = try std.json.parseFromSlice(
+        std.json.Value,
+        std.testing.allocator,
+        @embedFile("../schemas/adaptation/v1/adaptation.schema.json"),
+        .{},
+    );
+    defer schema.deinit();
+    const definitions = schema.value.object.get("$defs").?.object;
+    const tags = definitions.get("AdaptiveRequestOperation").?.object.get("properties").?.object;
+    const fields = std.meta.fields(@FieldType(caudex.adaptive_workflow.Request, "operation"));
+    try std.testing.expectEqual(fields.len, tags.count());
+    inline for (fields) |field| try std.testing.expect(tags.contains(field.name));
 }

@@ -51,7 +51,7 @@ import type {
   ProgramState,
 } from "@caudex-workout/engine";
 
-export const INDEXEDDB_SCHEMA_VERSION = 6;
+export const INDEXEDDB_SCHEMA_VERSION = 7;
 
 const CATALOG_STORE = "catalog";
 const HISTORY_STORE = "history";
@@ -65,6 +65,17 @@ const ATHLETE_PROFILE_STORE = "athlete_profiles";
 const PROGRAM_DEFINITION_STORE = "program_definitions";
 const PROGRAM_INSTANCE_STORE = "program_instances";
 const PROGRAM_OCCURRENCE_STORE = "program_occurrences";
+
+const PROGRAM_JOURNAL_STORE = "accepted_program_recommendations";
+const PROGRESSION_STATE_STORE = "progression_state";
+const PROGRAM_STATE_STORE = "program_state";
+
+const PORTABLE_STORES = [
+  CATALOG_STORE, HISTORY_STORE, STATE_STORE, JOURNAL_STORE, ACTIVE_WORKOUT_STORE,
+  TEMPLATE_STORE, RECOVERY_STORE, CATALOG_REFERENCE_STORE, ATHLETE_PROFILE_STORE,
+  PROGRAM_DEFINITION_STORE, PROGRAM_INSTANCE_STORE, PROGRAM_OCCURRENCE_STORE,
+  PROGRAM_JOURNAL_STORE, PROGRESSION_STATE_STORE, PROGRAM_STATE_STORE,
+];
 
 interface CatalogRow {
   hostScopeKey: string;
@@ -546,26 +557,35 @@ export class IndexedDbPersistenceAdapter
 
   async exportPortable(query: PortableExportQuery): Promise<PortableDocument> {
     const database = await this.#open();
-    const stores = [CATALOG_STORE, HISTORY_STORE, STATE_STORE, JOURNAL_STORE, ACTIVE_WORKOUT_STORE, TEMPLATE_STORE, RECOVERY_STORE, CATALOG_REFERENCE_STORE, ATHLETE_PROFILE_STORE, PROGRAM_DEFINITION_STORE, PROGRAM_INSTANCE_STORE, PROGRAM_OCCURRENCE_STORE];
-    const transaction = database.transaction(stores, "readonly");
+    const transaction = database.transaction(PORTABLE_STORES, "readonly");
     const scope = query.hostScopeKey;
-    const catalogPromise = request<CatalogRow[]>(transaction.objectStore(CATALOG_STORE).index("by_scope").getAll(scope));
-    const historyPromise = request<HistoryRow[]>(transaction.objectStore(HISTORY_STORE).getAll());
-    const statePromise = request<StateRow[]>(transaction.objectStore(STATE_STORE).getAll());
-    const journalPromise = request<JournalRow[]>(transaction.objectStore(JOURNAL_STORE).getAll());
-    const activePromise = request<ActiveWorkoutRow[]>(transaction.objectStore(ACTIVE_WORKOUT_STORE).getAll());
-    const templatePromise = request<TemplateRow[]>(transaction.objectStore(TEMPLATE_STORE).getAll());
-    const recoveryPromise = request<RecoveryRow[]>(transaction.objectStore(RECOVERY_STORE).getAll());
-    const referencesPromise = request<CatalogReferenceRow[]>(transaction.objectStore(CATALOG_REFERENCE_STORE).getAll());
-    const profilesPromise = request<Array<AthleteProfileRow & { hostScopeKey: string; athleteProfileId: string }>>(transaction.objectStore(ATHLETE_PROFILE_STORE).getAll());
-    const programDefinitionsPromise = request<ProgramDefinitionRow[]>(transaction.objectStore(PROGRAM_DEFINITION_STORE).getAll());
-    const programInstancesPromise = request<ProgramInstanceRow[]>(transaction.objectStore(PROGRAM_INSTANCE_STORE).getAll());
-    const programOccurrencesPromise = request<ProgramOccurrenceRow[]>(transaction.objectStore(PROGRAM_OCCURRENCE_STORE).getAll());
-    const [catalog, history, states, journal, active, templates, recovery, references, profiles, programDefinitions, programInstances, programOccurrences] = await Promise.all([
-      catalogPromise, historyPromise, statePromise, journalPromise, activePromise, templatePromise, recoveryPromise, referencesPromise, profilesPromise, programDefinitionsPromise, programInstancesPromise, programOccurrencesPromise,
+    const range = portableScopeRange(scope);
+    const [
+      catalog, history, states, journal, active, templates, recovery, references, profiles,
+      programDefinitions, programInstances, programOccurrences,
+      acceptedProgramRecommendations, progressionStates, programStates,
+    ] = await Promise.all([
+      request<CatalogRow[]>(transaction.objectStore(CATALOG_STORE).getAll(range)),
+      request<HistoryRow[]>(transaction.objectStore(HISTORY_STORE).getAll(range)),
+      request<StateRow[]>(transaction.objectStore(STATE_STORE).getAll(range)),
+      request<JournalRow[]>(transaction.objectStore(JOURNAL_STORE).getAll(range)),
+      request<ActiveWorkoutRow[]>(transaction.objectStore(ACTIVE_WORKOUT_STORE).getAll(range)),
+      request<TemplateRow[]>(transaction.objectStore(TEMPLATE_STORE).getAll(range)),
+      request<RecoveryRow[]>(transaction.objectStore(RECOVERY_STORE).getAll(range)),
+      request<CatalogReferenceRow[]>(transaction.objectStore(CATALOG_REFERENCE_STORE).getAll(range)),
+      request<Array<AthleteProfileRow & { hostScopeKey: string; athleteProfileId: string }>>(transaction.objectStore(ATHLETE_PROFILE_STORE).getAll(range)),
+      request<ProgramDefinitionRow[]>(transaction.objectStore(PROGRAM_DEFINITION_STORE).getAll(range)),
+      request<ProgramInstanceRow[]>(transaction.objectStore(PROGRAM_INSTANCE_STORE).getAll(range)),
+      request<ProgramOccurrenceRow[]>(transaction.objectStore(PROGRAM_OCCURRENCE_STORE).getAll(range)),
+      request<NonNullable<PortableDocument["acceptedProgramRecommendations"]>>(transaction.objectStore(PROGRAM_JOURNAL_STORE).getAll(range)),
+      request<NonNullable<PortableDocument["progressionStates"]>>(transaction.objectStore(PROGRESSION_STATE_STORE).getAll(range)),
+      request<NonNullable<PortableDocument["programStates"]>>(transaction.objectStore(PROGRAM_STATE_STORE).getAll(range)),
     ]);
     await transactionDone(transaction, "exportPortable");
     const document: PortableDocument = {
+      acceptedProgramRecommendations: acceptedProgramRecommendations.sort((left, right) => portableCompare(left.id, right.id)),
+      progressionStates: progressionStates.sort((left, right) => portableCompare(left.stateId, right.stateId)),
+      programStates: programStates.sort((left, right) => portableCompare(left.programId, right.programId)),
       schemaVersion: 1,
       exportedAt: query.exportedAt,
       catalogReferences: references.filter((row) => row.hostScopeKey === scope)
@@ -622,39 +642,42 @@ export class IndexedDbPersistenceAdapter
   }
 
   async importPortable(input: PortableImportRequest): Promise<PortableImportPlan> {
+    input = structuredClone(input);
     const plan = validatePortableRequest(input);
-    if (!plan.valid || input.dryRun !== false) return plan;
+    if (!plan.valid) return plan;
     const database = await this.#open();
-    const storeNames = [CATALOG_STORE, HISTORY_STORE, STATE_STORE, JOURNAL_STORE, ACTIVE_WORKOUT_STORE, TEMPLATE_STORE, RECOVERY_STORE, CATALOG_REFERENCE_STORE, ATHLETE_PROFILE_STORE, PROGRAM_DEFINITION_STORE, PROGRAM_INSTANCE_STORE, PROGRAM_OCCURRENCE_STORE];
-    const transaction = database.transaction(storeNames, "readwrite");
+    const transaction = database.transaction(PORTABLE_STORES, plan.dryRun ? "readonly" : "readwrite");
     try {
-      if (input.mode === "replace") {
+      if (!plan.dryRun && input.mode === "replace") {
         const scopes = portableScopes(input.document);
-        const keyPromises = storeNames.map((name) => request<IDBValidKey[]>(transaction.objectStore(name).getAllKeys()));
-        const allKeys = await Promise.all(keyPromises);
-        for (const [index, name] of storeNames.entries()) {
+        for (const name of PORTABLE_STORES) {
           const store = transaction.objectStore(name);
-          for (const key of allKeys[index] ?? []) {
-            const scope = Array.isArray(key) ? String(key[0]) : "";
-            if (scopes.has(scope)) store.delete(key);
-          }
+          for (const scope of scopes) store.delete(portableScopeRange(scope));
         }
       }
-      const conflicts = input.mode === "merge" ? await portableConflicts(transaction, input.document) : new Set<string>();
+      const conflicts = input.mode === "merge" && input.conflictPolicy !== "overwrite"
+        ? await portableConflicts(transaction, input.document)
+        : new Map<object, string>();
       if (input.conflictPolicy === "reject" && conflicts.size !== 0) {
-        transaction.abort();
         return withConflictIssues(plan, conflicts);
       }
-      const shouldWrite = (key: string): boolean => input.conflictPolicy !== "keepExisting" || !conflicts.has(key);
-      for (const record of input.document.catalogReferences ?? []) if (shouldWrite(`reference:${record.hostScopeKey}:${record.exerciseId}`))
+      if (plan.dryRun) return plan;
+      const shouldWrite = (record: object): boolean => !conflicts.has(record);
+      for (const record of input.document.acceptedProgramRecommendations ?? []) if (shouldWrite(record))
+        transaction.objectStore(PROGRAM_JOURNAL_STORE).put(record);
+      for (const record of input.document.progressionStates ?? []) if (shouldWrite(record))
+        transaction.objectStore(PROGRESSION_STATE_STORE).put(record);
+      for (const record of input.document.programStates ?? []) if (shouldWrite(record))
+        transaction.objectStore(PROGRAM_STATE_STORE).put(record);
+      for (const record of input.document.catalogReferences ?? []) if (shouldWrite(record))
         transaction.objectStore(CATALOG_REFERENCE_STORE).put(record satisfies CatalogReferenceRow);
-      for (const record of input.document.customExercises ?? []) if (shouldWrite(`catalog:${record.hostScopeKey}:${record.exercise.id}`))
+      for (const record of input.document.customExercises ?? []) if (shouldWrite(record))
         transaction.objectStore(CATALOG_STORE).put({ hostScopeKey: record.hostScopeKey, exerciseId: record.exercise.id, exercise: record.exercise } satisfies CatalogRow);
-      for (const record of input.document.templates ?? []) if (shouldWrite(`template:${record.hostScopeKey}:${record.template.id}`))
+      for (const record of input.document.templates ?? []) if (shouldWrite(record))
         transaction.objectStore(TEMPLATE_STORE).put({ hostScopeKey: record.hostScopeKey, template: record.template, revision: record.template.revision } satisfies TemplateRow);
-      for (const record of input.document.athleteProfiles ?? []) if (shouldWrite(`profile:${record.hostScopeKey}:${record.profile.id}`))
+      for (const record of input.document.athleteProfiles ?? []) if (shouldWrite(record))
         transaction.objectStore(ATHLETE_PROFILE_STORE).put({ hostScopeKey: record.hostScopeKey, athleteProfileId: record.profile.id, key: { hostScopeKey: record.hostScopeKey, athleteProfileId: record.profile.id }, profile: record.profile, revision: record.profile.revision ?? 0 });
-      for (const record of input.document.programDefinitions ?? []) if (shouldWrite(`program_definition:${record.hostScopeKey}:${record.definition.id}:${record.definition.version}`)) {
+      for (const record of input.document.programDefinitions ?? []) if (shouldWrite(record)) {
         const definitionStore = transaction.objectStore(PROGRAM_DEFINITION_STORE);
         const definitionKey: [string, string, string] = [record.hostScopeKey, record.definition.id, record.definition.version];
         const existing = await request<ProgramDefinitionRow | undefined>(definitionStore.get(definitionKey));
@@ -668,22 +691,22 @@ export class IndexedDbPersistenceAdapter
           definitionStore.add({ key: { hostScopeKey: record.hostScopeKey, definitionId: record.definition.id, definitionVersion: record.definition.version }, definition: record.definition } satisfies ProgramDefinitionRow);
         }
       }
-      for (const record of input.document.programInstances ?? []) if (shouldWrite(`program_instance:${record.hostScopeKey}:${record.instance.id}`))
+      for (const record of input.document.programInstances ?? []) if (shouldWrite(record))
         transaction.objectStore(PROGRAM_INSTANCE_STORE).put({ key: { hostScopeKey: record.hostScopeKey, instanceId: record.instance.id }, instance: record.instance, planningState: record.planningState ?? null } satisfies ProgramInstanceRow);
-      for (const record of input.document.programOccurrences ?? []) if (shouldWrite(`program_occurrence:${record.hostScopeKey}:${record.occurrence.instanceId}:${record.occurrence.occurrenceId}`))
+      for (const record of input.document.programOccurrences ?? []) if (shouldWrite(record))
         transaction.objectStore(PROGRAM_OCCURRENCE_STORE).put({ key: { hostScopeKey: record.hostScopeKey, instanceId: record.occurrence.instanceId, occurrenceId: record.occurrence.occurrenceId }, occurrence: record.occurrence } satisfies ProgramOccurrenceRow);
-      for (const record of input.document.activeWorkouts ?? []) if (shouldWrite(`active:${record.hostScopeKey}:${record.workoutId}`)) {
+      for (const record of input.document.activeWorkouts ?? []) if (shouldWrite(record)) {
         const workout = record.snapshot.workouts?.find((candidate) => candidate.id === record.workoutId);
         if (!workout) throw new PersistenceAdapterError("invalid_data", "importPortable", "An active-workout record does not contain its workout.");
         transaction.objectStore(ACTIVE_WORKOUT_STORE).put({ ...record, revision: workout.revision } satisfies ActiveWorkoutRow);
       }
-      for (const record of input.document.completedWorkouts ?? []) if (shouldWrite(`history:${record.hostScopeKey}:${record.workout.id}`))
+      for (const record of input.document.completedWorkouts ?? []) if (shouldWrite(record))
         transaction.objectStore(HISTORY_STORE).put({ hostScopeKey: record.hostScopeKey, completedAt: record.workout.completedAt, workoutId: record.workout.id, workout: record.workout, timing: record.timing } satisfies HistoryRow);
-      for (const record of input.document.acceptedRecommendations ?? []) if (shouldWrite(`journal:${record.hostScopeKey}:${record.id}`))
+      for (const record of input.document.acceptedRecommendations ?? []) if (shouldWrite(record))
         transaction.objectStore(JOURNAL_STORE).put(record satisfies JournalRow);
-      for (const record of input.document.methodologyStates ?? []) if (shouldWrite(`state:${record.hostScopeKey}:${record.methodologyId}`))
+      for (const record of input.document.methodologyStates ?? []) if (shouldWrite(record))
         transaction.objectStore(STATE_STORE).put({ key: { hostScopeKey: record.hostScopeKey, methodologyId: record.methodologyId }, methodologyVersion: record.methodologyVersion, state: record.state, revision: record.revision, revisionNumber: parseRevision(record.revision), updatedAt: record.updatedAt } satisfies StateRow);
-      for (const record of input.document.workflowRecovery ?? []) if (shouldWrite(`recovery:${record.hostScopeKey}:${record.workflowId}`))
+      for (const record of input.document.workflowRecovery ?? []) if (shouldWrite(record))
         transaction.objectStore(RECOVERY_STORE).put(record satisfies RecoveryRow);
       await transactionDone(transaction, "importPortable");
       return plan;
@@ -730,13 +753,23 @@ function validatePortableRequest(input: PortableImportRequest): PortableImportPl
     if (issues.length < 256) issues.push({ code, path, message, severity: "error" });
   };
   try {
-    if (new TextEncoder().encode(JSON.stringify(document)).byteLength > 4 * 1024 * 1024) add("portable.byte_limit_exceeded", "/document", "The portable document exceeds the 4 MiB encoded limit.");
+    if (new TextEncoder().encode(JSON.stringify(document, (_key, value) => {
+      if (typeof value === "number" && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value))))
+        add("portable.invalid_data", "/document", "A number cannot be represented safely in JavaScript.");
+      return value;
+    })).byteLength > 4 * 1024 * 1024) add("portable.byte_limit_exceeded", "/document", "The portable document exceeds the 4 MiB encoded limit.");
   } catch {
     add("portable.invalid_data", "/document", "The portable document is not JSON serializable.");
   }
+  if ((input.mode !== "merge" && input.mode !== "replace") ||
+      !["keepExisting", "overwrite", "reject"].includes(input.conflictPolicy))
+    add("portable.invalid_data", "/document", "Unknown import mode or conflict policy.");
   if (input.schemaVersion !== 1 || document.schemaVersion !== 1) add("portable.unsupported_version", "/schemaVersion", "Only portable schema version 1 is supported.");
   if (!validTimestamp(document.exportedAt)) add("portable.timestamp_invalid", "/document/exportedAt", "The export timestamp is not valid RFC 3339.");
   const collections = {
+    acceptedProgramRecommendations: document.acceptedProgramRecommendations ?? [],
+    progressionStates: document.progressionStates ?? [],
+    programStates: document.programStates ?? [],
     catalogReferences: document.catalogReferences ?? [], customExercises: document.customExercises ?? [], templates: document.templates ?? [], athleteProfiles: document.athleteProfiles ?? [],
     programDefinitions: document.programDefinitions ?? [], programInstances: document.programInstances ?? [], programOccurrences: document.programOccurrences ?? [],
     activeWorkouts: document.activeWorkouts ?? [], completedWorkouts: document.completedWorkouts ?? [], acceptedRecommendations: document.acceptedRecommendations ?? [],
@@ -744,7 +777,15 @@ function validatePortableRequest(input: PortableImportRequest): PortableImportPl
   };
   for (const [name, values] of Object.entries(collections)) if (values.length > 10_000)
     add("portable.record_limit_exceeded", `/document/${name}`, "Portable record collections are limited to 10,000 entries.");
+  function scopedKey(scope: string, id: string, name: string): string {
+    if (typeof scope !== "string" || typeof id !== "string")
+      add("portable.invalid_data", `/document/${name}`, "A portable scope and record ID must be strings.");
+    return `${scope}\0${id}`;
+  }
   const keyed: Array<[string, string[]]> = [
+    ["acceptedProgramRecommendations", collections.acceptedProgramRecommendations.map((value) => scopedKey(value.hostScopeKey, value.id, "acceptedProgramRecommendations"))],
+    ["progressionStates", collections.progressionStates.map((value) => scopedKey(value.hostScopeKey, value.stateId, "progressionStates"))],
+    ["programStates", collections.programStates.map((value) => scopedKey(value.hostScopeKey, value.programId, "programStates"))],
     ["catalogReferences", collections.catalogReferences.map((value) => `${value.hostScopeKey}\0${value.exerciseId}`)],
     ["customExercises", collections.customExercises.map((value) => `${value.hostScopeKey}\0${value.exercise.id}`)],
     ["templates", collections.templates.map((value) => `${value.hostScopeKey}\0${value.template.id}`)],
@@ -801,7 +842,7 @@ function validatePortableRequest(input: PortableImportRequest): PortableImportPl
   }
   for (const [name, keys] of keyed) for (let index = 1; index < keys.length; index += 1) {
     if (keys[index] === keys[index - 1]) add("portable.duplicate_id", `/document/${name}`, "Portable record IDs must be unique within each record kind.");
-    else if ((keys[index] ?? "") < (keys[index - 1] ?? "")) add("portable.order_invalid", `/document/${name}`, "Portable records must be sorted by their stable key.");
+    else if (portableCompare(keys[index], keys[index - 1]) < 0) add("portable.order_invalid", `/document/${name}`, "Portable records must be sorted by their stable key.");
   }
   const exerciseKeys = new Set([
     ...collections.catalogReferences.map((value) => `${value.hostScopeKey}\0${value.exerciseId}`),
@@ -826,7 +867,7 @@ function validatePortableRequest(input: PortableImportRequest): PortableImportPl
     if (!exerciseKeys.has(`${record.hostScopeKey}\0${exercise.exerciseId}`)) add("portable.catalog_reference_missing", "/document/completedWorkouts", "A completed workout exercise has no catalog reference or embedded custom exercise.");
   const validateMetrics = (metrics: readonly { value: { amount: string; unit: string } }[] | undefined, path: string) => {
     for (const metric of metrics ?? []) {
-      if (!/^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/.test(metric.value.amount)) add("portable.decimal_invalid", path, "A metric amount is not an exact canonical decimal.");
+      if (typeof metric.value.amount !== "string" || !/^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/.test(metric.value.amount)) add("portable.decimal_invalid", path, "A metric amount is not an exact canonical decimal.");
       if (!PORTABLE_UNITS.has(metric.value.unit)) add("portable.unit_unknown", path, "A metric unit is not supported by this protocol version.");
     }
   };
@@ -847,6 +888,15 @@ function validatePortableRequest(input: PortableImportRequest): PortableImportPl
     if (!validTimestamp(record.acceptedAt)) add("portable.timestamp_invalid", "/document/acceptedRecommendations", "An accepted-recommendation timestamp is invalid.");
     for (const exercise of record.result.recommendation?.exercises ?? []) for (const set of exercise.sets) validateMetrics(set.targetMetrics, "/document/acceptedRecommendations");
   }
+  for (const record of collections.acceptedProgramRecommendations) {
+    const path = "/document/acceptedProgramRecommendations";
+    if (!validTimestamp(record.acceptedAt)) add("portable.timestamp_invalid", path, "An accepted program recommendation timestamp is invalid.");
+    for (const exercise of record.result.recommendation?.exercises ?? []) for (const set of exercise.sets) validateMetrics(set.targetMetrics, path);
+  }
+  for (const name of ["progressionStates", "programStates"] as const) for (const record of collections[name]) {
+    if (!validTimestamp(record.updatedAt)) add("portable.timestamp_invalid", `/document/${name}`, "A state timestamp is invalid.");
+    if (typeof record.revision !== "string") add("portable.revision_invalid", `/document/${name}`, "State revisions must be opaque strings.");
+  }
   for (const record of collections.templates) if (!isSafeRevision(record.template.revision)) add("portable.revision_invalid", "/document/templates", "A workout-template revision must be a non-negative safe integer.");
   for (const record of collections.methodologyStates) {
     if (!validTimestamp(record.updatedAt)) add("portable.timestamp_invalid", "/document/methodologyStates", "A methodology-state timestamp is invalid.");
@@ -856,7 +906,7 @@ function validatePortableRequest(input: PortableImportRequest): PortableImportPl
   return {
     schemaVersion: 1,
     valid: issues.length === 0,
-    dryRun: input.dryRun ?? true,
+    dryRun: input.dryRun !== false,
     mode: input.mode,
     conflictPolicy: input.conflictPolicy,
     counts: Object.fromEntries(Object.entries(collections).map(([name, values]) => [name, values.length])) as unknown as PortableImportPlan["counts"],
@@ -872,7 +922,14 @@ function validRevision(value: string): boolean {
   return /^(0|[1-9][0-9]*)$/.test(value) && isSafeRevision(Number(value));
 }
 function portableCompare(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
+  // Zig orders UTF-8 bytes. UTF-16 string comparison misorders supplementary characters.
+  for (let i = 0; i < left.length && i < right.length;) {
+    const a = left.codePointAt(i)!;
+    const b = right.codePointAt(i)!;
+    if (a !== b) return a - b;
+    i += a > 0xffff ? 2 : 1;
+  }
+  return left.length - right.length;
 }
 function validTiming(timing: TrackedWorkout["timing"], start: string, end?: string): boolean {
   if (timing == null) return true;
@@ -882,7 +939,7 @@ function validTiming(timing: TrackedWorkout["timing"], start: string, end?: stri
   return end === undefined ? elapsedMs <= span : elapsedMs === span;
 }
 function validTimestamp(value: string): boolean {
-  if (value.length > 64) return false;
+  if (typeof value !== "string" || value.length > 64) return false;
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/.exec(value);
   if (!match) return false;
   const year = Number(match[1]);
@@ -916,8 +973,16 @@ function isConstraintError(error: unknown): boolean {
     error.cause.name === "ConstraintError";
 }
 
+function portableScopeRange(scope: string): IDBKeyRange {
+  // Every portable primary key starts with scope followed by a string. Arrays sort after strings.
+  return IDBKeyRange.bound([scope], [scope, []], false, true);
+}
+
 function portableScopes(document: PortableDocument): Set<string> {
   return new Set([
+    ...(document.acceptedProgramRecommendations ?? []).map((value) => value.hostScopeKey),
+    ...(document.progressionStates ?? []).map((value) => value.hostScopeKey),
+    ...(document.programStates ?? []).map((value) => value.hostScopeKey),
     ...(document.catalogReferences ?? []).map((value) => value.hostScopeKey),
     ...(document.customExercises ?? []).map((value) => value.hostScopeKey),
     ...(document.templates ?? []).map((value) => value.hostScopeKey),
@@ -933,45 +998,58 @@ function portableScopes(document: PortableDocument): Set<string> {
   ]);
 }
 
-async function portableConflicts(transaction: IDBTransaction, document: PortableDocument): Promise<Set<string>> {
-  const stores = [CATALOG_STORE, HISTORY_STORE, STATE_STORE, JOURNAL_STORE, ACTIVE_WORKOUT_STORE, TEMPLATE_STORE, RECOVERY_STORE, CATALOG_REFERENCE_STORE, ATHLETE_PROFILE_STORE, PROGRAM_DEFINITION_STORE, PROGRAM_INSTANCE_STORE, PROGRAM_OCCURRENCE_STORE];
-  const requests = stores.map((name) => request<unknown[]>(transaction.objectStore(name).getAll()));
-  const [catalog, history, states, journal, active, templates, recovery, references, profiles, programDefinitions, programInstances, programOccurrences] = await Promise.all(requests) as [CatalogRow[], HistoryRow[], StateRow[], JournalRow[], ActiveWorkoutRow[], TemplateRow[], RecoveryRow[], CatalogReferenceRow[], Array<AthleteProfileRow & { hostScopeKey: string; athleteProfileId: string }>, ProgramDefinitionRow[], ProgramInstanceRow[], ProgramOccurrenceRow[]];
-  const existing = new Set<string>([
-    ...catalog.map((row) => `catalog:${row.hostScopeKey}:${row.exerciseId}`),
-    ...history.map((row) => `history:${row.hostScopeKey}:${row.workoutId}`),
-    ...states.map((row) => `state:${row.key.hostScopeKey}:${row.key.methodologyId}`),
-    ...journal.map((row) => `journal:${row.hostScopeKey}:${row.id}`),
-    ...active.map((row) => `active:${row.hostScopeKey}:${row.workoutId}`),
-    ...templates.map((row) => `template:${row.hostScopeKey}:${row.template.id}`),
-    ...recovery.map((row) => `recovery:${row.hostScopeKey}:${row.workflowId}`),
-    ...references.map((row) => `reference:${row.hostScopeKey}:${row.exerciseId}`),
-    ...profiles.map((row) => `profile:${row.hostScopeKey}:${row.athleteProfileId}`),
-    ...programDefinitions.map((row) => `program_definition:${row.key.hostScopeKey}:${row.key.definitionId}:${row.key.definitionVersion}`),
-    ...programInstances.map((row) => `program_instance:${row.key.hostScopeKey}:${row.key.instanceId}`),
-    ...programOccurrences.map((row) => `program_occurrence:${row.key.hostScopeKey}:${row.key.instanceId}:${row.key.occurrenceId}`),
-  ]);
-  const incoming = [
-    ...(document.catalogReferences ?? []).map((row) => `reference:${row.hostScopeKey}:${row.exerciseId}`),
-    ...(document.customExercises ?? []).map((row) => `catalog:${row.hostScopeKey}:${row.exercise.id}`),
-    ...(document.completedWorkouts ?? []).map((row) => `history:${row.hostScopeKey}:${row.workout.id}`),
-    ...(document.methodologyStates ?? []).map((row) => `state:${row.hostScopeKey}:${row.methodologyId}`),
-    ...(document.acceptedRecommendations ?? []).map((row) => `journal:${row.hostScopeKey}:${row.id}`),
-    ...(document.activeWorkouts ?? []).map((row) => `active:${row.hostScopeKey}:${row.workoutId}`),
-    ...(document.templates ?? []).map((row) => `template:${row.hostScopeKey}:${row.template.id}`),
-    ...(document.athleteProfiles ?? []).map((row) => `profile:${row.hostScopeKey}:${row.profile.id}`),
-    ...(document.programDefinitions ?? []).map((row) => `program_definition:${row.hostScopeKey}:${row.definition.id}:${row.definition.version}`),
-    ...(document.programInstances ?? []).map((row) => `program_instance:${row.hostScopeKey}:${row.instance.id}`),
-    ...(document.programOccurrences ?? []).map((row) => `program_occurrence:${row.hostScopeKey}:${row.occurrence.instanceId}:${row.occurrence.occurrenceId}`),
-    ...(document.workflowRecovery ?? []).map((row) => `recovery:${row.hostScopeKey}:${row.workflowId}`),
-  ];
-  return new Set(incoming.filter((key) => existing.has(key)));
+async function portableConflicts(transaction: IDBTransaction, document: PortableDocument): Promise<Map<object, string>> {
+  // Query only incoming identities. Record references belong to the private request snapshot.
+  const checks: Promise<void>[] = [];
+  const conflicts = new Map<object, string>();
+  function check(collection: keyof PortableDocument, record: object, store: string, key: string[], index?: string): void {
+    const table = transaction.objectStore(store);
+    const source = index ? table.index(index) : table;
+    checks.push(request(source.getKey(key)).then((found) => {
+      if (found !== undefined) conflicts.set(record, `/document/${collection}`);
+    }));
+  }
+  for (const row of document.catalogReferences ?? [])
+    check("catalogReferences", row, CATALOG_REFERENCE_STORE, [row.hostScopeKey, row.exerciseId]);
+  for (const row of document.customExercises ?? [])
+    check("customExercises", row, CATALOG_STORE, [row.hostScopeKey, row.exercise.id]);
+  for (const row of document.templates ?? [])
+    check("templates", row, TEMPLATE_STORE, [row.hostScopeKey, row.template.id]);
+  for (const row of document.athleteProfiles ?? [])
+    check("athleteProfiles", row, ATHLETE_PROFILE_STORE, [row.hostScopeKey, row.profile.id]);
+  for (const row of document.programDefinitions ?? [])
+    check("programDefinitions", row, PROGRAM_DEFINITION_STORE, [row.hostScopeKey, row.definition.id, row.definition.version]);
+  for (const row of document.programInstances ?? [])
+    check("programInstances", row, PROGRAM_INSTANCE_STORE, [row.hostScopeKey, row.instance.id]);
+  for (const row of document.programOccurrences ?? [])
+    check("programOccurrences", row, PROGRAM_OCCURRENCE_STORE, [row.hostScopeKey, row.occurrence.instanceId, row.occurrence.occurrenceId]);
+  for (const row of document.activeWorkouts ?? [])
+    check("activeWorkouts", row, ACTIVE_WORKOUT_STORE, [row.hostScopeKey, row.workoutId]);
+  for (const row of document.completedWorkouts ?? [])
+    check("completedWorkouts", row, HISTORY_STORE, [row.hostScopeKey, row.workout.id], "by_scope_id");
+  for (const row of document.acceptedRecommendations ?? [])
+    check("acceptedRecommendations", row, JOURNAL_STORE, [row.hostScopeKey, row.id], "by_scope_id");
+  for (const row of document.acceptedProgramRecommendations ?? [])
+    check("acceptedProgramRecommendations", row, PROGRAM_JOURNAL_STORE, [row.hostScopeKey, row.id]);
+  for (const row of document.methodologyStates ?? [])
+    check("methodologyStates", row, STATE_STORE, [row.hostScopeKey, row.methodologyId]);
+  for (const row of document.progressionStates ?? [])
+    check("progressionStates", row, PROGRESSION_STATE_STORE, [row.hostScopeKey, row.stateId]);
+  for (const row of document.programStates ?? [])
+    check("programStates", row, PROGRAM_STATE_STORE, [row.hostScopeKey, row.programId]);
+  for (const row of document.workflowRecovery ?? [])
+    check("workflowRecovery", row, RECOVERY_STORE, [row.hostScopeKey, row.workflowId]);
+  await Promise.all(checks);
+  return conflicts;
 }
 
-function withConflictIssues(plan: PortableImportPlan, conflicts: Set<string>): PortableImportPlan {
-  return { ...plan, valid: false, issues: [...plan.issues, ...[...conflicts].slice(0, 256 - plan.issues.length).map((key) => ({
-    code: "portable.conflict", path: "/document", message: `A persisted record already exists for ${key}.`, severity: "error" as const,
-  }))] };
+function withConflictIssues(plan: PortableImportPlan, conflicts: Map<object, string>): PortableImportPlan {
+  const issues = [...plan.issues];
+  for (const path of conflicts.values()) {
+    if (issues.length === 256) break;
+    issues.push({ code: "portable.conflict", path, message: "A persisted record already exists for this scoped key.", severity: "error" });
+  }
+  return { ...plan, valid: false, issues };
 }
 
 function parseRevision(value: string): number {
@@ -1075,6 +1153,15 @@ function openDatabase(
     const open = factory.open(databaseName, INDEXEDDB_SCHEMA_VERSION);
     open.onupgradeneeded = () => {
       const database = open.result;
+      if (!database.objectStoreNames.contains(PROGRAM_JOURNAL_STORE)) {
+        database.createObjectStore(PROGRAM_JOURNAL_STORE, { keyPath: ["hostScopeKey", "id"] });
+      }
+      if (!database.objectStoreNames.contains(PROGRESSION_STATE_STORE)) {
+        database.createObjectStore(PROGRESSION_STATE_STORE, { keyPath: ["hostScopeKey", "stateId"] });
+      }
+      if (!database.objectStoreNames.contains(PROGRAM_STATE_STORE)) {
+        database.createObjectStore(PROGRAM_STATE_STORE, { keyPath: ["hostScopeKey", "programId"] });
+      }
       if (!database.objectStoreNames.contains(CATALOG_STORE)) {
         const catalog = database.createObjectStore(CATALOG_STORE, {
           keyPath: ["hostScopeKey", "exerciseId"],
@@ -1089,6 +1176,10 @@ function openDatabase(
           "by_scope_completed",
           ["hostScopeKey", "completedAt"],
         );
+      }
+      const historyStore = open.transaction!.objectStore(HISTORY_STORE);
+      if (!historyStore.indexNames.contains("by_scope_id")) {
+        historyStore.createIndex("by_scope_id", ["hostScopeKey", "workoutId"]);
       }
       if (!database.objectStoreNames.contains(STATE_STORE)) {
         database.createObjectStore(STATE_STORE, {

@@ -2,6 +2,8 @@ import fs from "node:fs/promises";
 import { mkdtemp, cp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { archiveEntries, writeTarGz } from "../tools/release/archive-utils.mjs";
+import { installOperationBundle, operationFiles } from "../tools/release/operation-bundle.mjs";
 import { releaseAssetManifest } from "../tools/release/artifact-manifest.mjs";
 import {
   compilerLinkerTimeoutMs,
@@ -149,6 +151,17 @@ try {
     () => verifyCliRelease(fixtureRoot, "0.1.0", { checksums: new Map() }),
     "SHA256SUMS does not cover exactly the release CLI archives",
   );
+  const stage = path.join(fixtureRoot, "native");
+  const stem = "caudex-c-0.1.0-rc.1-aarch64-windows-gnu";
+  const archive = path.join(fixtureRoot, stem + ".tar.gz");
+  await installOperationBundle(stage);
+  await writeTarGz(stage, archive, stem);
+  const files = new Map((await archiveEntries(archive)).map(({ name, data }) => [name, data]));
+  for (const file of operationFiles) {
+    if (!files.get(`${stem}/${file}`)?.equals(await fs.readFile(file))) {
+      throw new Error(`missing or altered offline contract in C archive: ${file}`);
+    }
+  }
   for (const relative of [
     "packages/npm/workout-engine/package.json",
     "packages/npm/workout-engine/package-lock.json",

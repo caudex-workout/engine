@@ -74,6 +74,32 @@ pub const TransferError = error{ DestinationExists, Symlink, Busy, Corrupt, Inco
 
 pub const TrackingError = persistence.CapabilityError;
 
+/// Preserve omissions so a retry never depends on fresh IDs, time or selection.
+pub const QuickLogIntent = struct {
+    scope: tracking.Scope,
+    command_id: tracking.Id,
+    workout_id: ?[]const u8 = null,
+    exercise_id: ?[]const u8 = null,
+    set_id: ?[]const u8 = null,
+    occurred_at: ?[]const u8 = null,
+    actual_metrics: []const tracking.Metric,
+};
+
+pub const QuickLogResolution = struct {
+    workout_id: tracking.Id,
+    membership_id: tracking.Id,
+    set_id: tracking.Id,
+    add_command_id: tracking.Id,
+    occurred_at: tracking.Timestamp,
+    expected_revision: u64,
+};
+
+const QuickLogReceipt = struct {
+    quick_log_v1: QuickLogIntent,
+    resolution: QuickLogResolution,
+    workout: tracking.Workout,
+};
+
 /// Opaque connection handle. Its representation is not public API.
 pub const Adapter = opaque {
     pub fn close(self: *Adapter) void {
@@ -329,6 +355,55 @@ pub const Adapter = opaque {
     pub fn completeSet(self: *Adapter, allocator: std.mem.Allocator, command: tracking.CompleteSetCommand) TrackingError!tracking.CommandResult {
         return changeTrackedSets(self, allocator, .{ .complete = command });
     }
+    /// Call before resolving defaults. quickLog repeats this check under the writer lock.
+    pub fn replayQuickLog(
+        self: *Adapter,
+        allocator: std.mem.Allocator,
+        intent: QuickLogIntent,
+    ) TrackingError!?tracking.CommandResult {
+        const conflict = try conflictingReceipt(self, allocator, intent.scope, intent.command_id) orelse
+            return null;
+        const rejected: tracking.CommandResult = .{ .rejected = conflict };
+        const payload = try loadSetReceipt(self, allocator, intent.scope, intent.command_id) orelse
+            return rejected;
+        defer allocator.free(payload);
+        // Ordinary set receipts predate quick logging and cannot prove the original intent.
+        if (!std.mem.startsWith(u8, payload, "{\"quick_log_v1\":")) return rejected;
+        const receipt = std.json.parseFromSliceLeaky(QuickLogReceipt, allocator, payload, .{
+            .allocate = .alloc_always,
+        }) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidData;
+        const saved = receipt.quick_log_v1;
+        const workout = receipt.workout;
+        if (!saved.command_id.eql(intent.command_id) or
+            !workout.scope.host_scope_key.eql(intent.scope.host_scope_key) or
+            !std.mem.eql(u8, athleteKey(workout.scope), athleteKey(intent.scope)) or
+            !workout.id.eql(receipt.resolution.workout_id)) return error.InvalidData;
+        const original = try encodeAlloc(allocator, saved);
+        defer allocator.free(original);
+        const supplied = try encodeAlloc(allocator, intent);
+        defer allocator.free(supplied);
+        if (!std.mem.eql(u8, original, supplied)) return rejected;
+        return .{ .accepted = .{
+            .command_id = saved.command_id,
+            .disposition = .replayed,
+            .workout = workout,
+        } };
+    }
+
+    /// Atomically append a working set if needed and log it. Use a request arena.
+    pub fn quickLog(
+        self: *Adapter,
+        allocator: std.mem.Allocator,
+        intent: QuickLogIntent,
+        resolved: QuickLogResolution,
+    ) TrackingError!tracking.CommandResult {
+        try self.execute("BEGIN IMMEDIATE");
+        errdefer self.execute("ROLLBACK") catch {};
+        const result = try applyQuickLog(self, allocator, intent, resolved);
+        try self.execute(if (result == .accepted) "COMMIT" else "ROLLBACK");
+        return result;
+    }
+
     pub fn logSet(self: *Adapter, allocator: std.mem.Allocator, command: tracking.LogSetCommand) TrackingError!tracking.CommandResult {
         return self.completeSet(allocator, command);
     }
@@ -1283,6 +1358,26 @@ fn changeTrackedSets(
         return .{ .rejected = rejected };
     }
     const workout = try loadTrackedWorkout(self, allocator, scope, workout_id);
+    const result = try decideSet(allocator, workout, change);
+    const proposed = switch (result) {
+        .accepted => |accepted| accepted,
+        .rejected => {
+            try self.execute("ROLLBACK");
+            return result;
+        },
+    };
+    try persistWorkoutState(self, allocator, proposed.workout);
+    const accepted = try readAccepted(self, allocator, proposed);
+    try insertSetReceipt(self, scope, command_id, workout_id, payload);
+    try self.execute("COMMIT");
+    return .{ .accepted = accepted };
+}
+
+fn decideSet(
+    allocator: std.mem.Allocator,
+    workout: ?tracking.Workout,
+    change: tracking.SetCommand,
+) TrackingError!tracking.CommandResult {
     const workouts = if (workout) |value| &.{value} else &.{};
     const exercise_count = if (workout) |value| value.exercises.len else 0;
     var set_count: usize = 0;
@@ -1318,19 +1413,117 @@ fn changeTrackedSets(
         error.RevisionOverflow,
         => return error.InvalidData,
     };
-    const proposed = switch (decided) {
-        .accepted => |accepted| accepted,
-        .rejected => |rejected| {
-            const owned = try ownRejected(allocator, rejected);
-            try self.execute("ROLLBACK");
-            return owned;
-        },
+    return switch (decided) {
+        .accepted => decided,
+        .rejected => |rejected| ownRejected(allocator, rejected),
     };
-    try persistWorkoutState(self, allocator, proposed.workout);
-    const accepted = try readAccepted(self, allocator, proposed);
-    try insertSetReceipt(self, scope, command_id, workout_id, payload);
-    try self.execute("COMMIT");
+}
+
+fn applyQuickLog(
+    self: *Adapter,
+    allocator: std.mem.Allocator,
+    intent: QuickLogIntent,
+    resolved: QuickLogResolution,
+) TrackingError!tracking.CommandResult {
+    if (try self.replayQuickLog(allocator, intent)) |prior| return prior;
+    if (intent.workout_id) |id| if (!std.mem.eql(u8, id, resolved.workout_id.bytes)) return error.InvalidData;
+    if (intent.set_id) |id| if (!std.mem.eql(u8, id, resolved.set_id.bytes)) return error.InvalidData;
+    if (intent.occurred_at) |at| if (!std.mem.eql(u8, at, resolved.occurred_at.bytes)) return error.InvalidData;
+
+    var workout = try loadTrackedWorkout(self, allocator, intent.scope, resolved.workout_id);
+    var revision = resolved.expected_revision;
+    var exists = false;
+    if (workout) |current| {
+        if (findTrackedMembership(current.exercises, resolved.membership_id)) |index| {
+            const membership = current.exercises[index];
+            if (intent.exercise_id) |id| {
+                if (!std.mem.eql(u8, id, membership.id.bytes) and
+                    !std.mem.eql(u8, id, membership.exercise_id.bytes)) return error.InvalidData;
+            }
+            for (membership.sets) |set| {
+                if (set.id.eql(resolved.set_id)) {
+                    exists = true;
+                    break;
+                }
+            }
+        }
+    }
+    const add: tracking.SetCommand = .{ .add = .{
+        .metadata = .{ .command_id = resolved.add_command_id, .occurred_at = resolved.occurred_at },
+        .scope = intent.scope,
+        .workout_id = resolved.workout_id,
+        .expected_revision = revision,
+        .membership_id = resolved.membership_id,
+        .set_id = resolved.set_id,
+        .kind = .{ .bytes = "working" },
+        .anchor = .end,
+    } };
+    if (exists and intent.set_id == null) return error.InvalidData;
+    if (!exists) {
+        if (resolved.add_command_id.eql(intent.command_id)) return error.InvalidData;
+        if (try conflictingReceipt(self, allocator, intent.scope, resolved.add_command_id)) |conflict|
+            return .{ .rejected = conflict };
+        const added = try decideSet(allocator, workout, add);
+        if (added == .rejected) return added;
+        workout = added.accepted.workout;
+        revision = added.accepted.workout.revision;
+    }
+    const logged = try decideSet(allocator, workout, .{ .complete = .{
+        .metadata = .{ .command_id = intent.command_id, .occurred_at = resolved.occurred_at },
+        .scope = intent.scope,
+        .workout_id = resolved.workout_id,
+        .expected_revision = revision,
+        .membership_id = resolved.membership_id,
+        .set_id = resolved.set_id,
+        .actual_metrics = intent.actual_metrics,
+        .completed_at = resolved.occurred_at,
+    } });
+    if (logged == .rejected) return logged;
+    try persistWorkoutState(self, allocator, logged.accepted.workout);
+    const accepted = try readAccepted(self, allocator, logged.accepted);
+    if (!exists) {
+        const payload = try encodeAlloc(allocator, add);
+        defer allocator.free(payload);
+        try insertSetReceipt(self, intent.scope, resolved.add_command_id, resolved.workout_id, payload);
+    }
+    const receipt = try encodeQuickLogReceipt(allocator, .{
+        .quick_log_v1 = intent,
+        .resolution = resolved,
+        .workout = accepted.workout,
+    });
+    defer allocator.free(receipt);
+    try insertSetReceipt(self, intent.scope, intent.command_id, resolved.workout_id, receipt);
     return .{ .accepted = accepted };
+}
+
+// A replay snapshot spans many rows. Size it before allocating, independently
+// of the single-row command encoder's 1 MiB scratch buffer.
+const max_set_receipt_bytes = 64 * 1024 * 1024;
+
+fn setReceiptSize(size: u64) TrackingError!usize {
+    if (size > max_set_receipt_bytes) return error.InvalidData;
+    return @intCast(size);
+}
+
+test "set receipt storage checks the byte limit before allocation" {
+    try std.testing.expectEqual(max_set_receipt_bytes - 1, try setReceiptSize(max_set_receipt_bytes - 1));
+    try std.testing.expectEqual(max_set_receipt_bytes, try setReceiptSize(max_set_receipt_bytes));
+    try std.testing.expectError(error.InvalidData, setReceiptSize(max_set_receipt_bytes + 1));
+}
+
+fn encodeQuickLogReceipt(
+    allocator: std.mem.Allocator,
+    receipt: QuickLogReceipt,
+) TrackingError![]u8 {
+    var scratch: [4096]u8 = undefined;
+    var counter = std.Io.Writer.Discarding.init(&scratch);
+    std.json.Stringify.value(receipt, .{ .emit_null_optional_fields = false }, &counter.writer) catch
+        return error.InvalidData;
+    const buffer = try allocator.alloc(u8, try setReceiptSize(counter.fullCount()));
+    errdefer allocator.free(buffer);
+    const encoded = caudex.canonical_json.encode(receipt, buffer) catch return error.InvalidData;
+    if (encoded.len != buffer.len) return error.InvalidData;
+    return buffer;
 }
 
 fn loadSetReceipt(
@@ -1348,7 +1541,9 @@ fn loadSetReceipt(
     try statement.bindText(2, athleteKey(scope));
     try statement.bindText(3, command_id.bytes);
     if (!try statement.row()) return null;
-    return try dupeColumn(allocator, statement.raw, 0);
+    const bytes = column(statement.raw, 0) orelse return error.InvalidData;
+    _ = try setReceiptSize(bytes.len);
+    return try allocator.dupe(u8, bytes);
 }
 
 fn insertSetReceipt(

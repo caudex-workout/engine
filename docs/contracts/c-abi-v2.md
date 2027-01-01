@@ -36,8 +36,21 @@ caudex_status caudex_runtime_execute(
 The request is a canonical execution envelope:
 
 ```json
-{"schemaVersion":1,"operation":"recommend","payload":{}}
+{"schemaVersion":1,"operation":"listCapabilities","payload":{"schemaVersion":1}}
 ```
+
+For `recommend`, `evaluate`, `recommendProgram` and `evaluateProgram`, opt into
+[structured diagnostics](operation-index.md#diagnose-a-rejected-request)
+with the optional envelope field `diagnostics`. This additive v1 extension
+preserves the default status contract. With diagnostics enabled, size and
+read a domain rejection like any other result. Check `ok` and inspect
+`issues` before using the payload. Malformed envelopes and resource failures
+still return status codes. Omit the field when targeting an older runtime
+that rejects unknown envelope fields.
+
+The [offline index](operation-index.md), `schemas/` and `fixtures/operations/`
+ship together in native archives. Use the index for the complete operation
+list, including ranking, substitutions and both volume queries.
 
 The operation discriminator is explicit. The current dispatcher routes
 `recommend`, `evaluate`, `applyTrackingCommand`, and `applyTrackingBatch`
@@ -47,7 +60,8 @@ bridge through the same executor. Further operation families extend this
 registry rather than add methodology-specific C functions.
 `listMethodologies`, `describeMethodology`, `validateMethodologyConfig`,
 `validateMethodologyState`, and `listCapabilities` are now registry-backed
-discovery operations. Portable-data operations remain the next extension.
+discovery operations. `exportPortable` and `validatePortableImport` execute the
+[portable protocol](../persistence/portable-data.md#transfer-capacity).
 `validateProgramDefinition`, `instantiateProgram`, `resolvePlannedSession`,
 and `proposeProgramAdvancement` expose deterministic program planning. The
 resolved intent contains the existing `ProgramPlan`, so it can be passed to
@@ -88,7 +102,7 @@ returns host-selected state, and `compose` realizes accepted intent. Supply
 the complete input again on each call. The runtime keeps no acceptance history.
 Domain failures appear in the result. Malformed payloads use the ABI status.
 
-Call with null output and zero capacity. A valid request returns
+Call with null output and zero capacity. A request with an encodable result returns
 `CAUDEX_STATUS_INSUFFICIENT_OUTPUT` and the exact required byte count. Allocate
 that many bytes and call again. Exact capacity succeeds. Insufficient capacity
 reports the size and writes no partial output.
@@ -96,7 +110,21 @@ reports the size and writes no partial output.
 `out_required` and `runtime` must be non-null. A null request is allowed only
 with zero length; a null output is allowed only with zero capacity. Buffers are
 length-delimited and need no NUL terminator. Malformed UTF-8/JSON returns
-`CAUDEX_STATUS_INVALID_REQUEST`. Output is bounded to 1 MiB.
+`CAUDEX_STATUS_INVALID_REQUEST`. The header defines three inclusive byte limits.
+
+| Constant | UTF-8 bytes | Scope |
+| --- | ---: | --- |
+| `CAUDEX_MAX_EXECUTION_REQUEST_BYTES` | 4,195,328 | Entire incoming envelope, including whitespace |
+| `CAUDEX_MAX_PAYLOAD_BYTES` | 4,194,304 | Re-encoded compact payload |
+| `CAUDEX_MAX_RESULT_BYTES` | 1,048,576 | Entire encoded result |
+
+Update status switches for `CAUDEX_STATUS_INPUT_LIMIT_REACHED` (8), formerly
+`CAUDEX_STATUS_INVALID_REQUEST` for oversized envelopes or compact payloads.
+Operation-specific validation and smaller decoder bounds still apply.
+This additive ABI v2 change preserves signatures and earlier status numbers.
+Both 8 and `CAUDEX_STATUS_OUTPUT_LIMIT_REACHED` (6) leave `out_required`
+zero and output untouched. Only `CAUDEX_STATUS_INSUFFICIENT_OUTPUT` (7)
+calls for a larger buffer.
 
 ## Migration from v1
 

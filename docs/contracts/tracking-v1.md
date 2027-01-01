@@ -19,6 +19,46 @@ Schema version 1 rejects unknown versions. The JSON schemas are under
 `schemas/tracking/v1/` and deterministic fixtures are under
 `fixtures/tracking/`.
 
+## TypeScript migration
+
+The npm root exports `TrackingCommand` for all 19 command tags.
+`TrackedWorkout.prescription` now contains `PrescribedExercise` entries with
+optional `PrescribedSet` arrays. A prescribed set has a `setId`, a `kind` and
+optional `targetMetrics`. Match it to the live set by membership and set ID.
+Keep the original prescription when editing live targets.
+
+Tracking v1 JSON and JavaScript calls are unchanged. TypeScript callers that
+previously widened payloads to `Record<string, unknown>` or prescriptions to
+`JsonValue[]` should check the object where it is constructed. For example,
+given a loaded `workout` and the host's command ID and UTC timestamp, use
+
+```ts
+import type { TrackingCommand } from "@caudex-workout/engine";
+
+const command = {
+  skipSet: {
+    metadata: { commandId, occurredAt },
+    scope: workout.scope,
+    workoutId: workout.id,
+    expectedRevision: workout.revision,
+    membershipId,
+    setId,
+    at: occurredAt,
+  },
+} satisfies TrackingCommand;
+
+const result = caudex.applyTrackingCommand({ schemaVersion: 1, snapshot, command });
+```
+
+For stored JSON, accept `unknown` at the host boundary and narrow it with a
+schema validator before calling the typed API. Register
+`@caudex-workout/engine/schema/tracking` by its declared ID and validate against
+`@caudex-workout/engine/schema/tracking-command-request` for a
+`TrackingCommandRequest` or `@caudex-workout/engine/schema/tracking-atomic-batch-request`
+for a `TrackingBatchRequest`. This checks the envelope and payload shape,
+including the single command tag. The engine still determines whether the
+command can be applied to the supplied snapshot.
+
 ## Determinism and ownership
 
 A start replay must agree with its receipt on command ID, workout ID, scope

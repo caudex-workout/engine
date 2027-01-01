@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const [wasmPath, fixturePath] = process.argv.slice(2);
@@ -105,13 +106,13 @@ function execute() {
   return fingerprint;
 }
 
-function executeDocument(document, expectedStatus = 7) {
+function executeDocument(document, expectedStatus = 7, expectedLength) {
   const bytes = new TextEncoder().encode(JSON.stringify(document));
   const inputPointer = exports.caudex_wasm_alloc(bytes.length);
   if (!inputPointer) throw new Error("WASM planning-request allocation failed");
   try {
     new Uint8Array(exports.memory.buffer, inputPointer, bytes.length).set(bytes);
-    new Uint8Array(exports.memory.buffer, requiredPointer, 4).fill(0);
+    new Uint8Array(exports.memory.buffer, requiredPointer, 4).fill(0xaa);
     const sizingStatus = exports.caudex_runtime_execute(
       runtime,
       inputPointer,
@@ -130,6 +131,7 @@ function executeDocument(document, expectedStatus = 7) {
       return;
     }
     const resultLength = new DataView(exports.memory.buffer).getUint32(requiredPointer, true);
+    if (expectedLength !== undefined) assert.equal(resultLength, expectedLength);
     const resultPointer = exports.caudex_wasm_alloc(resultLength);
     if (!resultPointer) throw new Error("WASM planning-result allocation failed");
     try {
@@ -153,7 +155,207 @@ function executeDocument(document, expectedStatus = 7) {
   }
 }
 
+async function verifyDiagnostics() {
+  const fixture = async name => JSON.parse(await readFile(
+    new URL("../fixtures/operations/" + name + "-v1.json", import.meta.url),
+  ));
+  const composition = await fixture("compose-session");
+  executeDocument({ ...composition, payload: { schemaVersion: 999 } }, 3);
+  composition.payload.schemaVersion = 999;
+  executeDocument(composition, 4);
+
+  const program = await fixture("recommend-program");
+  const success = executeDocument(program);
+  program.diagnostics = true;
+  assert.deepEqual(executeDocument(program), success);
+  const [first, second] = program.payload.program.exercises;
+  const single = executeDocument({
+    schemaVersion: 1,
+    operation: "recommend",
+    payload: {
+      schemaVersion: 1,
+      asOf: program.payload.asOf,
+      catalog: program.payload.catalog.filter(({ id }) => id === second.exerciseId),
+      methodology: second.progression.methodology,
+    },
+  });
+  const mixedSets = success.recommendation.exercises[1].sets;
+  const singleSets = single.recommendation.exercises[0].sets;
+  assert.deepEqual(mixedSets.map(set => set.kind), ["top", "backoff"]);
+  assert.deepEqual(singleSets, [
+    { ...mixedSets[0], explanationRefs: ["explanation-1", "explanation-2"] },
+    { ...mixedSets[1], explanationRefs: ["explanation-3"] },
+  ]);
+  assert.deepEqual(mixedSets.map(set => set.explanationRefs), [["progression-2"], ["progression-2"]]);
+  const original = structuredClone(second.progression);
+  second.progression.stateId = first.progression.stateId;
+  second.progression.methodology.id = "missing";
+  executeDocument({ ...program, diagnostics: false }, 5);
+  const failure = executeDocument(program);
+  assert.deepEqual(executeDocument(program), failure);
+  assert.equal(failure.ok, false);
+  const [issue] = failure.issues;
+  assert.equal(issue.code, "progression.duplicate_state_id");
+  assert.equal(issue.path, "/program/exercises/1/progression/stateId");
+  assert.equal(issue.severity, "error");
+  assert.equal(issue.parameters.slotId, second.slotId);
+  assert.equal(issue.parameters.stateId, first.progression.stateId);
+  assert.ok(issue.parameters.rule && issue.parameters.sourceId);
+  second.progression.stateId = original.stateId;
+  assert.equal(executeDocument(program).issues[0].code, "progression.unknown");
+  second.progression = original;
+  second.progression.state = { schemaVersion: 1, data: { exercises: [
+    { exerciseId: second.exerciseId, estimatedOneRepMax: { amount: "225", unit: "lb" } },
+    { exerciseId: first.exerciseId, load: { amount: "45", unit: "lb" } },
+  ] } };
+  assert.equal(executeDocument(program).issues[0].code, "progression.state_mismatch");
+
+  second.progression.state.data.exercises[1] = {
+    exerciseId: first.exerciseId, estimatedOneRepMax: { amount: "45", unit: "kg" },
+  };
+  const stateIssue = executeDocument(program).issues[0];
+  assert.equal(stateIssue.code, "methodology.state_invalid");
+  assert.equal(stateIssue.path, "/program/exercises/1/progression/state/data/exercises");
+  assert.equal(stateIssue.parameters.slotId, second.slotId);
+
+  const evaluation = await fixture("evaluate-program");
+  evaluation.diagnostics = true;
+  const lane = evaluation.payload.recommendation.exercises[1].programming;
+  lane.progression.version = "999.0.0";
+  const rejected = executeDocument(evaluation);
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.issues[0].path, "/recommendation/exercises/1/programming");
+  assert.equal(rejected.issues[0].parameters.stateId, lane.stateId);
+  assert.equal(rejected.issues[0].parameters.rule, "UnsupportedProgressionVersion");
+  assert.equal(rejected.progressionStateProposals, undefined);
+
+  const history = await fixture("incompatible-history");
+  executeDocument({ ...history, diagnostics: false }, 3);
+  const rejection = executeDocument(history);
+  assert.equal(rejection.ok, false);
+  const [evidence] = rejection.issues;
+  assert.equal(evidence.code, "history.incompatible");
+  assert.equal(evidence.parameters.rule, "double_progression.working_load_mismatch");
+  assert.equal(evidence.parameters.workoutId, "workout-103");
+  assert.equal(evidence.parameters.exerciseId, "leg-extension");
+  assert.equal(evidence.parameters.stateId, first.progression.stateId);
+  assert.match(evidence.path, /^\/history\/workouts\/0\/exercises\/0(\/|$)/);
+
+  const adaptive = await fixture("adapt-plateau-rows");
+  const [workout] = adaptive.payload.operation.plateau_rows.history.workouts;
+  const decimal = workout.exercises[0].sets[0].actual_metrics[0].value.value;
+  decimal.scale = 18;
+  decimal.mantissa = Number.MAX_SAFE_INTEGER;
+  assert.ok(executeDocument(adaptive).result.plateau_rows);
+  decimal.scale = 19;
+  assert.deepEqual(executeDocument(adaptive).result, { invalid: "InvalidInput" });
+  decimal.scale = 0;
+  decimal.mantissa = Number.MAX_SAFE_INTEGER + 1;
+  assert.deepEqual(executeDocument(adaptive).result, { invalid: "InvalidInput" });
+}
+
+async function verifyOperationIndex() {
+  const index = new URL("../docs/contracts/operation-index.md", import.meta.url);
+  const markdown = await readFile(index, "utf8");
+  const json = async path => JSON.parse(await readFile(new URL(path, index)));
+  const envelope = await json("../../schemas/operations/v1/execution-request.schema.json");
+  const adaptive = await json("../../schemas/adaptation/v1/adaptation.schema.json");
+  const operations = [];
+  const nested = [];
+  const results = new Map();
+  for (const line of markdown.split("\n")) {
+    const entry = line.match(/^(\||-) \[`(\w+)`\]\(([^)]+)\)/);
+    if (!entry) continue;
+    const [, marker, name, path] = entry;
+    const request = await json(path);
+    if (marker === "-") {
+      assert.equal(request.operation, "adaptVolume");
+      assert.deepEqual(Object.keys(request.payload.operation), [name]);
+      nested.push(name);
+    } else {
+      assert.equal(request.operation, name);
+      operations.push(name);
+    }
+    const result = executeDocument(request);
+    if (marker === "|") results.set(name, result);
+    else assert.equal(result.version, 1);
+    const sample = line.match(/\[sample\]\(([^)]+-result-v1\.json)\)/);
+    if (sample) assert.deepEqual(result, await json(sample[1]), name);
+  }
+  const registry = results.get("listCapabilities");
+  assert.deepEqual(registry, results.get("listMethodologies"));
+  assert.equal(new Set(operations).size, operations.length);
+  assert.deepEqual(operations.sort(), envelope.properties.operation.enum.sort());
+  assert.deepEqual(operations, registry.supportedOperations.toSorted());
+  assert.deepEqual(nested.sort(), Object.keys(adaptive.$defs.AdaptiveRequestOperation.properties).sort());
+  for (const descriptor of [...registry.progressionMethods, ...registry.programStrategies]) {
+    for (const path of [descriptor.configurationSchemaRef, descriptor.stateSchemaRef]) {
+      if (path) assert.equal((await json("../../" + path)).$id, "https://caudex.dev/" + path);
+    }
+  }
+}
+
+async function verifyPortableLimits() {
+  const fixture = JSON.parse(await readFile(new URL("../fixtures/portable/export-v1.json", import.meta.url)));
+  const [row] = fixture.completedWorkouts;
+  const document = { ...fixture };
+  const transfer = { schemaVersion: 1, operation: "exportPortable", payload: document };
+  const validation = {
+    schemaVersion: 1, operation: "validatePortableImport",
+    payload: { schemaVersion: 1, mode: "merge", conflictPolicy: "reject", dryRun: true, document },
+  };
+  for (const count of [1000, 3000]) {
+    document.completedWorkouts = Array.from({ length: count }, (_, index) => ({
+      ...row, workout: { ...row.workout, id: `w${String(index).padStart(5, "0")}` },
+    }));
+    const plan = executeDocument(validation);
+    assert.equal(plan.valid, true);
+    assert.equal(plan.counts.completedWorkouts, count);
+    if (count === 1000) {
+      assert.deepEqual(executeDocument(transfer).outcome.accepted, document);
+    } else {
+      assert.equal(Buffer.byteLength(JSON.stringify(document)), 1164494);
+      executeDocument(transfer, 6);
+      executeDocument(transfer, 6);
+    }
+  }
+
+  // Adjust opaque workflow data, leaving all individual strings below 64 KiB.
+  document.completedWorkouts = [];
+  const chunks = [];
+  document.workflowRecovery = [{
+    hostScopeKey: "scope-1", workflowId: "recovery", kind: "log", status: "pending",
+    idempotencyKey: "key", payload: chunks, updatedAt: fixture.exportedAt,
+  }];
+  function fillTo(value, target) {
+    chunks.length = 0;
+    chunks.push("🏋️", "");
+    let remaining = target - Buffer.byteLength(JSON.stringify(value));
+    const chunkSize = 32 * 1024;
+    while (remaining > chunkSize + 3) {
+      chunks.push("x".repeat(chunkSize));
+      remaining -= chunkSize + 3; // Comma and two quotes.
+    }
+    chunks[1] = "x".repeat(remaining);
+    assert.equal(Buffer.byteLength(JSON.stringify(value)), target);
+  }
+  const result = { schemaVersion: 1, outcome: { accepted: document } };
+  for (const delta of [-1, 0, 1]) {
+    const size = 1024 * 1024 + delta;
+    fillTo(result, size);
+    if (delta > 0) executeDocument(transfer, 6);
+    else assert.deepEqual(executeDocument(transfer, 7, size), result);
+
+    fillTo(validation.payload, 4 * 1024 * 1024 + delta);
+    if (delta > 0) executeDocument(validation, 8);
+    else assert.equal(executeDocument(validation).valid, true);
+  }
+}
+
 try {
+  await verifyOperationIndex();
+  await verifyDiagnostics();
+  await verifyPortableLimits();
   const first = execute();
   const second = execute();
   if (first !== second || first !== expectedFingerprint) {

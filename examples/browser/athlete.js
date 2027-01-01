@@ -1051,8 +1051,12 @@ export async function mountAthlete(root, inspect, methods) {
       composition = call("composeSession", { ...compositionRequest, history: { workouts: [] } });
     }
     const outcome = composition.successful ?? composition.constrained;
-    if (!outcome) throw new Error(sandbox ? "Check time and equipment · " + JSON.stringify(composition)
-      : "The required lifts do not fit. Check today’s time and equipment, or start an empty workout.");
+    if (!outcome) {
+      const reason = composition.searchExhausted ? "Planning reached its search limit. Try fewer lifts."
+        : composition.invalid ? "Check today’s workout inputs before trying again."
+        : "The required lifts do not fit. Check today’s time and equipment, or start an empty workout.";
+      throw new Error(sandbox ? reason + " · " + JSON.stringify(composition) : reason, { cause: composition });
+    }
     const { estimatedDurationMinutes, utilization, omittedSlotIds } = outcome.plan;
     const selected = exercises.filter(e => !omittedSlotIds.includes(e.slotId));
     const reason = intent.phase === "deload" ? "Deload · reduced work for recovery."

@@ -5,6 +5,20 @@ pub const max_issues: usize = 64;
 pub const max_explanations: usize = 128;
 pub const max_evidence_per_explanation: usize = 32;
 
+/// Borrowed evidence from the failed calculation. No recommendation is retried.
+pub const ProgrammingFailure = struct {
+    slot_index: ?usize = null,
+    evidence: ?@import("history.zig").ExercisePerformance = null,
+    issue: ?canonical.ValidationIssue = null,
+    training_issue: ?@import("training.zig").ValidationIssue = null,
+    rule: ?[]const u8 = null,
+
+    pub fn incompatible(self: *ProgrammingFailure, rule: []const u8) error{InvalidHistory} {
+        self.rule = rule;
+        return error.InvalidHistory;
+    }
+};
+
 /// Collects validation issues into caller-owned storage.
 pub const IssueWriter = struct {
     storage: []canonical.ValidationIssue,

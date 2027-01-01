@@ -68,6 +68,25 @@ test("add library exercises to a template and start independent, revisioned copi
   expect((await athlete()).entries).toEqual([entry]);
 });
 
+test("distance targets survive template restore and start with exact meter amounts", async ({ page }) => {
+  const { coach, click, open, athlete } = await journal(page);
+  await page.goto("./#templates");
+  await coach.getByLabel("New template name", { exact: true }).fill("Bike intervals");
+  await click("Create template");
+  await open(/^Add exercise$/);
+  await coach.getByLabel("Search exercises").fill("Air Bike");
+  await click("Add exercise");
+  await open("Air Bike");
+  await coach.getByLabel("Target distance (m)").fill("245.50");
+  await click("Save targets");
+  await page.reload();
+  await click("Start template");
+  const [workout] = (await athlete()).tracking.snapshot.workouts;
+  expect(workout.exercises[0].sets[0].targetMetrics).toEqual([
+    { code: "distance", value: { amount: "245.50", unit: "m" } },
+  ]);
+});
+
 test("archiving custom work keeps its template reference and blocks new starts", async ({ page }) => {
   const { coach, click, open, search, athlete } = await journal(page);
   await page.goto("./#exercises");

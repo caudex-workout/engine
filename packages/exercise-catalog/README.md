@@ -47,6 +47,19 @@ normalizer maps equipment IDs into the inventory namespace.
 Supply `requiredId` in that namespace. Projection keeps primary credit once
 when the source also lists the same muscle as secondary.
 
+## Ranking a bounded candidate set
+
+The browser picker keeps exact text matches first, then preferred exercises,
+then other matches. Within each group it orders stable IDs by ascending UTF-8
+bytes, without case folding or normalization. After filtering for available
+equipment it sends the first 2,047 candidates to Zig and reserves one place
+for the original exercise during substitution. Search and display can retain
+their own order. A locale-sorted merge is unsuitable for choosing this prefix.
+
+Inventory search needs evidence of a usable setup. Generic engine eligibility
+allows exercises with no equipment constraints. A progression capability
+matches only when its flag is explicitly true.
+
 ## Optional content
 
 Keep a separate manifest for presentation. The host can use any stable exercise

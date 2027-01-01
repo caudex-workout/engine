@@ -202,6 +202,14 @@ pub fn definitionRef(definition: ProgramDefinition) DefinitionRef {
     return .{ .id = definition.id, .version = definition.version, .configuration_fingerprint = definition.configuration_fingerprint };
 }
 
+pub fn validDate(date: []const u8) bool {
+    if (date.len != 10 or std.mem.startsWith(u8, date, "0000")) return false;
+    var midnight = "0000-00-00T00:00:00Z".*;
+    @memcpy(midnight[0..10], date);
+    _ = primitives.Timestamp.parse(&midnight) catch return false;
+    return true;
+}
+
 pub fn initialState(instance: ProgramInstance) ProgramState {
     return .{ .instance_id = instance.id, .definition = instance.definition, .revision = 0 };
 }
@@ -232,9 +240,7 @@ pub fn validateDefinition(definition: ProgramDefinition, storage: []Issue) error
             for (role.items, 0..) |item, item_index| {
                 for (role.items[0..item_index]) |prior| if (std.mem.eql(u8, prior.id(), item.id()))
                     try issue(storage, &count, "program.item.id_duplicate", "/definition/blocks/roles/items/id", "Session item IDs must be unique.");
-                const assignment = switch (item) {
-                    inline else => |value| value.progression orelse role.default_progression orelse block.default_progression,
-                };
+                const assignment = resolveItemProgression(block, role, item);
                 if (assignment == null)
                     try issue(storage, &count, "progression.assignment_missing", "/definition/blocks/roles/items/progression", "Every item needs one resolved progression assignment.");
                 if (item == .slot) try validateSlot(item.slot, storage, &count);
@@ -382,9 +388,15 @@ pub fn proposeAdvancement(
     return .{ .expected_revision = state.revision, .occurrence_id = planned.occurrence.id, .outcome = .{ .advance = next }, .explanation_code = if (completion == .skipped) "program.transition.explicit_skip" else "program.transition.session_completed" };
 }
 
+/// Select without rebuilding the assignment, so wire callers retain the
+/// original configuration and version alongside the typed method.
+pub fn progressionFallback(block: anytype, role: @TypeOf(block), item: @TypeOf(block)) @TypeOf(block) {
+    return item orelse role orelse block;
+}
+
 pub fn resolveItemProgression(block: Block, role: SessionRole, item: SessionItem) ?ProgressionAssignment {
     return switch (item) {
-        inline else => |value| value.progression orelse role.default_progression orelse block.default_progression,
+        inline else => |value| progressionFallback(block.default_progression, role.default_progression, value.progression),
     };
 }
 
@@ -414,7 +426,7 @@ pub fn materializeBasicSlots(
     if (storage.len < intent.role.items.len) return error.OutputTooSmall;
     for (intent.role.items, 0..) |item, index| {
         const assignment = switch (item) {
-            inline else => |value| value.progression orelse intent.role.default_progression orelse intent.block_default_progression,
+            inline else => |value| progressionFallback(intent.block_default_progression, intent.role.default_progression, value.progression),
         } orelse return error.InvalidDefinition;
         const exercise_id = switch (item) {
             .fixed => |fixed| fixed.exercise_id,
@@ -908,4 +920,20 @@ test "schedule length is bounded before entry traversal or cursor narrowing" {
     }
     block.schedule = .{ .explicit_dates = .{ .entries = &.{} } };
     try std.testing.expectEqual(1, (try validateDefinition(definition, &issues)).len);
+}
+
+test "classic and authored planning accept the same calendar dates" {
+    try std.testing.expect(validDate("2000-02-29"));
+    for ([_][]const u8{ "1900-02-29", "0000-01-01", "2026-04-31", "2026-1-01", "2026-01-0a" }) |date|
+        try std.testing.expect(!validDate(date));
+}
+
+test "progression precedence preserves the original assignment" {
+    const item: ?u8 = 1;
+    const role: ?u8 = 2;
+    const block: ?u8 = 3;
+    try std.testing.expectEqual(item, progressionFallback(block, role, item));
+    try std.testing.expectEqual(role, progressionFallback(block, role, null));
+    try std.testing.expectEqual(block, progressionFallback(block, null, null));
+    try std.testing.expect(progressionFallback(@as(?u8, null), null, null) == null);
 }

@@ -1,0 +1,1 @@
+{"schemaVersion":1,"operation":"adaptVolume","payload":{"version":1,"operation":{"check_bounds":{"policy":{"warn_repetitions":99,"max_repetitions":100},"exercises":[{"exercise_id":"row","sets":[{"kind":"working","targetMetrics":[{"code":"repetitions","value":{"amount":"99","unit":"count"}}]}]}]}}}}

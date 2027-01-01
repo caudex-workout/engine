@@ -23,7 +23,7 @@
       "required": ["schemaVersion", "template", "catalog", "scope", "ids", "createdAt"],
       "properties": {
         "schemaVersion": { "const": 1 },
-        "template": { "$ref": "../../../templates/v1/workout-template.schema.json" },
+        "template": { "$ref": "../../templates/v1/workout-template.schema.json" },
         "catalog": { "type": "array", "maxItems": 4096, "items": { "type": "object" } },
         "scope": { "$ref": "#/$defs/scope" },
         "ids": { "$ref": "#/$defs/ids" },
@@ -36,8 +36,8 @@
       "required": ["schemaVersion", "recommendationResult", "catalog", "scope", "ids", "createdAt", "acceptedRecommendationId"],
       "properties": {
         "schemaVersion": { "const": 1 },
-        "recommendationResult": { "$ref": "../../../v0/canonical.schema.json#/$defs/recommendationResult" },
-        "catalog": { "type": "array", "maxItems": 4096, "items": { "$ref": "../../../v0/canonical.schema.json#/$defs/exercise" } },
+        "recommendationResult": { "$ref": "../../v0/canonical.schema.json#/$defs/recommendationResult" },
+        "catalog": { "type": "array", "maxItems": 4096, "items": { "$ref": "../../v0/canonical.schema.json#/$defs/exercise" } },
         "scope": { "$ref": "#/$defs/scope" },
         "ids": { "$ref": "#/$defs/ids" },
         "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
@@ -52,8 +52,8 @@
       "required": ["schemaVersion", "workout", "catalog"],
       "properties": {
         "schemaVersion": { "const": 1 },
-        "workout": { "$ref": "../../../tracking/v1/tracking.schema.json#/$defs/workout" },
-        "catalog": { "type": "array", "maxItems": 4096, "items": { "$ref": "../../../v0/canonical.schema.json#/$defs/exercise" } }
+        "workout": { "$ref": "../../tracking/v1/tracking.schema.json#/$defs/workout" },
+        "catalog": { "type": "array", "maxItems": 4096, "items": { "$ref": "../../v0/canonical.schema.json#/$defs/exercise" } }
       },
       "additionalProperties": false
     }

@@ -82,7 +82,9 @@ export function picker(parent, ui, omit) {
       control.setAttribute("aria-pressed", String(modes[index] === mode));
       control.className = modes[index] === mode ? "primary" : "secondary";
     });
-    matches = searchExercises(athlete, catalog, { text: query.value, omit, limit: Infinity });
+    matches = searchExercises(athlete, catalog, {
+      text: query.value, omit, limit: Infinity, ranking: mode === ranked,
+    });
     if (mode !== all) matches = matches.filter(item => equipmentSatisfied(item, available));
     const count = matches.length;
     if (mode === ranked) matches = suggestions(ui, omit, matches, available);

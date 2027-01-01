@@ -1,10 +1,9 @@
 const std = @import("std");
 const c_api = @import("c_api.zig");
-const portable = @import("caudex_portable");
 
 /// Largest caller-owned request or result buffer accepted in linear memory.
 /// The additional bytes cover the execution envelope around a portable payload.
-pub const max_allocation_bytes: usize = portable.max_input_bytes + 1024;
+pub const max_allocation_bytes: usize = c_api.max_execution_request_bytes;
 
 comptime {
     _ = c_api.caudex_abi_version;

@@ -1,0 +1,1 @@
+{"schemaVersion":1,"operation":"calculateVolume","payload":{"catalog":[{"id":"bench-press","muscleContributions":[{"muscleId":"triceps","role":"secondary"}]}],"targets":[{"muscleId":"triceps","hardCap":0,"source":{"kind":"program_strategy","id":"cap-test"}}]}}

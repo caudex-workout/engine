@@ -26,7 +26,7 @@ export function prescribedCompletion(completion, tracked) {
 }
 
 function incompatible(result) {
-  return !result.ok && result.issues.some(issue => issue.code === "protocol.invalid_request");
+  return !result.ok && result.issues.some(issue => issue.code === "history.incompatible");
 }
 
 // A valid workout may be incompatible with one progression method (e.g.

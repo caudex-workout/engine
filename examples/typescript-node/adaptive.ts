@@ -11,9 +11,15 @@ const { evaluate, compose, workouts, prescribed } = fixture as {
 };
 
 const engine = await createCaudex();
-function run(operation: AdaptiveRequestOperation) {
-  const { result } = engine.adaptVolume({ version: 1, operation });
-  if ("invalid" in result) throw new Error(result.invalid);
+function run<Op extends AdaptiveRequestOperation>(operation: Op) {
+  const response = engine.adaptVolume({ version: 1, operation, detail: "concise" });
+  const { result } = response;
+  if ("invalid" in result) throw new Error(result.invalid, { cause: response });
+  if ("search_exhausted" in result) throw new Error("Search budget exhausted", { cause: response });
+  if ("unsatisfiable" in result) throw new Error("No feasible session", { cause: response });
+  if ("bounds" in result || "goal_conflict" in result || "volume_conflict" in result) {
+    throw new Error("Review the planning constraints", { cause: response });
+  }
   return result;
 }
 

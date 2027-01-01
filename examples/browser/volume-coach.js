@@ -131,8 +131,9 @@ export function workout(completion, catalog, keys) {
 }
 
 function adapt(call, operation, key) {
-  const { result } = call("adaptVolume", { version: 1, detail: "concise", operation });
-  if (!(key in result)) throw new Error(`Volume planning failed. ${JSON.stringify(result)}`, { cause: result });
+  const response = call("adaptVolume", { version: 1, detail: "concise", operation });
+  const { result } = response;
+  if (!(key in result)) throw new Error(`Volume planning failed. ${JSON.stringify(result)}`, { cause: response });
   return result[key];
 }
 
@@ -233,7 +234,7 @@ export async function planVolume(call, {
   try {
     return adapt(call, { compose }, "session");
   } catch (error) {
-    if (!prior.length || error.cause?.invalid !== "InvalidProgressionConfig") throw error;
+    if (!prior.length || error.cause?.result?.invalid !== "InvalidProgressionConfig") throw error;
     // Mixed working loads can be valid recovery evidence but incompatible
     // with a method. Isolate the history keys for this composition only.
     // The final prescription still evaluates each lift against real history.

@@ -7,6 +7,14 @@ the canonical C/WASM executor, and `@caudex-workout/engine`. It provides:
 - `validateMethodologyConfig` and `validateMethodologyState`;
 - `listCapabilities` for the operations compiled into the runtime.
 
+Start with `listCapabilities`. The compatibility alias `listMethodologies`
+returns the same full registry. Its top-level `supportedOperations` lists
+executor tags, distinct from each descriptor's supported methodology actions.
+The [offline index](operation-index.md) maps tags to schemas, runnable examples
+and initialized npm methods. Nested adaptive tags belong under `adaptVolume`.
+Use discovery to describe this build. Apply host authorization independently,
+including when exposing operations to automation.
+
 Descriptors contain stable IDs, display text, methodology/config/state
 versions, UI-neutral field types, required flags, exact-decimal markers,
 numeric bounds, unit dimensions, enum choices, deprecation flags, and schema

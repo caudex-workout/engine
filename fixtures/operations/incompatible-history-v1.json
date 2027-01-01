@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "operation": "recommendProgram",
+  "payload": {
+    "schemaVersion": 1,
+    "asOf": "2026-07-25T14:00:00Z",
+    "program": {
+      "strategy": {
+        "id": "caudex.fixed-session",
+        "versionRequirement": "0.1.0",
+        "configVersion": 1,
+        "config": {}
+      },
+      "exercises": [
+        {
+          "slotId": "accessory",
+          "exerciseId": "leg-extension",
+          "progression": {
+            "stateId": "block-1-accessory",
+            "methodology": {
+              "id": "caudex.double-progression",
+              "versionRequirement": "0.1.0",
+              "configVersion": 1,
+              "config": {
+                "repRange": {
+                  "min": 8,
+                  "max": 12
+                },
+                "workingSets": 3,
+                "advancementCriteria": {
+                  "minimumSuccessfulSets": 3,
+                  "minimumRepetitions": 12
+                },
+                "initialLoad": {
+                  "amount": "45",
+                  "unit": "lb"
+                },
+                "loadIncrement": {
+                  "amount": "5",
+                  "unit": "lb"
+                },
+                "failurePolicy": {
+                  "onPartial": "hold",
+                  "onFailure": "regress",
+                  "regressionAmount": {
+                    "amount": "5",
+                    "unit": "lb"
+                  }
+                },
+                "rounding": {
+                  "mode": "nearest",
+                  "quantum": {
+                    "amount": "2.5",
+                    "unit": "lb"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "catalog": [
+      {
+        "id": "leg-extension"
+      }
+    ],
+    "history": {
+      "workouts": [
+        {
+          "id": "workout-103",
+          "startedAt": "2026-07-22T13:00:00Z",
+          "completedAt": "2026-07-22T13:40:00Z",
+          "exercises": [
+            {
+              "exerciseId": "leg-extension",
+              "sets": [
+                {
+                  "id": "set-1",
+                  "kind": "working",
+                  "actualMetrics": [
+                    {
+                      "code": "load",
+                      "value": {
+                        "amount": "65",
+                        "unit": "lb"
+                      }
+                    },
+                    {
+                      "code": "repetitions",
+                      "value": {
+                        "amount": "12",
+                        "unit": "count"
+                      }
+                    }
+                  ],
+                  "status": "completed"
+                },
+                {
+                  "id": "set-2",
+                  "kind": "working",
+                  "actualMetrics": [
+                    {
+                      "code": "load",
+                      "value": {
+                        "amount": "60",
+                        "unit": "lb"
+                      }
+                    },
+                    {
+                      "code": "repetitions",
+                      "value": {
+                        "amount": "12",
+                        "unit": "count"
+                      }
+                    }
+                  ],
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "diagnostics": true
+}

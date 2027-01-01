@@ -16,8 +16,10 @@ const policies = {
 };
 
 function adapt(operation, key) {
-  const { result } = engine.adaptVolume({ version: 1, operation });
-  assert.ok(key in result, JSON.stringify(result));
+  const response = engine.adaptVolume({ version: 1, operation, detail: "concise" });
+  const { result } = response;
+  if ("invalid" in result) throw new Error(result.invalid, { cause: response });
+  if (!(key in result)) throw new Error("Unexpected planning outcome: " + Object.keys(result)[0], { cause: response });
   return result[key];
 }
 

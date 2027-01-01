@@ -69,6 +69,23 @@ explicit units. Accepted set commands store idempotency receipts in the same
 transaction; payload reuse conflicts and rejected transitions do not mutate
 the workout.
 
+For a single user action that may need a new working set, call
+`replayQuickLog(allocator, intent)` before selecting the workout or generating
+defaults. Keep the scoped command ID, optional selectors, optional timestamp
+and ordered metrics in `QuickLogIntent`. On a miss, supply the selected workout
+and membership, expected revision, set ID, fresh internal add command ID and
+timestamp in `QuickLogResolution` to `quickLog(allocator, intent, resolution)`.
+Use a request arena for results and temporary storage.
+
+The adapter checks again under the writer lock, applies tracking decisions
+and commits the final workout and receipts together. Each success stores a
+versioned snapshot in the existing set receipt table. Storage grows with the
+sum of logged workout snapshots. Receipts over 64 MiB fail with
+`error.InvalidData` and roll back. Replay returns the first snapshot without
+restoring it. Ordinary set receipts cannot establish original quick-log intent
+and conflict on reuse. No schema migration is required. Portable v1 does not
+transfer quick-log receipts.
+
 `completeWorkout` and `cancelWorkout` persist terminal decisions. Only completed
 workouts are returned by `listHistory` and `lastPerformance`. A `correctSet`
 command replaces the recorded performance, including any side or segment

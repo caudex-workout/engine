@@ -168,8 +168,17 @@ caudex --database "$db" history show workout-1
 ```
 
 The line client accepts a short workout with no logged sets, but logging a set
-is useful for a completed-history and `history last` smoke check. Repeat a
-command with the same command ID to obtain the recorded idempotent result.
+is useful for a completed-history and `history last` smoke check. A single `set log` adds a missing working set and
+logs it atomically. A new set advances the revision twice and an existing open
+set advances it once.
+
+For scripted retries, supply a unique `--command-id` on the first attempt.
+If the response is lost, repeat the same command with the same ID, leaving
+omitted options omitted. The CLI returns the original workout with disposition
+`replayed` even after later edits. Use `workout show` for current state.
+Changed input under the same ID conflicts (exit 6). Logs made before this
+upgrade lack a recoverable snapshot. Inspect the workout before retrying those
+operations or correcting an open set left by an earlier failed log.
 
 Completed workout history is available from a fresh client process:
 

@@ -1,4 +1,5 @@
 import "fake-indexeddb/auto";
+import "./portable_test.ts";
 import { readFile } from "node:fs/promises";
 import { PersistenceConflictError, PersistenceRevisionConflictError } from "@caudex-workout/persistence";
 import { IndexedDbPersistenceAdapter } from "../src/index.ts";

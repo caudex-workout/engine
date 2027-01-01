@@ -55,6 +55,18 @@ function libraryIndex(athlete, catalog) {
   return [...authored, ...custom, ...packaged.values()];
 }
 
+// Unicode scalar order agrees with Zig's UTF-8 byte order, including IDs
+// outside the BMP where JavaScript's default UTF-16 comparison differs.
+function compareIds({ item: { id: a } }, { item: { id: b } }) {
+  for (let i = 0; i < a.length && i < b.length;) {
+    const left = a.codePointAt(i);
+    const right = b.codePointAt(i);
+    if (left !== right) return left - right;
+    i += left > 0xffff ? 2 : 1;
+  }
+  return a.length - b.length;
+}
+
 function matches(index, athlete, filters) {
   const text = normalize(filters.text ?? "");
   const words = text.split(" ");
@@ -76,11 +88,14 @@ function matches(index, athlete, filters) {
     const exact = text && terms.includes(text);
     groups[exact ? 0 : preference === "preferred" ? 1 : 2].push(entry);
   }
+  // Keep exact and preferred matches ahead of other candidates. Display
+  // order must never decide which IDs reach the engine at the ranking cap.
+  if (filters.ranking) for (const group of groups) group.sort(compareIds);
   return groups.flat();
 }
 
-export function searchExercises(athlete, catalog, { text, omit, limit = 50 } = {}) {
-  return matches(libraryIndex(athlete, catalog), athlete, { text, omit, picking: true })
+export function searchExercises(athlete, catalog, { text, omit, limit = 50, ranking = false } = {}) {
+  return matches(libraryIndex(athlete, catalog), athlete, { text, omit, picking: true, ranking })
     .slice(0, limit).map(entry => entry.item);
 }
 

@@ -3,7 +3,8 @@
 Caudex portable data is a versioned public document, independent of SQLite
 tables and IndexedDB object stores. It can carry scoped catalog references or
 embedded custom exercises, templates, active tracking snapshots, completed
-canonical workouts, accepted recommendations, methodology states, and workflow
+canonical workouts, accepted session and program recommendations, methodology,
+progression and program states, and workflow
 recovery records. It deliberately excludes accounts, credentials, encryption
 keys, and other host secrets.
 
@@ -45,3 +46,43 @@ The deterministic fixture at `fixtures/portable/export-v1.json` is exercised by
 direct Zig, C/WASM/npm, SQLite, and IndexedDB tests. The external catalog
 reference is retained across adapter transfers rather than being converted into
 an unverified embedded exercise.
+
+## Transfer capacity
+
+Count UTF-8 bytes, including JSON escaping. The 4 MiB decoder limit applies to
+the full import request, including mode, conflict policy, dry run and document.
+For export the document itself is the payload. The C, WASM and npm executor
+allows 4 MiB of compact payload and 4 MiB plus 1 KiB for the entire incoming
+envelope. Its 1 MiB result limit includes the outcome wrapper and any fields
+added by canonical encoding. A small import plan can succeed even when
+exporting the same records exceeds that limit.
+
+Before replacing data, retain the original until a complete re-export is
+verified or preflight the intended export and check the accepted outcome.
+Use the [C sizing call](../contracts/c-abi-v2.md) or npm `exportPortable`.
+npm publishes `portableTransferLimits` and throws `CaudexRuntimeError` for
+hard input (8) and output (6) limits. Only status 7 permits a buffer retry.
+Direct adapter transfers bypass the executor result buffer and retain their
+own validation and transaction rules. Never split replace into multiple
+imports. Each replace can delete the records written by the previous one.
+
+## Recover an incomplete IndexedDB import
+
+IndexedDB adapters through schema 6 could report success while dropping
+`acceptedProgramRecommendations`, `progressionStates` and `programStates`.
+Schema 7 stores these by host scope and respectively `id`, `stateId` and
+`programId`. State revisions remain opaque strings. The portable v1 wire
+format is unchanged.
+
+Keep the original file or source database. Back up the current destination,
+upgrade the adapter and preview the retained document with `mode: "merge"`,
+`conflictPolicy: "reject"` and `dryRun: true`. Compare existing records with
+the source before resolving conflicts. Use `keepExisting` to fill only missing
+keys after verifying the existing values. Replace clears every represented
+scope, including collections omitted from the file.
+
+Apply with explicit `dryRun: false` and check the returned plan again. Another
+writer may have committed since preview. Reopen and export each affected scope.
+Compare counts, scoped keys and complete values with the expected merged data
+before retiring either backup. A failed export is not verification. Without
+a retained copy, previously dropped records cannot be reconstructed.

@@ -44,6 +44,7 @@ pub const EvaluationRequest = struct {
 };
 
 pub const EvaluationOutput = struct {
+    failure: diagnostics.ProgrammingFailure = .{},
     state_exercises: [64]double_progression_contract.ExerciseState = undefined,
     exercise_evaluations: [64]double_progression_contract.ExerciseEvaluation = undefined,
     load_amounts: [2048]u8 = undefined,
@@ -67,6 +68,7 @@ pub const RecommendError = error{
 
 /// Caller-owned storage for the bounded CWE-015 recommendation result.
 pub const Output = struct {
+    failure: diagnostics.ProgrammingFailure = .{},
     metrics: [max_recommended_exercises * 64 * 2]canonical.Metric = undefined,
     sets: [max_recommended_exercises * 64]canonical.SetRecommendation = undefined,
     exercises: [max_recommended_exercises]canonical.ExerciseRecommendation = undefined,
@@ -154,12 +156,13 @@ fn recommendDoubleProgression(
         @ptrCast(@alignCast(writer.context));
     const exercise_index = destination.exercise_index;
     const exercise = &request.catalog.exercises[exercise_index];
-    const prescription = double_progression_contract.recommendExerciseWithConstraints(
+    const prescription = double_progression_contract.recommendWithDiagnostics(
         request.config,
         request.methodology_state,
         request.history,
         exercise.id,
         .{ .max_working_sets = request.max_working_sets },
+        &destination.output.failure,
     ) catch return error.InvalidInput;
     const explanation_offset = destination.output.explanation_len;
     const explanation_count: usize = if (prescription.session_explanation != null) 3 else 2;
@@ -268,7 +271,10 @@ fn evaluateDoubleProgression(
         destination.output.buffers(),
     ) catch |err| return switch (err) {
         error.OutputLimitReached => error.OutputLimitReached,
-        else => error.InvalidInput,
+        else => blk: {
+            destination.output.failure.rule = @errorName(err);
+            break :blk error.InvalidInput;
+        },
     };
 }
 
@@ -292,6 +298,7 @@ pub fn recommendSession(
     request: RecommendationRequest,
     output: *Output,
 ) RecommendError!canonical.RecommendationResult {
+    output.failure = .{};
     const implementation = registry.find(
         request.methodology_id,
         request.methodology_version,
@@ -309,7 +316,10 @@ pub fn recommendSession(
         request.history,
         &training_issue_storage,
     ) catch return error.OutputLimitReached;
-    if (training_issues.len != 0) return error.InvalidRequest;
+    if (training_issues.len != 0) {
+        output.failure.training_issue = training_issues[0];
+        return error.InvalidRequest;
+    }
     const as_of = primitives.Timestamp.parse(request.as_of.bytes) catch return error.InvalidRequest;
     for (request.history.workouts) |workout| {
         const completed = primitives.Timestamp.parse(workout.completed_at.bytes) catch return error.InvalidRequest;
@@ -329,7 +339,10 @@ pub fn recommendSession(
             &issues,
         ) catch return error.OutputLimitReached;
     }
-    if (issues.items().len != 0) return error.InvalidRequest;
+    if (issues.items().len != 0) {
+        output.failure.issue = issues.items()[0];
+        return error.InvalidRequest;
+    }
     for (request.catalog.exercises) |exercise| {
         for (request.excluded_exercise_ids) |excluded| if (exercise.id.eql(excluded)) return error.InvalidRequest;
         for (request.excluded_movement_pattern_ids) |excluded| if (exercise_knowledge.hasMovementPattern(exercise, excluded.bytes)) return error.InvalidRequest;
@@ -378,6 +391,8 @@ pub fn evaluatePerformance(
     request: EvaluationRequest,
     output: *EvaluationOutput,
 ) RecommendError!double_progression_contract.Evaluation {
+    output.failure = .{};
+    output.result = null;
     const implementation = registry.find(
         request.methodology_id,
         request.methodology_version,
@@ -389,7 +404,10 @@ pub fn evaluatePerformance(
         .{ .workouts = &workout_snapshot },
         &training_issue_storage,
     ) catch return error.OutputLimitReached;
-    if (training_issues.len != 0) return error.InvalidRequest;
+    if (training_issues.len != 0) {
+        output.failure.training_issue = training_issues[0];
+        return error.InvalidRequest;
+    }
     const as_of = primitives.Timestamp.parse(request.as_of.bytes) catch return error.InvalidRequest;
     const completed = primitives.Timestamp.parse(request.completed_workout.completed_at.bytes) catch return error.InvalidRequest;
     const started = primitives.Timestamp.parse(request.completed_workout.started_at.bytes) catch return error.InvalidRequest;

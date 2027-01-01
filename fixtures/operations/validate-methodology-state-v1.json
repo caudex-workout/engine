@@ -1,0 +1,1 @@
+{"schemaVersion":1,"operation":"validateMethodologyState","payload":{"schemaVersion":1,"methodologyId":"caudex.exercise-policy","configurationSchemaVersion":1,"config":{"family":"timed","mode":"bodyweight","target":30},"state":{"schemaVersion":1,"data":{"exerciseId":"hold","family":"timed","mode":"bodyweight","target":31,"workingSets":1}}}}

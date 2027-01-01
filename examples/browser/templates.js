@@ -2,18 +2,13 @@ import { convert, moveButton } from "./views.js";
 import { durationFields } from "./duration.js";
 import { picker } from "./picker.js";
 import { activeCollection } from "./collections.js";
-import { kg, lb, metrics, minutes, reps as repetitions, rir, rpe, seconds } from "@caudex-workout/engine";
+import { kg, lb, meters, metrics, minutes, reps as repetitions, rir, rpe, seconds } from "@caudex-workout/engine";
 
 // Store the public WorkoutTemplateDocument directly. The engine creates
 // workout, membership and set IDs only when the athlete starts a copy.
 const validText = value => typeof value === "string" && value.length <= 200 && value.trim() &&
   new TextEncoder().encode(value).length <= 200;
 const setCount = template => template.exercises.reduce((n, exercise) => n + exercise.sets.length, 0);
-
-function distance(amount) {
-  // The SDK has no meters helper. Reuse the same non-negative decimal bounds.
-  return { amount: seconds(amount).amount, unit: "m" };
-}
 
 function validSet({ kind, targetMetrics }) {
   if (!validText(kind) || !Array.isArray(targetMetrics) || targetMetrics.length > 6) return false;
@@ -24,7 +19,7 @@ function validSet({ kind, targetMetrics }) {
     // Use the same public measurement validation as the editor on restore.
     if (code === "duration" && value.unit === "s") seconds(value.amount);
     else if (code === "duration" && value.unit === "min") minutes(value.amount);
-    else if (code === "distance" && value.unit === "m") distance(value.amount);
+    else if (code === "distance" && value.unit === "m") meters(value.amount);
     else if (code === "rpe" && value.unit === "rpe") rpe(value.amount);
     else if (code === "rir" && value.unit === "rir") rir(value.amount);
     else if (code === "load" && value.unit === "kg") kg(value.amount);
@@ -172,17 +167,17 @@ function targetEditor(editor, ui, athlete, set) {
   const time = durationFields(inputs, ui, amount("duration"), "Target duration");
   const timeInputs = [time.hours, time.minutes, time.seconds];
   const initialTime = timeInputs.map(input => input.value);
-  const meters = target("Target distance (m)", "distance");
+  const distance = target("Target distance (m)", "distance");
   const effort = target("Target RPE", "rpe");
   const reserve = target("Target RIR", "rir");
   return () => {
-    const fields = [load, reps, ...timeInputs, meters, effort, reserve];
+    const fields = [load, reps, ...timeInputs, distance, effort, reserve];
     if (fields.some(input => !input.checkValidity())) throw new Error("Check the target measurements.");
     const extra = [];
     const duration = timeInputs.every((input, i) => input.value === initialTime[i])
       ? amount("duration") : time.read();
     if (duration) extra.push({ code: "duration", value: duration });
-    if (meters.value) extra.push({ code: "distance", value: distance(meters.value) });
+    if (distance.value) extra.push({ code: "distance", value: meters(distance.value) });
     const targetMetrics = fields.some(input => input.value) ? metrics({
       load: !load.value ? undefined : +load.value === shownLoad ? originalLoad : (unit === "kg" ? kg : lb)(load.value),
       reps: reps.value ? Number(reps.value) : undefined,

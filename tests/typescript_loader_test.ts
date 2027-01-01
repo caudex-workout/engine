@@ -1,4 +1,4 @@
-import { deepStrictEqual } from "node:assert/strict";
+import { deepStrictEqual, throws } from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import {
@@ -969,7 +969,11 @@ if (
 ) {
   throw new Error(`TypeScript facade fingerprint differs from core fixtures: ${result.metadata.resultFingerprint}`);
 }
-const registry = caudex.listMethodologies();
+const registry = caudex.listCapabilities();
+deepStrictEqual(registry, caudex.listMethodologies());
+if (!registry.programPresets.some(preset => preset.scheduleKind === "rotation")) {
+  throw new Error("program preset descriptors were missing from discovery");
+}
 if (registry.methodologies.length !== 2 || !registry.supportedOperations.includes("applyTrackingCommand") ||
     !registry.supportedOperations.includes("adaptVolume") ||
     !registry.supportedOperations.includes("reviewPreferences")) {
@@ -1016,6 +1020,48 @@ const assembled = await caudex.workflows.recommendFromPersistence({
 if (assembled.metadata.resultFingerprint !== result.metadata.resultFingerprint) {
   throw new Error("persistence orchestration assembled a different recommendation request");
 }
+
+const conflicting = { equipment: { additions: ["bar"], removals: ["bar"] } };
+const directFailure = caudex.recommendSession({ ...request, trainingContext: conflicting });
+const persistedFailure = await caudex.workflows.recommendFromPersistence({
+  ...requestWithoutSources, trainingContext: conflicting, hostScopeKey: "scope-high-level",
+});
+deepStrictEqual(directFailure, persistedFailure);
+deepStrictEqual(directFailure.issues?.[0]?.code, "context.equipment_delta_conflict");
+deepStrictEqual(directFailure.issues?.[0]?.path, "/trainingContext/equipment");
+const mixedHistory = structuredClone(request);
+const sets = mixedHistory.history!.workouts![0]!.exercises[0]!.sets;
+const secondSet = structuredClone(sets[0]!);
+secondSet.id = "set-2";
+secondSet.actualMetrics[0]!.value.amount = "60";
+sets.push(secondSet);
+const originalHistory = structuredClone(mixedHistory);
+const mixedFailure = caudex.recommendSession(mixedHistory);
+deepStrictEqual(mixedFailure.issues?.[0]?.code, "history.incompatible");
+deepStrictEqual(mixedHistory, originalHistory);
+const fromStorage = await createCaudex({
+  wasm,
+  persistence: {
+    async loadCatalog() { return structuredClone(mixedHistory.catalog); },
+    async loadHistory() { return structuredClone(mixedHistory.history!); },
+    async loadState() { return { state: structuredClone(mixedHistory.methodologyState!), revision: "state-1" }; },
+  },
+});
+try {
+  const persistedHistory = await fromStorage.workflows.recommendFromPersistence({
+    ...requestWithoutSources, hostScopeKey: "mixed-history",
+  });
+  deepStrictEqual(persistedHistory, mixedFailure);
+} finally {
+  fromStorage.dispose();
+}
+for (const value of [Number.MAX_SAFE_INTEGER + 1, Number.MIN_SAFE_INTEGER - 1, 0.1, Infinity, NaN]) {
+  throws(() => caudex.recommendSession({ ...request, alternativeLimit: value }), CaudexRuntimeError);
+}
+deepStrictEqual(caudex.composeSession({ schemaVersion: 999 } as never), { invalid: { code: "protocol.invalid_request" } });
+const cycle: Record<string, unknown> = {};
+cycle.self = cycle;
+deepStrictEqual(caudex.composeSession(cycle as never), { invalid: { code: "protocol.invalid_request" } });
 
 const highLevel = await caudex.workflows.startRecommendation(result, {
   catalog: request.catalog,
@@ -1131,6 +1177,17 @@ if (!("accepted" in started.outcome) || started.outcome.accepted.workout.revisio
 if (started.outcome.accepted.workout.timing?.activeMs !== 0 || started.snapshot.workouts?.[0]?.timing?.elapsedMs !== 0) {
   throw new Error("fresh tracking snapshots must include the initial timer checkpoint");
 }
+// The input is still safe when the next revision would overflow JS precision.
+function pauseAt(expectedRevision: number) {
+  const snapshot = structuredClone(started.snapshot);
+  snapshot.workouts![0]!.revision = expectedRevision;
+  return caudex.applyTrackingCommand({ schemaVersion: 1, snapshot, command: { pauseWorkout: {
+    scope: { hostScopeKey: "scope-1" }, workoutId: "workout-1", expectedRevision,
+    metadata: { commandId: "pause-limit", occurredAt: "2026-08-04T12:01:00Z" },
+  } } });
+}
+deepStrictEqual(pauseAt(Number.MAX_SAFE_INTEGER - 1).snapshot.workouts![0]!.revision, Number.MAX_SAFE_INTEGER);
+throws(() => pauseAt(Number.MAX_SAFE_INTEGER), /safe integer/);
 const replayed = caudex.applyTrackingCommand({ ...startRequest, snapshot: started.snapshot });
 if (!("accepted" in replayed.outcome) || replayed.outcome.accepted.disposition !== "replayed") {
   throw new Error("tracking command retry was not idempotent");
@@ -1487,6 +1544,10 @@ for (const family of ["timed", "rep_increment"]) {
   });
   if (validation.valid !== (family === "timed")) throw new Error("Policy state family mismatch");
 }
+const missingAssignment = caudex.recommendProgram({ ...mixedRequest, program: {
+  ...mixedRequest.program, exercises: [{ slotId: "missing", exerciseId: "bench-press" } as never],
+} });
+deepStrictEqual(missingAssignment.issues?.[0]?.code, "progression.assignment_missing");
 const invalidMixed = caudex.recommendProgram({
   ...mixedRequest,
   program: { ...mixedRequest.program, exercises: [
@@ -1524,6 +1585,8 @@ if (invalid.ok || invalid.issues?.[0]?.code !== "protocol.unsupported_version") 
 }
 caudex.dispose();
 caudex.dispose();
+throws(() => caudex.recommendProgram({} as never), CaudexRuntimeError);
+throws(() => caudex.composeSession({ schemaVersion: 999 } as never), CaudexRuntimeError);
 try {
   caudex.recommendSession(request);
   throw new Error("disposed runtime remained callable");

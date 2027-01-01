@@ -150,7 +150,19 @@ pub fn recommendTopSet(
     history: training.HistorySnapshot,
     exercise_id: primitives.Id,
 ) RecommendationError!TopSetRecommendation {
-    var prescription = try requestedTopSet(config, state, history, exercise_id);
+    var failure: diagnostics.ProgrammingFailure = .{};
+    return recommendWithDiagnostics(config, state, history, exercise_id, &failure);
+}
+
+pub fn recommendWithDiagnostics(
+    config: Config,
+    state: ?State,
+    history: training.HistorySnapshot,
+    exercise_id: primitives.Id,
+    failure: *diagnostics.ProgrammingFailure,
+) RecommendationError!TopSetRecommendation {
+    failure.* = .{};
+    var prescription = try requestedTopSet(config, state, history, exercise_id, failure);
     prescription.load = try roundLoad(prescription.load, config.rounding);
     return prescription;
 }
@@ -170,7 +182,8 @@ pub fn recommendTopSetWithEquipment(
     constraint: equipment.Constraint,
 ) !EquippedTopSet {
     if (constraint.inventory.semantics == .assistance) return error.InvalidInventory;
-    var prescription = try requestedTopSet(config, state, history, exercise_id);
+    var failure: diagnostics.ProgrammingFailure = .{};
+    var prescription = try requestedTopSet(config, state, history, exercise_id, &failure);
     const decision = try constraint.resolve(prescription.load);
     prescription.load = decision.solution.effective;
     return .{ .prescription = prescription, .decision = decision };
@@ -181,6 +194,7 @@ fn requestedTopSet(
     state: ?State,
     history: training.HistorySnapshot,
     exercise_id: primitives.Id,
+    failure: *diagnostics.ProgrammingFailure,
 ) RecommendationError!TopSetRecommendation {
     var validation_storage: [64]canonical.ValidationIssue = undefined;
     var validation_issues: diagnostics.IssueWriter = .init(&validation_storage);
@@ -189,7 +203,10 @@ fn requestedTopSet(
         validateState(config, value, &validation_issues) catch
             return error.InvalidConfig;
     }
-    if (validation_issues.items().len != 0) return error.InvalidConfig;
+    if (validation_issues.items().len != 0) {
+        failure.issue = validation_issues.items()[0];
+        return error.InvalidConfig;
+    }
 
     const configured_initial = parseBoundaryMeasurement(
         config.initialEstimatedOneRepMax,
@@ -204,7 +221,13 @@ fn requestedTopSet(
         null;
     const latest = history_helpers.lastCompletedExercise(history, exercise_id);
     const evidence = if (latest) |row|
-        try analyzeCompletedTopSet(row.exercise, configured_initial.unit)
+        analyzeCompletedTopSet(row.exercise, configured_initial.unit) catch |err| {
+            if (err == error.InvalidHistory or err == error.IncompatibleUnit) {
+                failure.evidence = row;
+                failure.rule = if (err == error.IncompatibleUnit) "rpe_top_set_backoff.load_unit" else "rpe_top_set_backoff.top_set_metrics";
+            }
+            return err;
+        }
     else
         null;
     const baseline = state_estimate orelse configured_initial;

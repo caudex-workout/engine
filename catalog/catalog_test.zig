@@ -174,6 +174,25 @@ test "inventory search requires one complete configuration and filters descripti
         },
     }};
     var result: [1]*const catalog.Record = undefined;
+    var variant = records[0];
+    variant.knowledge.?.progressionCapabilities = .{ .externalLoad = true, .duration = false };
+    try std.testing.expect(catalog.supportsProgressionCapability(variant, "externalLoad"));
+    for ([_][]const u8{ "duration", "distance", "ExternalLoad" }) |flag| {
+        try std.testing.expect(!catalog.supportsProgressionCapability(variant, flag));
+    }
+    variant.knowledge = null;
+    try std.testing.expect(!catalog.supportsProgressionCapability(variant, "externalLoad"));
+    const unknown = try catalog.search(&.{variant}, .{
+        .max_results = 1,
+        .available_equipment_ids = &.{bar},
+    }, &result);
+    try std.testing.expectEqual(0, unknown.len);
+    // The generic engine treats absent requirements as unconstrained.
+    try std.testing.expect(@import("caudex").exercise_knowledge.requiredEquipmentSatisfied(
+        .{ .id = .{ .bytes = variant.id } },
+        &.{bar},
+    ));
+
     try std.testing.expectEqual(0, (try catalog.search(&records, .{ .max_results = 0, .modality = "power" }, &.{})).len);
     var query: catalog.SearchQuery = .{ .max_results = 1, .modality = "power" };
     for ([_][]const Id{ &.{ bar, bench }, &.{ db, support }, &.{bar}, &.{ bar, support } }, 0..) |inventory, i| {

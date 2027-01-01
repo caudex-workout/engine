@@ -7,6 +7,9 @@ GitHub or publish anything.
 The future Caudex release will publish the stable [`caudex.h`](../../include/caudex.h) header with
 prebuilt `ReleaseSmall` static and shared libraries. Each target bundle also
 contains `LICENSE`, `NOTICE`, `build-metadata.json`, and `SHA256SUMS`.
+Open the [offline operation index](../contracts/operation-index.md) at
+`docs/contracts/operation-index.md` in the archive. Keep `schemas/` and
+`fixtures/operations/` alongside it so the relative links resolve.
 
 ## Target matrix
 

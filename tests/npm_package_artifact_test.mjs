@@ -57,6 +57,11 @@ try {
     "fixtures/results/recommendation-no-history.json",
     "package.json",
     "schemas/v0/canonical.schema.json",
+    "schemas/tracking/v1/tracking.schema.json",
+    "schemas/workflows/v1/workflow.schema.json",
+    "schemas/templates/v1/workout-template.schema.json",
+    "docs/contracts/operation-index.md",
+    "fixtures/operations/tracking-command-v1.json",
     "wasm/caudex.wasm",
   ];
   for (const path of required) {

@@ -7,7 +7,7 @@
   "properties": {
     "ok": { "type": "boolean" },
     "recommendation": { "type": "object", "required": ["exercises", "programming"], "properties": { "exercises": { "type": "array", "items": { "type": "object", "required": ["exerciseId", "sets", "programming"] } }, "programming": { "type": "object" } } },
-    "explanations": { "type": "array" }, "warnings": { "type": "array" }, "issues": { "type": "array" },
+    "explanations": { "type": "array" }, "warnings": { "type": "array" }, "issues": { "type": "array", "items": { "$ref": "../../v0/canonical.schema.json#/$defs/issue" } },
     "metadata": { "$ref": "#/$defs/metadata" }
   },
   "additionalProperties": false,

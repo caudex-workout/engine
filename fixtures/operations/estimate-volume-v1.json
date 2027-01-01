@@ -1,0 +1,1 @@
+{"schemaVersion":1,"operation":"estimateVolume","payload":{"schemaVersion":1,"catalog":[{"id":"bench-volume","muscleContributions":[{"muscleId":"chest","role":"primary"},{"muscleId":"triceps","role":"secondary"}]}],"work":[{"exerciseId":"bench-volume","setCount":3,"kind":"working"}]}}

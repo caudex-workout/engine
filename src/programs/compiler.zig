@@ -1,4 +1,5 @@
 //! Compile a bounded, data-only program into shared scheduling and composition inputs.
+const program_planning = @import("../program_planning.zig");
 const author_schedule = @import("author_schedule.zig");
 const std = @import("std");
 const c = @import("../canonical.zig");
@@ -511,7 +512,7 @@ pub fn instantiate(arena: Allocator, input: c.ProgramInstantiationRequest) !Save
     const compiled = result.compiled;
     if (input.schemaVersion != 1) return error.UnsupportedVersion;
     if (!emptyObject(input.configuration) or input.strategyState != null) return error.InvalidRequest;
-    if (input.startedOn) |date| if (!author_schedule.validDate(date)) return error.InvalidRequest;
+    if (input.startedOn) |date| if (!program_planning.validDate(date)) return error.InvalidRequest;
     const instance = lifecycle.ProgramInstance{
         .id = try Id.parse(input.instanceId),
         .athlete_id = try Id.parse(input.athleteId),
@@ -551,7 +552,7 @@ pub fn prepare(arena: Allocator, input: Prepare) !Prepared {
         return error.StateMismatch;
     if (input.snapshot.targets.len != 0) return error.InvalidRequest;
     const local: ?lifecycle.LocalDate = if (input.localDate) |date| blk: {
-        if (!author_schedule.validDate(date.isoDate)) return error.InvalidRequest;
+        if (!program_planning.validDate(date.isoDate)) return error.InvalidRequest;
         break :blk .{ .iso_date = date.isoDate, .weekday = @enumFromInt(@intFromEnum(date.weekday)) };
     } else null;
     const planned = try lifecycle.resolvePlannedSession(try arena.alloc(u8, lifecycle.max_occurrence_id_bytes), try arena.alloc(plan.Slot, 16), compiled.program, saved.instance, saved.state, local);

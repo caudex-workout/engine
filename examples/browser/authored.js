@@ -221,8 +221,18 @@ export function resolveAuthored(program, athlete, ui, clock, minutes, state) {
     return { slot_id: slot.id, exercise_id: slot.selection.fixed,
       minutes: estimate(template.exercises[i], athlete.config.rest ?? 90, method.state?.data.target) };
   });
-  const { session } = engine.adaptVolume({ version: 1, operation: { compose } }).result;
-  if (!session) throw new Error("Required work doesn’t fit. Check the time limit and adaptive targets for each exercise.");
+  const response = engine.adaptVolume({ version: 1, operation: { compose }, detail: "concise" });
+  const { result } = response;
+  if (!("session" in result)) {
+    const message = "search_exhausted" in result ? "Planning reached its search limit. Try fewer exercises."
+      : "goal_conflict" in result ? "Check the required exercises and training goals for this workout."
+      : "volume_conflict" in result ? "Check the muscle volume targets for this workout."
+      : "bounds" in result ? "Check the set and repetition limits for this workout."
+      : "unsatisfiable" in result ? "Required work doesn’t fit. Check the time limit and adaptive targets for each exercise."
+      : "Check this program’s inputs before starting the workout.";
+    throw new Error(message, { cause: response });
+  }
+  const { session } = result;
   if (session.plan.origin.occurrence_id.bytes !== proposal.occurrence_id.bytes ||
       session.prescription.exercises.length !== catalog.length) throw new Error("Refresh this program before starting.");
   const prescription = structuredClone(session.prescription);

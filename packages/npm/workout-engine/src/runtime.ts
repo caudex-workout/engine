@@ -2,6 +2,7 @@
 export type * from "../types/adaptation.js";
 export type * from "../types/preferences.js";
 export type {
+  AdaptiveResponseFor,
   Caudex,
   CompletionConversionRequest,
   CompletionConversionResult,

@@ -1,6 +1,13 @@
+import { deepStrictEqual, equal, throws } from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
+  CaudexMeasurementError,
+  CaudexRuntimeError,
   MethodologyConfigError,
+  meters,
+  rir,
+  rpe,
+  type JsonValue,
   createCaudex,
   methodologies,
   type DoubleProgressionConfig,
@@ -22,18 +29,18 @@ const rpeConfig = JSON.parse(
 ) as RpeTopSetBackoffConfig;
 
 const doubleMethodology = methodologies.doubleProgression(doubleConfig);
-const preset = methodologies.presets.hypertrophy({
-  initialLoad: { amount: "45", unit: "lb" },
-  loadIncrement: { amount: "5", unit: "lb" },
-});
-if (
-  preset.config.repRange.min !== 8 ||
-  preset.config.repRange.max !== 12 ||
-  preset.config.workingSets !== 3 ||
-  preset.config.advancementCriteria.minimumRepetitions !== 12
-) {
-  throw new Error("hypertrophy preset did not expose its documented canonical policy");
+for (const amount of ["0", "0.000000000000000001", "185.00", "9223372036854775807"]) {
+  deepStrictEqual(meters(amount), { amount, unit: "m" });
 }
+for (const value of [-1, NaN, 1e-7, "0.0000000000000000001", "9223372036854775808"]) {
+  throws(() => meters(value), (error) => error instanceof CaudexMeasurementError && error.unit === "m");
+}
+deepStrictEqual(rpe(0).value, { amount: "0", unit: "rpe" });
+deepStrictEqual(rpe("10.0").value, { amount: "10.0", unit: "rpe" });
+deepStrictEqual(rir(0).value, { amount: "0", unit: "rir" });
+throws(() => rpe("10.01"), CaudexMeasurementError);
+throws(() => rir(-1), CaudexMeasurementError);
+
 if (
   doubleMethodology.id !== "caudex.double-progression" ||
   doubleMethodology.versionRequirement !== "^0.1.0" ||
@@ -84,6 +91,52 @@ request.methodology = methodologies.doubleProgression(
   request.methodology.config as unknown as DoubleProgressionConfig,
 );
 const caudex = await createCaudex({ wasm: await readFile(wasmPath) });
+function runtimeValid(methodologyId: string, config: unknown): boolean {
+  return caudex.validateMethodologyConfiguration({
+    methodologyId, configurationSchemaVersion: 1, config: config as JsonValue,
+  }).valid;
+}
+
+for (const unit of ["kg", "lb"] as const) {
+  const initialLoad = { amount: "45", unit };
+  const increment = { amount: "5", unit };
+  const preset = methodologies.presets.hypertrophy({ initialLoad });
+  deepStrictEqual(preset, {
+    id: "caudex.double-progression",
+    versionRequirement: "^0.1.0",
+    configVersion: 1,
+    config: {
+      repRange: { min: 8, max: 12 },
+      workingSets: 3,
+      advancementCriteria: { minimumSuccessfulSets: 3, minimumRepetitions: 12 },
+      initialLoad, loadIncrement: increment,
+      failurePolicy: { onPartial: "hold", onFailure: "regress", regressionAmount: increment },
+      rounding: { mode: "nearest", quantum: increment },
+    },
+  });
+  equal(runtimeValid(preset.id, preset.config), true);
+  for (const invalid of [
+    { ...preset.config, unknown: true },
+    { ...preset.config, loadIncrement: { amount: "0", unit } },
+    { ...preset.config, workingSets: 2 },
+    { ...preset.config, rounding: { mode: "nearest" as const, quantum: { amount: "5", unit: unit === "kg" ? "lb" : "kg" } } },
+  ]) {
+    expectConfigIssues(() => methodologies.doubleProgression(invalid), 1);
+    equal(runtimeValid(preset.id, invalid), false);
+  }
+  // An unrepresentable decimal fails at the wire boundary before domain validation.
+  const overflow = { ...preset.config, loadIncrement: { amount: "9223372036854775808", unit } };
+  expectConfigIssues(() => methodologies.doubleProgression(overflow), 1);
+  throws(() => runtimeValid(preset.id, overflow),
+    (error) => error instanceof CaudexRuntimeError && error.status === 3);
+}
+for (const targetRpe of ["0", "1", "10", "10.01"]) {
+  const config = { ...rpeConfig, targetRpe };
+  const valid = targetRpe === "1" || targetRpe === "10";
+  if (valid) deepStrictEqual(methodologies.rpeTopSetBackoff(config).config, config);
+  else expectConfigIssues(() => methodologies.rpeTopSetBackoff(config), 1);
+  equal(runtimeValid(rpeMethodology.id, config), valid);
+}
 const result = caudex.recommendSession(request);
 caudex.dispose();
 if (!result.ok) {

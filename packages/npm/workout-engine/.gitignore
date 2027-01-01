@@ -1,6 +1,7 @@
 dist/
 wasm/
 schemas/
+docs/contracts/operation-index.md
 fixtures/
 LICENSE
 *.tgz

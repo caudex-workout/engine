@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { releaseAssetManifest } from "./artifact-manifest.mjs";
 import { archiveEntries, readArchiveEntry, sha256 } from "./archive-utils.mjs";
+import { operationFiles } from "./operation-bundle.mjs";
 import { verifyCliRelease } from "./verify-cli-release.mjs";
 
 const version = process.argv[2] === "--version" ? process.argv[3] : undefined;
@@ -54,6 +55,9 @@ async function verifyArchive(archive, version, kind) {
       throw new Error(`CLI metadata mismatch in ${archive}`);
     }
   } else if (kind === "c") {
+    for (const file of operationFiles) {
+      if (!entries.includes(`${stem}/${file}`)) throw new Error(`missing ${file} in ${archive}`);
+    }
     const metadata = JSON.parse((await readArchiveEntry(archive, `${stem}/build-metadata.json`)).toString("utf8"));
     if (metadata.packageVersion !== version || metadata.engineVersion !== version) {
       throw new Error(`C metadata mismatch in ${archive}`);

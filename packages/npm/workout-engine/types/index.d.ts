@@ -1,6 +1,8 @@
 import type { PreferenceRanking, PreferenceReviewResult, PreferenceReviewRequest } from "./preferences.js";
 import type {
   AdaptiveRequest,
+  AdaptiveRequestOperation,
+  AdaptiveResult,
   AdaptiveResponse,
   AdaptiveAthleteProfileGoalSet,
   AdaptiveAthleteProfileGoalSources,
@@ -14,6 +16,25 @@ import type {
 export type * from "./adaptation.js";
 export type * from "./preferences.js";
 
+type CompositionFailureTag = "bounds" | "goal_conflict" | "volume_conflict" | "unsatisfiable" | "search_exhausted";
+type AdaptiveTags = {
+  observe: "observed";
+  prepare: "prepared";
+  evaluate: "proposal";
+  resolve: "accepted";
+  compose: "session" | CompositionFailureTag;
+  compare: "comparison" | CompositionFailureTag;
+  estimate: "capability";
+  program_library: "program_library";
+  check_bounds: "bounds";
+  plateau_rows: "plateau_rows";
+  plateau_review: "plateau_review";
+};
+type ResultWithTag<Tag extends string> = Tag extends string ? Extract<AdaptiveResult, Record<Tag, unknown>> : never;
+export type AdaptiveResponseFor<Op extends AdaptiveRequestOperation> = Omit<AdaptiveResponse, "result"> & {
+  result: Op extends unknown ? ResultWithTag<"invalid" | AdaptiveTags[keyof Op & keyof AdaptiveTags]> : never;
+};
+
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 export type JsonObject = { [key: string]: JsonValue };
@@ -22,7 +43,7 @@ export interface Measurement {
   amount: string;
   unit: string;
 }
-export { CaudexMeasurementError, kg, lb, load, metrics, minutes, reps, rir, rpe, seconds, type DecimalInput, type MassMeasurement } from "./measurements.js";
+export { CaudexMeasurementError, kg, lb, load, meters, metrics, minutes, reps, rir, rpe, seconds, type DecimalInput, type MassMeasurement } from "./measurements.js";
 import type { DecimalInput, MassMeasurement } from "./measurements.js";
 import type { ProgramDefinition, ProgramInstance, ProgramOccurrenceRecord, ProgramState } from "./programs.js";
 
@@ -256,7 +277,14 @@ export interface ValidationIssue {
   path: string;
   message: string;
   severity: Severity;
-  parameters?: JsonValue;
+  parameters?: JsonObject & {
+    rule?: string;
+    sourceId?: string;
+    workoutId?: string;
+    exerciseId?: string;
+    slotId?: string;
+    stateId?: string;
+  };
   suggestion?: string;
 }
 
@@ -402,6 +430,20 @@ export interface ExerciseMembership {
   exerciseId: string;
   sets?: TrackedSet[];
 }
+export interface PrescribedSet {
+  setId: string;
+  kind: string;
+  targetMetrics?: Metric[];
+}
+
+export interface PrescribedExercise {
+  membershipId: string;
+  exerciseId: string;
+  sets?: PrescribedSet[];
+  notes?: string;
+  tags?: string[];
+}
+
 export interface TrackedWorkout {
   annotations?: TrackingAnnotations;
   id: string;
@@ -415,7 +457,7 @@ export interface TrackedWorkout {
   exercises?: ExerciseMembership[];
   origin?: "manual" | "template" | "recommendation";
   provenance?: JsonValue;
-  prescription?: JsonValue[];
+  prescription?: PrescribedExercise[];
 }
 export interface TrackingSnapshot {
   workouts?: TrackedWorkout[];
@@ -428,26 +470,35 @@ export interface WorkoutRevision {
   workoutId: string;
   expectedRevision: number;
 }
+type MembershipRevision = WorkoutRevision & { membershipId: string };
+type SetRevision = MembershipRevision & { setId: string };
+type SetPlan = SetRevision & { kind: string; targetMetrics?: Metric[]; group?: TrackingGroup };
+
 export type TrackingCommand =
+  | { startWorkout: Omit<WorkoutRevision, "expectedRevision"> & { startedAt: string } }
+  | { addExercise: MembershipRevision & { exerciseId: string; anchor: SetAnchor } }
+  | { removeExercise: MembershipRevision }
+  | { reorderExercise: MembershipRevision & { anchor: SetAnchor } }
+  | { addSet: SetPlan & { anchor: SetAnchor } }
+  | { completeSet: SetRevision & {
+      actualMetrics: Metric[];
+      status?: "completed" | "partial" | "failed";
+      completedAt: string;
+      effort?: TrackingEffort;
+    } }
+  | { skipSet: SetRevision & { at: string } }
+  | { reopenSet: SetRevision }
+  | { removeSet: SetRevision }
+  | { reorderSet: SetRevision & { anchor: SetAnchor } }
+  | { completeWorkout: WorkoutRevision & { completedAt: string } }
+  | { cancelWorkout: WorkoutRevision & { cancelledAt: string } }
+  | { swapExercise: MembershipRevision & { exerciseId: string } }
+  | { duplicateSet: SetRevision & { newSetId: string; anchor: SetAnchor } }
+  | { reviseSet: SetPlan }
+  | { annotate: WorkoutRevision & { membershipId?: string; annotations: TrackingAnnotations } }
   | { pauseWorkout: WorkoutRevision }
   | { resumeWorkout: WorkoutRevision }
-  | { abandonWorkout: WorkoutRevision }
-  | { cancelWorkout: WorkoutRevision & { cancelledAt: string } }
-  | { swapExercise: WorkoutRevision & { membershipId: string; exerciseId: string } }
-  | { duplicateSet: WorkoutRevision & { membershipId: string; setId: string; newSetId: string; anchor: SetAnchor } }
-  | { reviseSet: WorkoutRevision & { membershipId: string; setId: string; kind: string; targetMetrics?: Metric[]; group?: TrackingGroup } }
-  | { annotate: WorkoutRevision & { membershipId?: string; annotations: TrackingAnnotations } }
-  | { startWorkout: Record<string, unknown> }
-  | { addExercise: Record<string, unknown> }
-  | { removeExercise: Record<string, unknown> }
-  | { reorderExercise: Record<string, unknown> }
-  | { addSet: Record<string, unknown> }
-  | { completeSet: Record<string, unknown> }
-  | { skipSet: Record<string, unknown> }
-  | { reopenSet: Record<string, unknown> }
-  | { removeSet: Record<string, unknown> }
-  | { reorderSet: Record<string, unknown> }
-  | { completeWorkout: Record<string, unknown> };
+  | { abandonWorkout: WorkoutRevision };
 export interface TrackingCommandRequest { schemaVersion: 1; snapshot: TrackingSnapshot; command: TrackingCommand }
 export interface TrackingBatchRequest { schemaVersion: 1; snapshot: TrackingSnapshot; commands: TrackingCommand[] }
 export type TrackingCommandOutcome =
@@ -492,7 +543,18 @@ export interface MethodologyDescriptor {
   configurationSchemaRef: string; stateSchemaRef: string; deprecated?: boolean;
 }
 export interface ProgramStrategyDescriptor { id: string; displayName: string; description: string; strategyVersion: string; configurationSchemaVersion: number; stateSchemaVersion: number; supportedOperations: MethodologyOperation[]; configurationSchemaRef: string; stateSchemaRef?: string }
-export interface DiscoveryRegistry { schemaVersion: 1; methodologies: MethodologyDescriptor[]; progressionMethods: MethodologyDescriptor[]; programStrategies: ProgramStrategyDescriptor[]; rankingPolicies: SessionRankingPolicy[]; supportedOperations: string[] }
+export interface ProgramPresetDescriptor {
+  id: string;
+  displayName: string;
+  description: string;
+  definitionVersion: string;
+  scheduleKind: "rotation" | "fixed_weekday";
+  frequency: { minimumSessionsPerWeek: number; maximumSessionsPerWeek: number };
+  goals: string[];
+  deprecated: boolean;
+}
+
+export interface DiscoveryRegistry { schemaVersion: 1; methodologies: MethodologyDescriptor[]; progressionMethods: MethodologyDescriptor[]; programStrategies: ProgramStrategyDescriptor[]; programPresets: ProgramPresetDescriptor[]; rankingPolicies: SessionRankingPolicy[]; supportedOperations: string[] }
 export type MethodologyValidationResult = { schemaVersion: 1; valid: true; issues: [] } | { schemaVersion: 1; valid: false; issues: ValidationIssue[] };
 
 export type InitializationErrorCode =
@@ -545,6 +607,13 @@ export interface WorkflowRecoveryRecord {
   payload: JsonValue;
   updatedAt: string;
 }
+/** UTF-8 byte limits including the import wrapper, execution envelope and result respectively. */
+export declare const portableTransferLimits: Readonly<{
+  maxDocumentBytes: 4194304;
+  maxRequestBytes: 4195328;
+  maxResultBytes: 1048576;
+}>;
+
 export interface PortableCatalogReference { hostScopeKey: string; exerciseId: string; catalogId?: string; catalogVersion?: string }
 export interface PortableCustomExerciseRecord { hostScopeKey: string; exercise: Exercise }
 export interface PortableTemplateRecord { hostScopeKey: string; template: WorkoutTemplateDocument }
@@ -659,7 +728,7 @@ export interface RuntimeFacade {
   /** Instantiate a caudex.declarative program, returning its pinned document and initial cursor. */
   instantiateProgram(request: AdaptiveCanonicalProgramInstantiationRequest): AdaptiveProgramsCompilerSaved;
   prepareProgram(request: AdaptiveProgramsCompilerPrepare): AdaptiveProgramsCompilerPrepared;
-  adaptVolume(request: AdaptiveRequest): AdaptiveResponse;
+  adaptVolume<Op extends AdaptiveRequestOperation>(request: Omit<AdaptiveRequest, "operation"> & { operation: Op }): AdaptiveResponseFor<Op>;
   reviewPreferences(request: PreferenceReviewRequest): PreferenceReviewResult;
 }
 export interface WorkflowFacade {
@@ -696,7 +765,7 @@ export interface Caudex {
   /** Instantiate a caudex.declarative program, returning its pinned document and initial cursor. */
   instantiateProgram(request: AdaptiveCanonicalProgramInstantiationRequest): AdaptiveProgramsCompilerSaved;
   prepareProgram(request: AdaptiveProgramsCompilerPrepare): AdaptiveProgramsCompilerPrepared;
-  adaptVolume(request: AdaptiveRequest): AdaptiveResponse;
+  adaptVolume<Op extends AdaptiveRequestOperation>(request: Omit<AdaptiveRequest, "operation"> & { operation: Op }): AdaptiveResponseFor<Op>;
   reviewPreferences(request: PreferenceReviewRequest): PreferenceReviewResult;
   listMethodologies(): DiscoveryRegistry;
   describeMethodology(id: string): MethodologyDescriptor;

@@ -36,6 +36,10 @@ export function rir(value: DecimalInput): Metric {
   return { code: "rir", value: measurement(value, "rir", { minimum: "0" }) };
 }
 
+export function meters(value: DecimalInput): Measurement {
+  return measurement(value, "m", { minimum: "0" });
+}
+
 export function seconds(value: DecimalInput): Measurement {
   return measurement(value, "s", { minimum: "0" });
 }

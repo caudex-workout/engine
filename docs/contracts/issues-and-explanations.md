@@ -80,6 +80,34 @@ an instruction to mutate the request.
 Paths are diagnostic locations, not durable entity identifiers. Consumers must
 not store them as database keys.
 
+## Programming diagnostics
+
+For [opted-in execution](operation-index.md#diagnose-a-rejected-request),
+inspect `issues` on a rejected programming result. Paths are relative to the
+payload. A diagnostic can include a machine-readable `rule` and `sourceId` in `parameters`,
+along with the applicable `workoutId`, `exerciseId`, `slotId` and
+`stateId`. Use these fields for localization and routing. A duplicate lane
+takes precedence over an unknown method on that slot. A history rejection
+identifies the incompatible evidence. It grants no permission to change a
+workout, discard another lift or advance state.
+
+For double progression the rule distinguishes missing working load, invalid
+repetitions, incompatible units, a load mismatch and an out-of-range target.
+For RPE top sets it distinguishes incompatible units from invalid top-set
+metrics. See the [mixed-load example](../../fixtures/operations/incompatible-history-v1.json).
+A rejected calculation has no reproducible prescription. The literal
+`unresolved` in diagnostic metadata is never an accepted fingerprint.
+
+Zig callers can pass caller-owned `diagnostics.ProgrammingFailure` storage to
+`programming.recommendFixedSessionWithDiagnostics` and the two methodology
+modules’ `recommendWithDiagnostics` entries. Inspect `engine.Output.failure`
+for a single-method call. Evidence borrows the input snapshot. Consume it
+before freeing the inputs or reusing output storage. For fixed-session
+evaluation, `programming.evaluateFixedSessionWithDiagnostics` fills
+`programming.EvaluationFailure` with the failing completion and prescription
+indices when known. `athlete_profile.resolveWithIssue` exposes the first
+validation issue without retrying resolution.
+
 ## Severity
 
 The three stable severity values are:
@@ -158,6 +186,14 @@ issues decide when they are emitted.
 | `catalog.duplicate_exercise_id` | error | The catalog repeats an exercise ID. |
 | `catalog.exercise_reference_missing` | error | A request reference is absent from the catalog. |
 | `athlete.restriction_invalid` | error | A host restriction has an invalid shape or reference. |
+| `history.incompatible` | error | The selected lift cannot supply progression evidence. See the rule and source identities. |
+| `evaluation.rejected` | error | The supplied performance cannot be evaluated. Inspect the rule before editing work. |
+| `exercise.knowledge_invalid` | error | The exercise knowledge record is invalid. |
+| `exercise.rejected.incompatible_progression` | error | Exercise capabilities exclude the assigned method. |
+| `exercise.rejected.equipment_unavailable` | error | The exercise requires unavailable equipment. |
+| `methodology.state_invalid` | error | State violates the methodology constraints. |
+| `progression.config_invalid` | error | The assigned method configuration is invalid. |
+| `progression.state_invalid` | error | State fails the configured method’s validation. |
 | `history.exercise_reference_missing` | error | Completed history references an absent catalog exercise. |
 | `history.insufficient_evidence` | warning | The calculation has less history than the methodology prefers. |
 | `session.required_exercise_unavailable` | error | A required exercise violates another hard constraint. |

@@ -1,15 +1,18 @@
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import {
   cp,
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { canonicalNpmArtifact } from "../tools/release/npm-artifact.mjs";
+import { verifyOperationBundle } from "../tools/release/operation-bundle.mjs";
 
 const packageRoot = resolve("packages/npm/workout-engine");
 const contract = "npm clean-consumer packaging";
@@ -116,13 +119,26 @@ try {
         `${lockedPackage.version ?? "<missing>"}; expected ${packageMetadata.version}`,
     );
   }
+  const installed = await realpath(join(project, "node_modules", packageMetadata.name));
+  await verifyOperationBundle(installed);
+  const consumer = createRequire(join(project, "package.json"));
+  for (const [key, path] of Object.entries(packageMetadata.exports)) {
+    if (!key.startsWith("./schema/") && key !== "./operation-index") continue;
+    const resolved = consumer.resolve(packageMetadata.name + key.slice(1));
+    if (resolved !== join(installed, path)) throw new Error(`incorrect installed export: ${key}`);
+  }
+  await cp("tests/tracking_types_test.ts", join(project, "tracking_types_test.ts"));
   await cp(fixturePath, join(project, "request.json"));
+  await cp("fixtures/portable/export-v1.json", join(project, "portable.json"));
   await cp("examples/browser/adaptive.json", join(project, "adaptive.json"));
 
   await writeFile(
     join(project, "node-smoke.mjs"),
     `import { readFile } from "node:fs/promises";
-import { createCaudex, lb, methodologies } from "@caudex-workout/engine";
+import assert from "node:assert/strict";
+import {
+  CaudexRuntimeError, createCaudex, lb, meters, methodologies, portableTransferLimits,
+} from "@caudex-workout/engine";
 import {} from "@caudex-workout/engine/runtime";
 import {} from "@caudex-workout/engine/canonical";
 import canonicalSchema from "@caudex-workout/engine/schema/canonical" with { type: "json" };
@@ -133,6 +149,82 @@ import discoverySchema from "@caudex-workout/engine/schema/discovery" with { typ
 const request = JSON.parse(await readFile(new URL("./request.json", import.meta.url)));
 request.methodology = methodologies.doubleProgression(request.methodology.config);
 const caudex = await createCaudex();
+assert.deepEqual(caudex.composeSession({ schemaVersion: 999 }), {
+  invalid: { code: "protocol.invalid_request" },
+});
+assert.equal(adaptiveSchema.$defs.AdaptivePrimitivesDecimal.properties.scale.maximum, 18);
+const indexUrl = new URL(import.meta.resolve("@caudex-workout/engine/operation-index"));
+const guide = await readFile(indexUrl, "utf8");
+const incompatible = JSON.parse(await readFile(
+  new URL("../../fixtures/operations/incompatible-history-v1.json", indexUrl),
+));
+const rejectedHistory = caudex.recommendProgram(incompatible.payload);
+assert.equal(rejectedHistory.issues[0].code, "history.incompatible");
+assert.equal(rejectedHistory.issues[0].parameters.workoutId, "workout-103");
+const registry = caudex.listCapabilities();
+const indexed = [];
+for (const line of guide.split("\\n")) {
+  if (!line.startsWith("| [")) continue;
+  const [, example, , , binding] = line.split("|").map(cell => cell.trim());
+  const path = example.slice(example.indexOf("(") + 1, -1);
+  const { operation, payload } = JSON.parse(await readFile(new URL(path, indexUrl)));
+  indexed.push(operation);
+  if (binding === "raw only") {
+    assert.equal(caudex[operation], undefined);
+    continue;
+  }
+  const method = binding.split(" ")[0];
+  const input = operation === "describeMethodology" ? payload.id :
+    operation.startsWith("list") ? undefined : payload;
+  const result = caudex[method](input);
+  assert.ok(result, operation);
+  if (operation === "recommendProgram") {
+    const [first, second] = payload.program.exercises;
+    second.progression.stateId = first.progression.stateId;
+    second.progression.methodology.id = "missing";
+    const failure = caudex.recommendProgram(payload);
+    assert.equal(failure.ok, false);
+    assert.equal(failure.issues[0].code, "progression.duplicate_state_id");
+    assert.equal(failure.issues[0].parameters.slotId, second.slotId);
+  }
+  if (operation === "validateMethodologyConfig") assert.equal(result.valid, false);
+  else assert.notEqual(result.ok, false, operation);
+}
+assert.deepEqual(indexed.sort(), registry.supportedOperations.toSorted());
+assert.deepEqual(portableTransferLimits, {
+  maxDocumentBytes: 4194304, maxRequestBytes: 4195328, maxResultBytes: 1048576,
+});
+assert.ok(Object.isFrozen(portableTransferLimits));
+const source = JSON.parse(await readFile(new URL("./portable.json", import.meta.url)));
+const [row] = source.completedWorkouts;
+for (const length of [1000, 3000]) {
+  const document = { ...source, completedWorkouts: Array.from({ length }, (_, i) => ({
+    ...row, workout: { ...row.workout, id: "w" + String(i).padStart(5, "0") },
+  })) };
+  const original = JSON.stringify(document);
+  const plan = caudex.validatePortableImport({
+    schemaVersion: 1, mode: "merge", conflictPolicy: "reject", dryRun: true, document,
+  });
+  assert.equal(plan.valid, true);
+  assert.equal(plan.counts.completedWorkouts, length);
+  if (length === 1000) {
+    assert.deepEqual(caudex.exportPortable(document).outcome.accepted.completedWorkouts,
+      document.completedWorkouts);
+  } else {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      assert.throws(() => caudex.exportPortable(document),
+        error => error instanceof CaudexRuntimeError && error.status === 6 &&
+          error.message.includes("1048576"));
+    }
+  }
+  assert.equal(JSON.stringify(document), original);
+}
+const oversized = { ...source, exportedAt: "é".repeat(portableTransferLimits.maxRequestBytes / 2) };
+assert.throws(() => caudex.exportPortable(oversized),
+  error => error instanceof CaudexRuntimeError && error.status === 8 &&
+    error.message.includes("4195328"));
+assert.equal(caudex.exportPortable(source).outcome.accepted.completedWorkouts.length, 1);
+assert.deepEqual(meters("42.50"), { amount: "42.50", unit: "m" });
 const program = caudex.createProgram({
   hostScopeKey: "clean-consumer",
   catalog: request.catalog,
@@ -263,6 +355,7 @@ if (discoverySchema.$id !== "https://caudex.dev/schemas/discovery/v1/discovery.s
     `import {
   createCaudex,
   lb,
+  meters,
   methodologies,
   type RecommendationRequest,
   type RecommendationResult,
@@ -270,10 +363,20 @@ if (discoverySchema.$id !== "https://caudex.dev/schemas/discovery/v1/discovery.s
 import type { AdaptiveRequest, AdaptiveResponse, PreferenceReviewRequest, PreferenceReviewResult, RuntimeFacade } from "@caudex-workout/engine/runtime";
 import type { Measurement } from "@caudex-workout/engine/canonical";
 
+const distance: Measurement = meters(10);
+void distance;
 function evaluateAdaptive(runtime: RuntimeFacade, request: AdaptiveRequest): AdaptiveResponse {
   return runtime.adaptVolume(request);
 }
 void evaluateAdaptive;
+function narrow(runtime: RuntimeFacade, evaluate: import("@caudex-workout/engine").AdaptiveInputs) {
+  const response = runtime.adaptVolume({ version: 1, operation: { evaluate } });
+  if ("invalid" in response.result) return response.result.invalid;
+  // @ts-expect-error evaluation can never return a composed session
+  response.result.session;
+  return [response.result.proposal, response.trace];
+}
+void narrow;
 function reviewPreferences(runtime: RuntimeFacade, request: PreferenceReviewRequest): PreferenceReviewResult {
   return runtime.reviewPreferences(request);
 }
@@ -328,7 +431,7 @@ void runtime;
         moduleResolution: "NodeNext",
         lib: ["ES2022", "DOM"],
       },
-      files: ["smoke.ts"],
+      files: ["smoke.ts", "tracking_types_test.ts"],
     }),
   );
   run(process.execPath, [

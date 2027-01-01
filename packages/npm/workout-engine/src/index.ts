@@ -1,6 +1,8 @@
 import type { PreferenceRanking, PreferenceReviewResult, PreferenceReviewRequest } from "../types/preferences.js";
 import type {
   AdaptiveRequest,
+  AdaptiveRequestOperation,
+  AdaptiveResult,
   AdaptiveResponse,
   AdaptiveProgramsPlateausRequest,
   AdaptivePlateauReview,
@@ -17,6 +19,25 @@ import type {
 export type * from "../types/adaptation.js";
 export type * from "../types/preferences.js";
 
+type CompositionFailureTag = "bounds" | "goal_conflict" | "volume_conflict" | "unsatisfiable" | "search_exhausted";
+type AdaptiveTags = {
+  observe: "observed";
+  prepare: "prepared";
+  evaluate: "proposal";
+  resolve: "accepted";
+  compose: "session" | CompositionFailureTag;
+  compare: "comparison" | CompositionFailureTag;
+  estimate: "capability";
+  program_library: "program_library";
+  check_bounds: "bounds";
+  plateau_rows: "plateau_rows";
+  plateau_review: "plateau_review";
+};
+type ResultWithTag<Tag extends string> = Tag extends string ? Extract<AdaptiveResult, Record<Tag, unknown>> : never;
+export type AdaptiveResponseFor<Op extends AdaptiveRequestOperation> = Omit<AdaptiveResponse, "result"> & {
+  result: Op extends unknown ? ResultWithTag<"invalid" | AdaptiveTags[keyof Op & keyof AdaptiveTags]> : never;
+};
+
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 export type JsonObject = { [key: string]: JsonValue };
@@ -31,6 +52,7 @@ export {
   kg,
   lb,
   load,
+  meters,
   metrics,
   minutes,
   reps,
@@ -726,7 +748,14 @@ export interface ValidationIssue {
   path: string;
   message: string;
   severity: Severity;
-  parameters?: JsonValue;
+  parameters?: JsonObject & {
+    rule?: string;
+    sourceId?: string;
+    workoutId?: string;
+    exerciseId?: string;
+    slotId?: string;
+    stateId?: string;
+  };
   suggestion?: string;
 }
 
@@ -933,6 +962,20 @@ export interface ExerciseMembership {
   sets?: TrackedSet[];
 }
 
+export interface PrescribedSet {
+  setId: string;
+  kind: string;
+  targetMetrics?: Metric[];
+}
+
+export interface PrescribedExercise {
+  membershipId: string;
+  exerciseId: string;
+  sets?: PrescribedSet[];
+  notes?: string;
+  tags?: string[];
+}
+
 export interface TrackedWorkout {
   annotations?: TrackingAnnotations;
   id: string;
@@ -946,7 +989,7 @@ export interface TrackedWorkout {
   exercises?: ExerciseMembership[];
   origin?: "manual" | "template" | "recommendation";
   provenance?: JsonValue;
-  prescription?: JsonValue[];
+  prescription?: PrescribedExercise[];
 }
 
 export interface TrackingSnapshot {
@@ -961,26 +1004,35 @@ export interface WorkoutRevision {
   workoutId: string;
   expectedRevision: number;
 }
+type MembershipRevision = WorkoutRevision & { membershipId: string };
+type SetRevision = MembershipRevision & { setId: string };
+type SetPlan = SetRevision & { kind: string; targetMetrics?: Metric[]; group?: TrackingGroup };
+
 export type TrackingCommand =
+  | { startWorkout: Omit<WorkoutRevision, "expectedRevision"> & { startedAt: string } }
+  | { addExercise: MembershipRevision & { exerciseId: string; anchor: SetAnchor } }
+  | { removeExercise: MembershipRevision }
+  | { reorderExercise: MembershipRevision & { anchor: SetAnchor } }
+  | { addSet: SetPlan & { anchor: SetAnchor } }
+  | { completeSet: SetRevision & {
+      actualMetrics: Metric[];
+      status?: "completed" | "partial" | "failed";
+      completedAt: string;
+      effort?: TrackingEffort;
+    } }
+  | { skipSet: SetRevision & { at: string } }
+  | { reopenSet: SetRevision }
+  | { removeSet: SetRevision }
+  | { reorderSet: SetRevision & { anchor: SetAnchor } }
+  | { completeWorkout: WorkoutRevision & { completedAt: string } }
+  | { cancelWorkout: WorkoutRevision & { cancelledAt: string } }
+  | { swapExercise: MembershipRevision & { exerciseId: string } }
+  | { duplicateSet: SetRevision & { newSetId: string; anchor: SetAnchor } }
+  | { reviseSet: SetPlan }
+  | { annotate: WorkoutRevision & { membershipId?: string; annotations: TrackingAnnotations } }
   | { pauseWorkout: WorkoutRevision }
   | { resumeWorkout: WorkoutRevision }
-  | { abandonWorkout: WorkoutRevision }
-  | { cancelWorkout: WorkoutRevision & { cancelledAt: string } }
-  | { swapExercise: WorkoutRevision & { membershipId: string; exerciseId: string } }
-  | { duplicateSet: WorkoutRevision & { membershipId: string; setId: string; newSetId: string; anchor: SetAnchor } }
-  | { reviseSet: WorkoutRevision & { membershipId: string; setId: string; kind: string; targetMetrics?: Metric[]; group?: TrackingGroup } }
-  | { annotate: WorkoutRevision & { membershipId?: string; annotations: TrackingAnnotations } }
-  | { startWorkout: Record<string, unknown> }
-  | { addExercise: Record<string, unknown> }
-  | { removeExercise: Record<string, unknown> }
-  | { reorderExercise: Record<string, unknown> }
-  | { addSet: Record<string, unknown> }
-  | { completeSet: Record<string, unknown> }
-  | { skipSet: Record<string, unknown> }
-  | { reopenSet: Record<string, unknown> }
-  | { removeSet: Record<string, unknown> }
-  | { reorderSet: Record<string, unknown> }
-  | { completeWorkout: Record<string, unknown> };
+  | { abandonWorkout: WorkoutRevision };
 
 export interface TrackingCommandRequest {
   schemaVersion: 1;
@@ -1087,11 +1139,23 @@ export interface MethodologyDescriptor {
   stateSchemaRef: string;
   deprecated?: boolean;
 }
+export interface ProgramPresetDescriptor {
+  id: string;
+  displayName: string;
+  description: string;
+  definitionVersion: string;
+  scheduleKind: "rotation" | "fixed_weekday";
+  frequency: { minimumSessionsPerWeek: number; maximumSessionsPerWeek: number };
+  goals: string[];
+  deprecated: boolean;
+}
+
 export interface DiscoveryRegistry {
   schemaVersion: 1;
   methodologies: MethodologyDescriptor[];
   progressionMethods: MethodologyDescriptor[];
   programStrategies: ProgramStrategyDescriptor[];
+  programPresets: ProgramPresetDescriptor[];
   rankingPolicies: SessionRankingPolicy[];
   supportedOperations: string[];
 }
@@ -1196,6 +1260,13 @@ export interface WorkflowRecoveryRecord {
   payload: JsonValue;
   updatedAt: string;
 }
+
+/** UTF-8 byte limits including the import wrapper, execution envelope and result respectively. */
+export const portableTransferLimits = Object.freeze({
+  maxDocumentBytes: 4_194_304,
+  maxRequestBytes: 4_195_328,
+  maxResultBytes: 1_048_576,
+});
 
 export interface PortableCatalogReference {
   hostScopeKey: string;
@@ -1461,64 +1532,9 @@ export interface RuntimeFacade {
   /** Instantiate a caudex.declarative program, returning its pinned document and initial cursor. */
   instantiateProgram(request: AdaptiveCanonicalProgramInstantiationRequest): AdaptiveProgramsCompilerSaved;
   prepareProgram(request: AdaptiveProgramsCompilerPrepare): AdaptiveProgramsCompilerPrepared;
-  adaptVolume(request: AdaptiveRequest): AdaptiveResponse;
+  adaptVolume<Op extends AdaptiveRequestOperation>(request: Omit<AdaptiveRequest, "operation"> & { operation: Op }): AdaptiveResponseFor<Op>;
   reviewPlateaus(request: AdaptiveProgramsPlateausRequest): AdaptivePlateauReview;
   reviewPreferences(request: PreferenceReviewRequest): PreferenceReviewResult;
-}
-
-function invalidProgramRequest(request: ProgramRecommendationRequest): ProgramRecommendationResult | null {
-  const reject = (code: string, path: string, message: string): ProgramRecommendationResult => ({
-    ok: false,
-    issues: [{ code, path, message, severity: "error" }],
-    metadata: {
-      engineVersion: "unresolved", schemaVersion: 1,
-      programStrategy: { id: request.program?.strategy?.id ?? "unresolved", version: "unresolved", configVersion: request.program?.strategy?.configVersion ?? 0 },
-      inputFingerprint: "", resultFingerprint: "",
-    },
-  });
-  if (request.program?.strategy?.id !== "caudex.fixed-session") return reject("program_strategy.unknown", "/program/strategy/id", "The requested program strategy is not compiled into this runtime.");
-  if (request.program.strategy.configVersion !== 1 || ![undefined, "0.1.0", "^0.1.0"].includes(request.program.strategy.versionRequirement)) return reject("program_strategy.unsupported_version", "/program/strategy", "The fixed-session strategy version is unsupported.");
-  if (!Array.isArray(request.program.exercises) || request.program.exercises.length === 0) return reject("program_strategy.config_invalid", "/program/exercises", "The fixed-session strategy requires at least one exercise slot.");
-  const slots = new Set<string>();
-  const states = new Set<string>();
-  for (let index = 0; index < request.program.exercises.length; index++) {
-    const slot = request.program.exercises[index];
-    if (!slot?.progression?.methodology) return reject("progression.assignment_missing", `/program/exercises/${index}/progression`, "Every exercise slot requires a progression assignment.");
-    if (slots.has(slot.slotId)) return reject("program_strategy.duplicate_slot_id", `/program/exercises/${index}/slotId`, "Exercise slot identities must be unique.");
-    if (states.has(slot.progression.stateId)) return reject("progression.duplicate_state_id", `/program/exercises/${index}/progression/stateId`, "Progression state identities must be unique within the program request.");
-    slots.add(slot.slotId); states.add(slot.progression.stateId);
-    const method = slot.progression.methodology;
-    if (method.id !== "caudex.double-progression" && method.id !== "caudex.rpe-top-set-backoff" && method.id !== "caudex.exercise-policy") return reject("progression.unknown", `/program/exercises/${index}/progression/methodology/id`, "The requested exercise progression method is not compiled into this runtime.");
-    if (method.configVersion !== 1 || ![undefined, "0.1.0", "^0.1.0"].includes(method.versionRequirement)) return reject("progression.unsupported_version", `/program/exercises/${index}/progression/methodology`, "The requested exercise progression version is unsupported.");
-    const capabilities = request.catalog.find((exercise) => exercise.id === slot.exerciseId)?.knowledge?.progressionCapabilities;
-    if (method.id !== "caudex.exercise-policy" && (capabilities?.externalLoad === false || capabilities?.repetitions === false)) return reject("exercise.rejected.incompatible_progression", `/program/exercises/${index}`, "The exercise explicitly does not support the external-load and repetition progression required by this slot.");
-    const stateData = slot.progression.state?.data as Record<string, unknown> | undefined;
-    const first = Array.isArray(stateData?.exercises) ? stateData.exercises[0] as Record<string, unknown> | undefined : undefined;
-    if ((method.id === "caudex.double-progression" && first?.estimatedOneRepMax !== undefined) || (method.id === "caudex.rpe-top-set-backoff" && first?.load !== undefined)) return reject("progression.state_mismatch", `/program/exercises/${index}/progression/state`, "The supplied state belongs to a different progression implementation.");
-  }
-  return null;
-}
-
-function invalidProfileContext(request: { athleteProfile?: AthleteProfile; trainingContext?: TrainingContext }): ValidationIssue | null {
-  const profile = request.athleteProfile;
-  const context = request.trainingContext;
-  if (profile && !profile.id) return { code: "profile.id_required", path: "/athleteProfile/id", message: "A stable opaque profile ID is required.", severity: "error" };
-  const schedule = profile?.schedule;
-  if ([schedule?.preferredSessionsPerWeek, schedule?.minimumSessionsPerWeek, schedule?.maximumSessionsPerWeek].some((value) => value !== undefined && (!Number.isInteger(value) || value < 0 || value > 7)) ||
-      (schedule?.minimumSessionsPerWeek !== undefined && schedule.maximumSessionsPerWeek !== undefined && schedule.minimumSessionsPerWeek > schedule.maximumSessionsPerWeek))
-    return { code: "profile.frequency_invalid", path: "/athleteProfile/schedule", message: "Weekly frequency bounds must be ordered values from zero through seven.", severity: "error" };
-  const duration = profile?.duration;
-  if (duration?.acceptableMinimumMinutes !== undefined && duration.acceptableMaximumMinutes !== undefined && duration.acceptableMinimumMinutes > duration.acceptableMaximumMinutes)
-    return { code: "profile.duration_invalid", path: "/athleteProfile/duration", message: "Duration constraints are contradictory.", severity: "error" };
-  if (context?.locationId && !profile?.locations?.some((location) => location.id === context.locationId))
-    return { code: "context.location_unknown", path: "/trainingContext/locationId", message: "The selected training-location profile does not exist.", severity: "error" };
-  for (const id of context?.equipment?.additions ?? []) if (context?.equipment?.removals?.includes(id))
-    return { code: "context.equipment_delta_conflict", path: "/trainingContext/equipment", message: "Equipment cannot be both added and removed.", severity: "error" };
-  const persistentExcluded = new Set((profile?.exercisePreferences ?? []).filter((item) => item.targetKind === "exercise" && item.level === "excluded").map((item) => item.targetId));
-  const excluded = new Set([...(context?.excludedExerciseIds ?? []), ...persistentExcluded]);
-  for (const id of context?.requiredExerciseIds ?? []) if (excluded.has(id))
-    return { code: "context.exercise_required_excluded", path: "/trainingContext", message: "An exercise cannot be both required and excluded.", severity: "error" };
-  return null;
 }
 
 export interface WorkflowFacade {
@@ -1566,7 +1582,7 @@ export interface Caudex {
   /** Instantiate a caudex.declarative program, returning its pinned document and initial cursor. */
   instantiateProgram(request: AdaptiveCanonicalProgramInstantiationRequest): AdaptiveProgramsCompilerSaved;
   prepareProgram(request: AdaptiveProgramsCompilerPrepare): AdaptiveProgramsCompilerPrepared;
-  adaptVolume(request: AdaptiveRequest): AdaptiveResponse;
+  adaptVolume<Op extends AdaptiveRequestOperation>(request: Omit<AdaptiveRequest, "operation"> & { operation: Op }): AdaptiveResponseFor<Op>;
   reviewPlateaus(request: AdaptiveProgramsPlateausRequest): AdaptivePlateauReview;
   reviewPreferences(request: PreferenceReviewRequest): PreferenceReviewResult;
   listMethodologies(): DiscoveryRegistry;
@@ -1583,7 +1599,30 @@ export interface Caudex {
 const STATUS_INVALID_REQUEST = 3;
 const STATUS_UNSUPPORTED_VERSION = 4;
 const STATUS_UNSUPPORTED_METHODOLOGY = 5;
+const STATUS_OUTPUT_LIMIT_REACHED = 6;
 const STATUS_INSUFFICIENT_OUTPUT = 7;
+const STATUS_INPUT_LIMIT_REACHED = 8;
+
+function boundaryError(operation: string, status: number): CaudexRuntimeError {
+  if (operation === "exportPortable" || operation === "validatePortableImport") {
+    const { maxDocumentBytes, maxRequestBytes, maxResultBytes } = portableTransferLimits;
+    if (status === STATUS_INPUT_LIMIT_REACHED) {
+      return new CaudexRuntimeError(
+        `The ${operation} input exceeds the ${maxDocumentBytes}-byte payload or ` +
+        `${maxRequestBytes}-byte request limit.`, status,
+      );
+    }
+    if (status === STATUS_OUTPUT_LIMIT_REACHED) {
+      return new CaudexRuntimeError(
+        `The ${operation} result exceeds the ${maxResultBytes}-byte limit. Keep the original.`,
+        status,
+      );
+    }
+  }
+  return new CaudexRuntimeError(
+    `The canonical ${operation} request was rejected by the runtime boundary.`, status,
+  );
+}
 
 export async function createCaudex(
   options: CreateCaudexOptions = {},
@@ -1612,32 +1651,48 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
   const execute = <Request, Result>(
     request: Request,
     operation: "recommend" | "evaluate" | "recommendProgram" | "evaluateProgram" | "composeSession" | "rankExercises" | "findSubstitutes" | "validateProgramDefinition" | "instantiateProgram" | "prepareProgram" | "resolvePlannedSession" | "proposeProgramAdvancement" | "applyTrackingCommand" | "applyTrackingBatch" | "instantiateRecommendation" | "instantiateTemplate" | "completeForEvaluation" | "calculateVolume" | "estimateVolume" | "adaptVolume" | "reviewPreferences" | "listMethodologies" | "describeMethodology" | "validateMethodologyConfig" | "validateMethodologyState" | "listCapabilities" | "exportPortable" | "validatePortableImport",
-    programmingResult: boolean,
   ): Result => {
     if (disposed) {
       throw new CaudexRuntimeError("The Caudex runtime has been disposed.");
+    }
+    const programmingResult = operation === "recommend" || operation === "evaluate" ||
+      operation === "recommendProgram" || operation === "evaluateProgram";
+    if (request === null || typeof request !== "object" || Array.isArray(request)) {
+      return statusResult(operation, request, STATUS_INVALID_REQUEST) as Result;
+    }
+    // Missing assignments cannot be decoded into the required Zig slot shape.
+    if (operation === "recommendProgram") {
+      const slots = (request as Partial<ProgramRecommendationRequest>).program?.exercises;
+      const missing = Array.isArray(slots) ? slots.findIndex(slot => !slot?.progression?.methodology) : -1;
+      if (missing >= 0) return statusResult(operation, request, STATUS_INVALID_REQUEST, {
+        code: "progression.assignment_missing", path: `/program/exercises/${missing}/progression`,
+        severity: "error", message: "Every exercise slot requires a progression assignment.",
+      }) as Result;
     }
     let requestBytes: Uint8Array;
     const numberContext = operation === "adaptVolume" ? "Adaptive volume"
       : operation === "reviewPreferences" ? "Preference review"
       : operation === "validateProgramDefinition" || operation === "instantiateProgram" || operation === "prepareProgram"
-      ? "Program authoring" : undefined;
-    const validateNumber = numberContext
-      ? (_key: string, value: unknown) => checkInteger(numberContext, value)
-      : undefined;
+      ? "Program authoring" : operation;
+    const validateNumber = (_key: string, value: unknown) => checkInteger(numberContext, value);
     try {
-      const envelope = { schemaVersion: 1, operation, payload: request };
+      const envelope = {
+        schemaVersion: 1, operation, payload: request,
+        diagnostics: programmingResult || undefined,
+      };
       requestBytes = new TextEncoder().encode(JSON.stringify(envelope, validateNumber));
     } catch (cause) {
       if (cause instanceof CaudexRuntimeError) throw cause;
-      if (programmingResult) return invalidResult(
-        request as RecommendationRequest | EvaluationRequest,
-        "protocol.invalid_request",
-        "The request is not JSON serializable.",
-      ) as Result;
+      if (programmingResult || operation === "composeSession") {
+        return statusResult(operation, request, STATUS_INVALID_REQUEST) as Result;
+      }
       throw new CaudexRuntimeError(`The ${operation} request is not JSON serializable.`, STATUS_INVALID_REQUEST);
     }
 
+    if ((operation === "exportPortable" || operation === "validatePortableImport") &&
+        requestBytes.length > portableTransferLimits.maxRequestBytes) {
+      throw boundaryError(operation, STATUS_INPUT_LIMIT_REACHED);
+    }
     const requestPointer = exports.caudex_wasm_alloc(requestBytes.length);
     const requiredPointer = exports.caudex_wasm_alloc(4);
     if (requestPointer === 0 || requiredPointer === 0) {
@@ -1663,11 +1718,7 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
         requiredPointer,
       );
       if (sizingStatus !== STATUS_INSUFFICIENT_OUTPUT) {
-        if (programmingResult) return statusResult(
-          request as RecommendationRequest | EvaluationRequest | ProgramRecommendationRequest | ProgramEvaluationRequest,
-          sizingStatus,
-        ) as Result;
-        throw new CaudexRuntimeError(`The canonical ${operation} request was rejected by the runtime boundary.`, sizingStatus);
+        return statusResult(operation, request, sizingStatus) as Result;
       }
       const resultLength = new DataView(exports.memory.buffer).getUint32(requiredPointer, true);
       const resultPointer = exports.caudex_wasm_alloc(resultLength);
@@ -1675,11 +1726,7 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
       const status = exports.caudex_runtime_execute(runtime, requestPointer, requestBytes.length, resultPointer, resultLength, requiredPointer);
       if (status !== 0) {
         exports.caudex_wasm_free(resultPointer, resultLength);
-        if (programmingResult) return statusResult(
-          request as RecommendationRequest | EvaluationRequest,
-          status,
-        ) as Result;
-        throw new CaudexRuntimeError(`The canonical ${operation} request was rejected by the runtime boundary.`, status);
+        return statusResult(operation, request, status) as Result;
       }
       const resultBytes = new Uint8Array(
         exports.memory.buffer,
@@ -1716,49 +1763,48 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
       applyTracking: (current, command) => execute(
         { schemaVersion: 1, snapshot: current, command },
         "applyTrackingCommand",
-        false,
       ),
       convertCompletion: (workout, workoutCatalog) => execute(
         { schemaVersion: 1, workout, catalog: workoutCatalog },
         "completeForEvaluation",
-        false,
       ),
       persistSnapshot,
       runtimeError: (message) => new CaudexRuntimeError(message),
       trackingRejected: (issues) => new CaudexTrackingRejectedError(issues),
     });
   const runtimeFacade: RuntimeFacade = {
-    recommend: (request) => profileIssueResult<RecommendationResult>(request) ?? execute(request, "recommend", true),
-    rankExercises: (request) => execute<ExerciseSelectionRequest, ExerciseSelectionResult>(request, "rankExercises", false),
-    findSubstitutes: (request) => execute<ExerciseSubstitutionRequest, ExerciseSelectionResult>(request, "findSubstitutes", false),
-    composeSession: (request) => execute<CompositionRequest, CompositionResult>(request, "composeSession", true),
-    evaluate: (request) => execute(request, "evaluate", true),
-    recommendProgram: (request) => profileIssueResult<ProgramRecommendationResult>(request) ?? invalidProgramRequest(request) ?? execute(request, "recommendProgram", true),
-    evaluateProgram: (request) => execute(request, "evaluateProgram", true),
-    applyTrackingCommand: (request) => execute(request, "applyTrackingCommand", false),
-    applyTrackingBatch: (request) => execute(request, "applyTrackingBatch", false),
-    instantiateRecommendation: (request) => execute(request, "instantiateRecommendation", false),
-    instantiateTemplate: (request) => execute(request, "instantiateTemplate", false),
-    completeForEvaluation: (request) => execute(request, "completeForEvaluation", false),
-    calculateVolume: (request) => execute<VolumeCalculateRequest, MuscleVolumeState>(request, "calculateVolume", false),
-    reviewPreferences: (request) => execute<PreferenceReviewRequest, PreferenceReviewResult>(request, "reviewPreferences", false),
-    validateProgramDefinition: (request) => execute(request, "validateProgramDefinition", false),
+    recommend: (request) => execute(request, "recommend"),
+    rankExercises: (request) => execute<ExerciseSelectionRequest, ExerciseSelectionResult>(request, "rankExercises"),
+    findSubstitutes: (request) => execute<ExerciseSubstitutionRequest, ExerciseSelectionResult>(request, "findSubstitutes"),
+    composeSession: (request) => execute<CompositionRequest, CompositionResult>(request, "composeSession"),
+    evaluate: (request) => execute(request, "evaluate"),
+    recommendProgram: (request) => execute(request, "recommendProgram"),
+    evaluateProgram: (request) => execute(request, "evaluateProgram"),
+    applyTrackingCommand: (request) => execute(request, "applyTrackingCommand"),
+    applyTrackingBatch: (request) => execute(request, "applyTrackingBatch"),
+    instantiateRecommendation: (request) => execute(request, "instantiateRecommendation"),
+    instantiateTemplate: (request) => execute(request, "instantiateTemplate"),
+    completeForEvaluation: (request) => execute(request, "completeForEvaluation"),
+    calculateVolume: (request) => execute<VolumeCalculateRequest, MuscleVolumeState>(request, "calculateVolume"),
+    reviewPreferences: (request) => execute<PreferenceReviewRequest, PreferenceReviewResult>(request, "reviewPreferences"),
+    validateProgramDefinition: (request) => execute(request, "validateProgramDefinition"),
     instantiateProgram(request) {
       // Fixed-session instantiation has a different result contract on the C wire.
       if (request.definition?.strategy?.id !== "caudex.declarative") {
         throw new CaudexRuntimeError("Expected a caudex.declarative program definition.", STATUS_INVALID_REQUEST);
       }
-      return execute(request, "instantiateProgram", false);
+      return execute(request, "instantiateProgram");
     },
-    prepareProgram: (request) => execute(request, "prepareProgram", false),
-    adaptVolume: (request) => execute<AdaptiveRequest, AdaptiveResponse>(request, "adaptVolume", false),
+    prepareProgram: (request) => execute(request, "prepareProgram"),
+    adaptVolume: <Op extends AdaptiveRequestOperation>(request: Omit<AdaptiveRequest, "operation"> & { operation: Op }) =>
+      execute<AdaptiveRequest, AdaptiveResponseFor<Op>>(request, "adaptVolume"),
     reviewPlateaus(request) {
       const { result } = runtimeFacade.adaptVolume({ version: 1, operation: { plateau_review: request } });
       if ("plateau_review" in result) return result.plateau_review;
       if ("invalid" in result) throw new CaudexRuntimeError("Invalid plateau review: " + result.invalid, STATUS_INVALID_REQUEST);
       throw new CaudexRuntimeError("Unexpected plateau review response.");
     },
-    estimateVolume: (request) => execute<VolumeEstimateRequest, VolumeEstimateImpact>(request, "estimateVolume", false),
+    estimateVolume: (request) => execute<VolumeEstimateRequest, VolumeEstimateImpact>(request, "estimateVolume"),
   };
   const facade: Caudex = {
     runtime: runtimeFacade,
@@ -1772,20 +1818,19 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
       });
     },
     recommendSession(request) {
-      return profileIssueResult<RecommendationResult>(request) ?? execute<RecommendationRequest, RecommendationResult>(
+      return execute<RecommendationRequest, RecommendationResult>(
         request,
         "recommend",
-        true,
       );
     },
     rankExercises(request) {
-      return execute<ExerciseSelectionRequest, ExerciseSelectionResult>(request, "rankExercises", false);
+      return execute<ExerciseSelectionRequest, ExerciseSelectionResult>(request, "rankExercises");
     },
     findSubstitutes(request) {
-      return execute<ExerciseSubstitutionRequest, ExerciseSelectionResult>(request, "findSubstitutes", false);
+      return execute<ExerciseSubstitutionRequest, ExerciseSelectionResult>(request, "findSubstitutes");
     },
     composeSession(request) {
-      return execute<CompositionRequest, CompositionResult>(request, "composeSession", true);
+      return execute<CompositionRequest, CompositionResult>(request, "composeSession");
     },
     startComposedWorkout(result, input) {
       const composed = "successful" in result ? result.successful
@@ -1813,14 +1858,13 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
       return execute<EvaluationRequest, EvaluationResult>(
         request,
         "evaluate",
-        true,
       );
     },
     recommendProgram(request) {
-      return profileIssueResult<ProgramRecommendationResult>(request) ?? invalidProgramRequest(request) ?? execute<ProgramRecommendationRequest, ProgramRecommendationResult>(request, "recommendProgram", true);
+      return execute<ProgramRecommendationRequest, ProgramRecommendationResult>(request, "recommendProgram");
     },
     evaluateProgram(request) {
-      return execute<ProgramEvaluationRequest, ProgramEvaluationResult>(request, "evaluateProgram", true);
+      return execute<ProgramEvaluationRequest, ProgramEvaluationResult>(request, "evaluateProgram");
     },
     async startProgramWorkout(result, input) {
       if (!result.ok) throw new CaudexRuntimeError("A rejected program recommendation cannot start a workout.");
@@ -1844,7 +1888,7 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
         schemaVersion: 1, recommendationResult: compatibilityResult, catalog: input.catalog, scope: input.scope,
         ids: { workoutId: ids.next("workout"), membershipIds, setIds },
         createdAt: clock.now(), acceptedRecommendationId,
-      }, "instantiateRecommendation", false);
+      }, "instantiateRecommendation");
       if ("rejected" in instantiated.outcome) throw new CaudexTrackingRejectedError(instantiated.outcome.rejected);
       const snapshot: TrackingSnapshot = { workouts: [instantiated.outcome.accepted], startReceipts: [], exerciseCatalog: input.catalog.map((exercise) => ({ exerciseId: exercise.id, availability: "active" })) };
       await persistence?.appendAcceptedRecommendation?.({ id: acceptedRecommendationId, hostScopeKey: input.scope.hostScopeKey, acceptedAt: instantiated.outcome.accepted.startedAt, result });
@@ -1852,22 +1896,22 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
       return activeWorkout(snapshot, instantiated.outcome.accepted.id, input.catalog);
     },
     applyTrackingCommand(request) {
-      return execute<TrackingCommandRequest, TrackingCommandResult>(request, "applyTrackingCommand", false);
+      return execute<TrackingCommandRequest, TrackingCommandResult>(request, "applyTrackingCommand");
     },
     applyTrackingBatch(request) {
-      return execute<TrackingBatchRequest, TrackingBatchResult>(request, "applyTrackingBatch", false);
+      return execute<TrackingBatchRequest, TrackingBatchResult>(request, "applyTrackingBatch");
     },
     instantiateRecommendation(request) {
-      return execute<RecommendationInstantiationRequest, InstantiationResult>(request, "instantiateRecommendation", false);
+      return execute<RecommendationInstantiationRequest, InstantiationResult>(request, "instantiateRecommendation");
     },
     instantiateTemplate(request) {
-      return execute<TemplateInstantiationRequest, InstantiationResult>(request, "instantiateTemplate", false);
+      return execute<TemplateInstantiationRequest, InstantiationResult>(request, "instantiateTemplate");
     },
     completeForEvaluation(request) {
-      return execute<CompletionConversionRequest, CompletionConversionResult>(request, "completeForEvaluation", false);
+      return execute<CompletionConversionRequest, CompletionConversionResult>(request, "completeForEvaluation");
     },
     calculateVolume(request) {
-      return execute<VolumeCalculateRequest, MuscleVolumeState>(request, "calculateVolume", false);
+      return execute<VolumeCalculateRequest, MuscleVolumeState>(request, "calculateVolume");
     },
     validateProgramDefinition: runtimeFacade.validateProgramDefinition,
     instantiateProgram: runtimeFacade.instantiateProgram,
@@ -1876,33 +1920,33 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
     reviewPlateaus: runtimeFacade.reviewPlateaus,
     reviewPreferences: runtimeFacade.reviewPreferences,
     estimateVolume(request) {
-      return execute<VolumeEstimateRequest, VolumeEstimateImpact>(request, "estimateVolume", false);
+      return execute<VolumeEstimateRequest, VolumeEstimateImpact>(request, "estimateVolume");
     },
     listMethodologies() {
-      return execute<{ schemaVersion: 1 }, DiscoveryRegistry>({ schemaVersion: 1 }, "listMethodologies", false);
+      return execute<{ schemaVersion: 1 }, DiscoveryRegistry>({ schemaVersion: 1 }, "listMethodologies");
     },
     describeMethodology(id) {
-      const result = execute<{ schemaVersion: 1; id: string }, { schemaVersion: 1; methodology: MethodologyDescriptor }>({ schemaVersion: 1, id }, "describeMethodology", false);
+      const result = execute<{ schemaVersion: 1; id: string }, { schemaVersion: 1; methodology: MethodologyDescriptor }>({ schemaVersion: 1, id }, "describeMethodology");
       return result.methodology;
     },
     listCapabilities() {
-      return execute<{ schemaVersion: 1 }, DiscoveryRegistry>({ schemaVersion: 1 }, "listCapabilities", false);
+      return execute<{ schemaVersion: 1 }, DiscoveryRegistry>({ schemaVersion: 1 }, "listCapabilities");
     },
     validateMethodologyConfiguration(input) {
-      return execute<typeof input & { schemaVersion: 1 }, MethodologyValidationResult>({ schemaVersion: 1, ...input }, "validateMethodologyConfig", false);
+      return execute<typeof input & { schemaVersion: 1 }, MethodologyValidationResult>({ schemaVersion: 1, ...input }, "validateMethodologyConfig");
     },
     validateMethodologyState(input) {
-      return execute<typeof input & { schemaVersion: 1 }, MethodologyValidationResult>({ schemaVersion: 1, ...input }, "validateMethodologyState", false);
+      return execute<typeof input & { schemaVersion: 1 }, MethodologyValidationResult>({ schemaVersion: 1, ...input }, "validateMethodologyState");
     },
     exportPortable(document) {
-      return execute<PortableDocument, PortableExportResult>(document, "exportPortable", false);
+      return execute<PortableDocument, PortableExportResult>(document, "exportPortable");
     },
     validatePortableImport(request) {
-      return execute<PortableImportRequest, PortableImportPlan>(request, "validatePortableImport", false);
+      return execute<PortableImportRequest, PortableImportPlan>(request, "validatePortableImport");
     },
     workflows: {
       recommend(request) {
-        return profileIssueResult<RecommendationResult>(request) ?? execute<RecommendationRequest, RecommendationResult>(request, "recommend", true);
+        return execute<RecommendationRequest, RecommendationResult>(request, "recommend");
       },
       async recommendFromPersistence(input) {
         if (!persistence?.loadCatalog || !persistence.loadHistory) {
@@ -1922,10 +1966,10 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
         return execute<RecommendationRequest, RecommendationResult>({
           ...request,
           catalog: [...catalog],
-          history: { ...history, workouts: [...history.workouts] },
+          history: { ...history, workouts: [...(history.workouts ?? [])] },
           methodologyState: stateRecord?.state,
           ...(input.athleteProfileId ? { athleteProfile: profileRecord?.profile } : {}),
-        }, "recommend", true);
+        }, "recommend");
       },
       async startRecommendation(result, input) {
         const acceptedRecommendationId = input.acceptedRecommendationId ?? ids.next("acceptedRecommendation");
@@ -1958,7 +2002,7 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
           acceptedRecommendationId,
           methodologyStateRevision: input.methodologyStateRevision,
           methodologyStateFingerprint: input.methodologyStateFingerprint,
-        }, "instantiateRecommendation", false);
+        }, "instantiateRecommendation");
         if ("rejected" in instantiated.outcome) throw new CaudexTrackingRejectedError(instantiated.outcome.rejected);
         const snapshot: TrackingSnapshot = {
           workouts: [instantiated.outcome.accepted],
@@ -1995,7 +2039,7 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
           scope: input.scope,
           ids: { workoutId: ids.next("workout"), membershipIds, setIds },
           createdAt: clock.now(),
-        }, "instantiateTemplate", false);
+        }, "instantiateTemplate");
         if ("rejected" in instantiated.outcome) throw new CaudexTrackingRejectedError(instantiated.outcome.rejected);
         const snapshot: TrackingSnapshot = {
           workouts: [instantiated.outcome.accepted],
@@ -2012,7 +2056,7 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
         return record ? activeWorkout(record.snapshot, record.workoutId, input.catalog) : null;
       },
       evaluateCompletion(request) {
-        return execute<EvaluationRequest, EvaluationResult>(request, "evaluate", true);
+        return execute<EvaluationRequest, EvaluationResult>(request, "evaluate");
       },
       async evaluateCompletionFromPersistence(input) {
         if (!persistence?.loadCatalog || !persistence.loadHistory) {
@@ -2030,9 +2074,9 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
         return execute<EvaluationRequest, EvaluationResult>({
           ...request,
           catalog: [...catalog],
-          history: { ...history, workouts: [...history.workouts] },
+          history: { ...history, workouts: [...(history.workouts ?? [])] },
           methodologyState: stateRecord?.state,
-        }, "evaluate", true);
+        }, "evaluate");
       },
       async acceptProposedState(evaluation, input) {
         if (!evaluation.ok || !evaluation.nextMethodologyState) {
@@ -2087,86 +2131,35 @@ function parseInstantiationRecovery(record: WorkflowRecoveryRecord): {
   }
 }
 
-function statusResult<Result extends RecommendationResult | EvaluationResult | ProgramRecommendationResult | ProgramEvaluationResult>(
-  request: RecommendationRequest | EvaluationRequest | ProgramRecommendationRequest | ProgramEvaluationRequest,
-  status: number,
-): Result {
-  if (status === STATUS_INVALID_REQUEST) {
-    return invalidResult<Result>(
-      request,
-      "protocol.invalid_request",
-      "The canonical request is invalid.",
-    );
-  }
-  if (status === STATUS_UNSUPPORTED_VERSION) {
-    return invalidResult<Result>(
-      request,
-      "protocol.unsupported_version",
-      "A requested protocol or methodology version is unsupported.",
-    );
-  }
-  if (status === STATUS_UNSUPPORTED_METHODOLOGY) {
-    return invalidResult<Result>(
-      request,
-      "methodology.unsupported",
-      "The requested methodology is not compiled into this runtime.",
-    );
-  }
-  throw new CaudexRuntimeError(
-    `The WebAssembly runtime could not complete the request (status ${status}).`,
-    status,
-  );
-}
+function statusResult(
+  operation: string, request: unknown, status: number, shapeIssue?: ValidationIssue,
+): CompositionResult | RecommendationResult | ProgramRecommendationResult {
+  const invalid = status === STATUS_INVALID_REQUEST;
+  const unsupported = status === STATUS_UNSUPPORTED_VERSION;
+  if (!invalid && !unsupported && status !== STATUS_UNSUPPORTED_METHODOLOGY) throw boundaryError(operation, status);
+  const code = invalid ? "protocol.invalid_request" : unsupported ? "protocol.unsupported_version" : "methodology.unsupported";
+  if (operation === "composeSession") return { invalid: { code } };
+  const program = operation === "recommendProgram" || operation === "evaluateProgram";
+  if (!program && operation !== "recommend" && operation !== "evaluate") throw boundaryError(operation, status);
 
-function invalidResult<
-  Result extends RecommendationResult | EvaluationResult | ProgramRecommendationResult | ProgramEvaluationResult,
->(
-  request: RecommendationRequest | EvaluationRequest | ProgramRecommendationRequest | ProgramEvaluationRequest,
-  code: string,
-  message: string,
-): Result {
-  const programRequest = "program" in request || "recommendation" in request;
-  const metadata = programRequest ? {
-    engineVersion: "unresolved",
-    schemaVersion: 1,
-    programStrategy: {
-      id: "program" in request ? request.program?.strategy?.id ?? "unresolved" : request.recommendation?.programming?.strategy?.id ?? "unresolved",
-      version: "unresolved",
-      configVersion: "program" in request ? request.program?.strategy?.configVersion ?? 0 : request.recommendation?.programming?.strategy?.configVersion ?? 0,
-    },
-    inputFingerprint: "",
-    resultFingerprint: "",
-  } : {
-    engineVersion: "unresolved",
-    schemaVersion: 1,
-    methodology: {
-      id: "methodology" in request ? request.methodology?.id ?? "unresolved" : "unresolved",
-      version: "unresolved",
-      configVersion: "methodology" in request ? request.methodology?.configVersion ?? 0 : 0,
-    },
-    inputFingerprint: "",
-    resultFingerprint: "",
+  // A malformed request may lack even the reference needed for failure metadata.
+  const input = request as {
+    program?: ProgramRecommendationRequest["program"];
+    recommendation?: ProgramEvaluationRequest["recommendation"];
+    methodology?: RecommendationRequest["methodology"];
+  } | null;
+  const reference = program ? input?.program?.strategy ?? input?.recommendation?.programming?.strategy : input?.methodology;
+  const component = {
+    id: typeof reference?.id === "string" ? reference.id : "unresolved",
+    version: "unresolved",
+    configVersion: Number.isSafeInteger(reference?.configVersion) ? reference!.configVersion : 0,
   };
-  return {
-    ok: false,
-    explanations: [],
-    warnings: [],
-    issues: [
-      {
-        code,
-        path: "/",
-        message,
-        severity: "error",
-      },
-    ],
-    metadata,
-  } as unknown as Result;
-}
-
-function profileIssueResult<Result extends RecommendationResult | ProgramRecommendationResult>(request: RecommendationRequest | ProgramRecommendationRequest): Result | null {
-  const issue = invalidProfileContext(request);
-  if (!issue) return null;
-  const result = invalidResult<Result>(request, issue.code, issue.message);
-  result.issues = [issue];
-  return result;
+  const metadata = { engineVersion: "unresolved", schemaVersion: 1, inputFingerprint: "", resultFingerprint: "" };
+  const message = invalid ? "The canonical request is invalid." : unsupported
+    ? "A requested protocol or methodology version is unsupported."
+    : "The requested methodology is not compiled into this runtime.";
+  const issues: ValidationIssue[] = [shapeIssue ?? { code, path: "/", message, severity: "error" }];
+  return program
+    ? { ok: false, explanations: [], warnings: [], issues, metadata: { ...metadata, programStrategy: component } }
+    : { ok: false, explanations: [], warnings: [], issues, metadata: { ...metadata, methodology: component } };
 }

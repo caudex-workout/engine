@@ -164,6 +164,7 @@ for (const [name, fields] of Object.entries({
     (property.anyOf?.[0] ?? property).maxItems = limit;
   }
 }
+defs.AdaptivePrimitivesDecimal.properties.scale.maximum = 18;
 Object.assign(defs.AdaptivePrimitivesId.properties.bytes, { minLength: 1, maxLength: 200 });
 for (const name of ["AdaptiveBoundsExercise", "AdaptiveBoundsJump"]) {
   defs[name].properties.exercise_id = defs.AdaptivePrimitivesId.properties.bytes;
