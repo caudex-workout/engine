@@ -1,4 +1,4 @@
-import { programRun, restRemaining } from "./program-state.js";
+import { planners, programRun, restRemaining } from "./program-state.js";
 import { canAdapt, maxExercises, maxRoles, programEditor, strategies } from "./program-editor.js";
 import { validateTemplates } from "./templates.js";
 import { exerciseById } from "./library.js";
@@ -151,7 +151,7 @@ function visit(program, before, proposal, minutes) {
     throw new Error("Refresh this program before starting.");
   }
   const { template } = program.roles[before.session_cursor];
-  return { selection: { id: program.id, version: 1, equipment: "authored" },
+  return { planner: planners.authored, selection: { id: program.id, version: 1, equipment: "authored" },
     name: program.name, role: template.displayName, templateId: template.id, templateRevision: template.revision,
     nextRole: next.complete ? undefined : program.roles[next.session_cursor].template.displayName,
     before, next, minutes };

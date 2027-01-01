@@ -1,4 +1,4 @@
-import { activeProgram, canSwitch, finishRest, nextCycleNumber } from "./program-state.js";
+import { planners, activeProgram, canSwitch, finishRest, nextCycleNumber } from "./program-state.js";
 import { releaseScreen } from "./wake.js";
 import { chestMain, guided, mainLifts, laneId, liftMethod, liftPolicy, methodNames, programPreference, validProgressions } from "./guided.js";
 import { progressionChanges } from "./decisions.js";
@@ -96,7 +96,7 @@ function guidedDefinition(athlete, methods) {
 
 function cycle(athlete, methods) {
   const definition = guidedDefinition(athlete, methods);
-  return { definition, ...instantiateProgram(definition, {
+  return { planner: planners.structural, definition, ...instantiateProgram(definition, {
     instanceId: crypto.randomUUID(), athleteId: athlete.id, startedOn: new Date(Date.now() + (athlete.offset ?? 0)).toISOString().slice(0, 10), lifecycle: "active",
   }) };
 }

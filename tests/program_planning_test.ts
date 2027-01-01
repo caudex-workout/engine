@@ -8,6 +8,7 @@ import {
   resolveNextSession,
   validateProgram,
   type ProgramDefinition,
+  type ProgramDefinitionInput,
   type ProgramStrategyRef,
 } from "../packages/npm/workout-engine/src/index.ts";
 
@@ -143,6 +144,59 @@ expectError(() => resolveNextSession({
   state: afterSecond,
   occurrence: { id: "occurrence:3" },
 }), TypeError);
+
+// Structural v1 only. The budget is opaque host configuration, and the
+// supplementary character exercises both UTF-16 code units in the reference.
+const baseline: ProgramDefinitionInput = {
+  id: "guided", version: "1", displayName: "Défi 🏋", strategy,
+  blocks: [{
+    id: "base", microcycleCount: 1, phase: "custom",
+    musclePriorities: [{ muscleId: "chest", priority: "emphasize" }],
+    schedule: programs.schedules.hybrid(["upper"], [{ occurrenceId: "swap", roleId: "lower" }]),
+    sessionRoles: [
+      { id: "upper", slots: [] },
+      { id: "lower", slots: [], trainingContext: { musclePriorities: [{ muscleId: "chest", priority: "maintain" }] } },
+    ],
+    configuration: { minutes: 35, unit: "kg" },
+  }, {
+    id: "end", microcycleCount: 1, schedule: programs.schedules.rolling(["rest"]),
+    sessionRoles: [{ id: "rest", slots: [] }],
+  }],
+};
+const guided = defineProgram(baseline);
+assert(guided.configurationFingerprint === "fnv1a64:6ee16bb65b4156d0", "structural v1 Unicode reference");
+const reordered = structuredClone(baseline);
+reordered.blocks[0]!.configuration = { unit: "kg", minutes: 35 };
+assert(defineProgram({ schemaVersion: 1, ...reordered }).configurationFingerprint === guided.configurationFingerprint,
+  "sorted nested keys and explicit default schema preserve identity");
+assert(defineProgram({ ...baseline, displayName: "Défi" }).configurationFingerprint === "fnv1a64:759ffd4ed9ac384b",
+  "structural v1 rename changes identity");
+reordered.blocks[0]!.configuration = { unit: "kg", minutes: 40 };
+assert(defineProgram(reordered).configurationFingerprint === "fnv1a64:3149e7a51b09ff8c",
+  "structural v1 budget edit changes identity");
+
+const run = instantiateProgram(guided, { instanceId: "run", athleteId: "athlete:7" });
+assert(run.instance.lifecycle === "planned" && JSON.stringify(run.instance.configuration) === "{}", "instance defaults");
+const start = { definition: guided, ...run, instance: { ...run.instance, lifecycle: "active" as const } };
+assert(resolveNextSession({ ...start, occurrence: { id: "ordinary" } }).roleId === "upper", "unmatched override");
+const swap = resolveNextSession({ ...start, occurrence: { id: "swap" } });
+assert(swap.roleId === "lower" && swap.phase === "custom", "matching override retains custom phase");
+assert(swap.program.trainingContext?.musclePriorities?.map((item) => item.priority).join() === "emphasize,maintain",
+  "block priorities precede role priorities even for the same muscle");
+expectError(() => proposeProgramAdvancement({ definition: guided, ...run, intent: swap, status: "completed" }), TypeError);
+const completed = proposeProgramAdvancement({ ...start, intent: swap, status: "completed" });
+const rolled = acceptProgramAdvancement(run.state, completed);
+assert(rolled.blockIndex === 1 && rolled.microcycleIndex === 0 && rolled.sessionCursor === 0 && !rolled.completed,
+  "override consumes the original turn and rolls to the next block");
+const end = { ...start, state: rolled };
+const last = resolveNextSession({ ...end, occurrence: { id: "last" } });
+const skipped = proposeProgramAdvancement({ ...end, intent: last, status: "skipped" });
+const terminal = acceptProgramAdvancement(rolled, skipped);
+const turns = [completed.occurrence, skipped.occurrence];
+assert(turns.map((turn) => turn.status).join() === "completed,skipped" && terminal.revision === turns.length,
+  "two accepted turns retain their dispositions");
+assert(terminal.completedOccurrenceCount === 1 && terminal.completed && terminal.blockIndex === 1 &&
+  terminal.microcycleIndex === 1 && terminal.sessionCursor === 0, "structural v1 terminal cursor and actual completions");
 
 const fixedDefinition = programs.presets.fixedWeekdayUpperLower({ id: "fixed", version: "1", strategy });
 const fixed = instantiateProgram(fixedDefinition, { instanceId: "fixed:1", athleteId: "athlete:7" });

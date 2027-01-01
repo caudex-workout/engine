@@ -73,6 +73,8 @@ test("Programs brings guided choices, saved programs and built-in choices togeth
   await expect(coach.getByLabel("Built-in program")).toBeVisible();
   const [after] = await stored(page);
   expect(after.config.program).toBe("split");
+  expect(after.planning.planner).toEqual({ model: "structural", version: 1 });
+  expect(after.pausedGuided["full-body"].planning.planner).toEqual(after.planning.planner);
   expect(after.planning.instance.id).not.toBe(saved.planning.instance.id);
   expect(after.entries).toEqual([]);
 });
@@ -120,6 +122,7 @@ test("a first-party rotation uses the chosen kit and waits for explicit advancem
   const [entry] = saved.entries;
   expect(entry.rotation.decision).toBeUndefined();
   expect(entry.rotation.selection.version).toBe(2);
+  expect(entry.rotation.planner).toEqual({ model: "recipe", version: 1 });
   expect(entry.prescription.exercises.map(e => e.exerciseId)).toEqual(active.exercises.map(e => e.exerciseId));
   await page.goto("./#program");
   await expect(coach).toContainText("Targets for " + entry.rotation.role);

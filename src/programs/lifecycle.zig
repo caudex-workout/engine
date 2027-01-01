@@ -792,4 +792,28 @@ test "advancement and lifecycle changes remain explicit proposals" {
     try std.testing.expect(acceptAdvancement(terminal, proposal) == null);
     try std.testing.expect(acceptLifecycle(active, .{ .expected_lifecycle = .active, .proposed_lifecycle = .created, .explanation_code = "" }) == null);
     try std.testing.expect(acceptAdvancement(accepted, proposal) == null);
+
+    // One performance and one explicit miss exhaust a two-turn block.
+    var longer_blocks = blocks;
+    longer_blocks[0].length = .{ .completed_occurrences = 2 };
+    var two_turns = program;
+    two_turns.blocks = &longer_blocks;
+    two_turns.fingerprint = "two-turn-v1";
+    var run = active;
+    run.definition = definition.reference(two_turns);
+    var cursor = initialState(run);
+    var performances: usize = 0;
+    for ([_]Completion{ .completed, .skipped }) |status| {
+        const visit = try resolvePlannedSession(&occurrence_storage, &slots, two_turns, run, cursor, null);
+        const change = try proposeAdvancement(two_turns, cursor, visit, status);
+        cursor = acceptAdvancement(cursor, change) orelse return error.TestExpectedNonNull;
+        if (std.mem.eql(u8, change.explanation_code, "program.transition.session_completed")) performances += 1;
+    }
+    try std.testing.expectEqual(1, performances);
+    try std.testing.expectEqual(2, cursor.revision);
+    try std.testing.expectEqual(2, cursor.completed_occurrences);
+    try std.testing.expectEqual(2, cursor.block_completed_occurrences);
+    try std.testing.expectEqual(2, cursor.microcycle_index);
+    try std.testing.expectEqual(0, cursor.session_cursor);
+    try std.testing.expect(cursor.complete);
 }

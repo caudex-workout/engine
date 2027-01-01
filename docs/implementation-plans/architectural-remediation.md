@@ -1,6 +1,6 @@
 # Caudex architectural remediation plan
 
-1 January 2027 · Planning baseline `4499c78` · S1–S3 and B1–B4 complete · P-A ready
+1 January 2027 · Planning baseline `4499c78` · S1–S3, B1–B4 and P-A complete · P-B ready
 
 This is the implementation reference for the three responsibility audits.
 Use the package dependencies and dispositions here when their recommendations
@@ -501,6 +501,31 @@ keys, omitted defaults, rename and budget changes. Record consumed turns and
 actual completions independently. A non-equivalent fixture cannot be used as
 a parity assertion. Consumers persist model and version with new records.
 
+**Implemented 1 January 2027 against `62494a3`.** The
+[v1 mapping](../contracts/planner-identity.md) records the identity and replay
+baseline for Z1–Z2, C4 and R2. Structural tests pin sorted UTF-16 references,
+overrides, priorities and block transitions. Typed classic and lifecycle tests
+separate two consumed turns from one performance. Raw WASM pins classic,
+authored and frozen recipe behavior independently, including changed labels,
+defaults and budgets. The classic executor projects a completion-only count
+after typed advancement. This refines C4 without changing the decision to
+keep models separate.
+
+New guided plans and authored and library rotation receipts persist the model
+and version outside the definition. Restore rejects conflicting tags and keeps
+untagged legacy records unchanged. No cursor migration, public operation,
+crossing or change to planner semantics. No decision or dependency changed.
+
+**Verification passed** with Zig 0.16.0 at `zig build test-program-planning check`
+and `zig build wasm`. The raw recommendation case also distinguishes reordered
+request payloads from identical results. All 46 Chromium cases passed with
+`node tests/e2e/run.mjs local training.spec.mjs authored.spec.mjs` after granting
+the package build access to the npm cache.
+
+P-B is next with both prerequisites met. P-C and V1 remain independently
+ready. P-D awaits P-C and L1 still requires P-B and Q1. Eight packages
+remain through Q1 and nine on the subsequent roadmap.
+
 ### P-B · Checked occurrence and restore · P2–P3, R2, Z1–Z2, Z11–Z12, C4–C5
 
 **Depends on** P-A and B2. In `src/programs`, classic planning and workflows,
@@ -706,7 +731,7 @@ Package references give the implementation and verification criteria.
 | E4 · Result narrowing and facts | B2 implemented | Missing sessions have distinct causes that callers must handle. |
 | E5 · Document validation and distance | B3 distance implemented. Before V1 for validation. | Public validity must be usable independently of a draft or start. |
 | R1 · Snapshot restore | Before V1 | Trial transitions exclude valid terminal and boundary states. |
-| R2 · Saved programs | Before P-A, P-B | A plausible cursor cannot prove a legal successor. |
+| R2 · Saved programs | P-A identity baseline implemented. P-B pending | A plausible cursor cannot prove a legal successor. |
 | R3 · Revision links and stale decisions | Before V1–V4 | Reusing a superseded evaluation violates freshness. |
 | R3 · General impact query | Study L7 | Historical references may be incomplete. Reject automatic rollback because acceptance is a host decision. |
 | R4 · Quick logging | S2 implemented | One transaction covers the workout and receipts. |
@@ -724,8 +749,8 @@ Package references give the implementation and verification criteria.
 
 | Finding | Disposition | Rationale |
 | --- | --- | --- |
-| Z1 · Planner execution | Before P-A, P-B for parity and classic access. Later L1 for remaining structural execution. | Existing wire models differ. Silent replacement would change schedules. |
-| Z2 · Identity | Before P-A, P-B for replay guards. Later L1 for shared structural normalization. | JS text rules and frozen inputs cannot be interchanged. |
+| Z1 · Planner execution | P-A parity baseline implemented. P-B for classic access. Later L1 for remaining structural execution. | Existing wire models differ. Silent replacement would change schedules. |
+| Z2 · Identity | P-A references pinned. P-B for replay guards. Later L1 for shared structural normalization. | JS text rules and frozen inputs cannot be interchanged. |
 | Z3 · Context and goals | Before P-C | Empty overrides and deduplication affect effective inputs. Keep profile editing local. |
 | Z4 · Preflight | B2 implemented | Direct and persistence-backed callers need the same actionable issues. |
 | Z5 · ABI policy | B3 implemented | Equivalent calculations warrant one typed authority. Keep route-specific metadata. |
@@ -751,7 +776,7 @@ Package references give the implementation and verification criteria.
 | C2 · CLI retries | S2 implemented | Replay uses supplied intent and the original result. |
 | C2 · Automation | B4 JSON and batch semantics implemented. Keep aggregate exit behavior. | Scripts need parseable results. Silently changing exit policy breaks existing automation. |
 | C3 · Consumed evidence | Before V2–V4 | Correct raw calls alone cannot prevent duplicate advancement. Keep existing method rules. |
-| C4 · Planning and context | Before P-A through P-C. Later L1 for structural convergence. | Name similarity cannot establish replay equivalence. |
+| C4 · Planning and context | P-A differences pinned. P-B and P-C pending. Later L1 for structural convergence. | Name similarity cannot establish replay equivalence. |
 | C5 · Restore, history and recovery | B4 readback implemented. Before V1, P-B, V4 | Tracking, reporting and programming have different scopes. Reject implicit publication on CLI finish. |
 | C6 · Registry, schemas and types | B1 implemented | A clean client needs an executable, offline-decodable contract. |
 | C7 · Errors and representation | B2 diagnostics and ranges implemented. Before V2 for conversion. | A generic recommendation error violates other result types. Shape checks cannot decide evidence validity. |

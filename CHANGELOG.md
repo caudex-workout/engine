@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- New reference PWA plans and rotation receipts record the
+  [planner model and version](docs/contracts/planner-identity.md).
+  Existing backups remain readable without converting counters or cursors.
+
 - CLI v1 JSON history detail now includes set IDs, statuses and exact actual
   metrics under each membership. Program previews return JSON for every
   completion outcome. Human output and exit codes are unchanged. Check each

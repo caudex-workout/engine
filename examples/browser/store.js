@@ -1,3 +1,4 @@
+import { planners } from "./program-state.js";
 import { guided, validProgressions, validGuidedPolicies } from "./guided.js";
 import { acceptedLoads } from "./corrections.js";
 import { validateLibrary, validCustomProjection } from "./library.js";
@@ -341,8 +342,15 @@ function checkPlanReceipt({ estimatedDurationMinutes: minutes, resolvedAt }) {
   if (resolvedAt !== undefined) check(typeof resolvedAt === "string" && Number.isFinite(Date.parse(resolvedAt)));
 }
 
+function checkPlanner({ planner }, expected) {
+  // Untagged backups retain their original shape and replay rules.
+  if (planner === undefined) return;
+  check(planner?.model === expected.model && planner.version === expected.version);
+}
+
 function checkRotation(rotation, customIds, programs) {
   checkPlanReceipt(rotation);
+  checkPlanner(rotation, rotation.selection.equipment === "authored" ? planners.authored : planners.recipe);
   const { before, next, selection, accepted, decision, evaluation, prescription, members } = rotation;
   check([1, 2].includes(selection.version) && selection.version === before.definition.version && typeof selection.equipment === "string" &&
     typeof selection.id === "string" && selection.id === before.definition.id.bytes &&
@@ -516,6 +524,7 @@ function validateAthlete(athlete) {
   if (config.program === "manual") {
     check(!planning && !preview && !pending && validGuidedPolicies(config));
   } else {
+    checkPlanner(planning, planners.structural);
     check(planning.instance.athleteId === id &&
       ["full", "home"].includes(config.equipment) && ["strength", "hypertrophy"].includes(config.goal) &&
       ["upper", "split", "full-body"].includes(config.program) &&
@@ -538,6 +547,7 @@ function validateAthlete(athlete) {
     const cycles = new Set([athlete.cycle]);
     for (const [key, saved] of Object.entries(pausedGuided)) {
       const plan = saved.planning;
+      checkPlanner(plan, planners.structural);
       check(Object.hasOwn(guided, key) && key !== config.program &&
         Number.isSafeInteger(saved.cycle) && saved.cycle > 0 && !cycles.has(saved.cycle) &&
         plan.definition.id === "journal-" + key && plan.instance.athleteId === id &&

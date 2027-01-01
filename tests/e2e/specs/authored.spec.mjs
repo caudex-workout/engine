@@ -441,6 +441,7 @@ test("a restored rotation replays the same visit after its source template is de
     await finish("Complete scheduled visit");
     const displaced = await athlete();
     const original = displaced.entries[1].rotation;
+    expect(original.planner).toEqual({ model: "authored", version: 1 });
     await page.goto("./#settings");
     page.once("dialog", dialog => dialog.accept());
     await coach.getByLabel("Restore backup").setInputFiles(backup);
@@ -473,6 +474,7 @@ test("a legacy authored backup retains pinned workouts and accepted targets with
     const saved = await athlete();
     const data = structuredClone(saved);
     delete data.activeProgramId;
+    delete data.entries[0].rotation.planner;
     delete data.authoredPrograms[0].strategy;
     for (const role of data.authoredPrograms[0].roles) delete role.restDays;
     const sha256 = createHash("sha256").update(JSON.stringify(data)).digest("hex");
@@ -488,7 +490,8 @@ test("a legacy authored backup retains pinned workouts and accepted targets with
     await start("10");
     const resumed = await athlete();
     expect(resumed.training.rotation.before).toEqual(saved.entries[0].rotation.next);
-    expect(resumed.entries).toEqual(saved.entries);
+    expect(resumed.entries).toEqual(data.entries);
+    expect(resumed.training.rotation.planner).toEqual({ model: "authored", version: 1 });
     expect(resumed.config).toEqual(saved.config);
     await finish("Complete scheduled visit");
     await start("9");
@@ -502,6 +505,8 @@ test("restore rejects mismatched program pins, modes, lanes and cursors before r
     await page.goto("./#settings");
     const original = await athlete();
     for (const damage of [
+      row => { row.entries[0].rotation.planner.model = "recipe"; },
+      row => { row.entries[0].rotation.planner.version++; },
       row => { row.templates[0].exercises[0].exerciseId = "missing-lift"; },
       row => { row.authoredPrograms[0].roles[0].template.revision++; },
       row => {

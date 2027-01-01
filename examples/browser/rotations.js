@@ -1,4 +1,4 @@
-import { programRun, restRemaining } from "./program-state.js";
+import { planners, programRun, restRemaining } from "./program-state.js";
 import { authored, authoredWorkout, resolveAuthored } from "./authored.js";
 import { explanations, rotationKilograms, rotationLoad } from "./views.js";
 import { workout } from "./volume-coach.js";
@@ -109,7 +109,7 @@ function resolveLibraryVisit(athlete, library, call, clock, options) {
   }
   const nextRole = next.complete || prepared.selection === "readiness" ? undefined :
     title(saved.program.blocks[0].schedule.rotation.role_ids[next.session_cursor].bytes);
-  const rotation = { selection, name, role: title(compose.origin.role_id.bytes), nextRole,
+  const rotation = { planner: planners.recipe, selection, name, role: title(compose.origin.role_id.bytes), nextRole,
     phase: compose.origin.phase, before: saved.state, next,
     definitionMinutes: input.minutes, minutes, ...weights, freshStart: !state };
   return { prepared, rotation, saved };

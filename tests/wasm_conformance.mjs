@@ -155,6 +155,101 @@ function executeDocument(document, expectedStatus = 7, expectedLength) {
   }
 }
 
+// These are independent v1 replay baselines. The typed Zig classic cursor
+// counts consumed turns, while the classic wire counter counts completions.
+function verifyClassicReplay(source) {
+  const definition = structuredClone(source);
+  definition.blocks[0].microcycleCount = 2;
+  definition.displayName = "Séance 🏋";
+  const { instance, state } = executeDocument({
+    schemaVersion: 1, operation: "instantiateProgram",
+    payload: { schemaVersion: 1, definition, instanceId: "run", athleteId: "athlete", lifecycle: "active", configuration: {} },
+  });
+  assert.equal(instance.definition.configurationFingerprint, "fixture-v1");
+  const payload = { schemaVersion: 1, definition, instance, state };
+  const resolve = { schemaVersion: 1, operation: "resolvePlannedSession", payload };
+  const occurrences = [];
+  for (const status of ["completed", "skipped"]) {
+    const intent = executeDocument(resolve);
+    const proposal = executeDocument({
+      schemaVersion: 1, operation: "proposeProgramAdvancement", payload: { ...payload, intent, status },
+    });
+    occurrences.push([proposal.occurrence.occurrenceId, proposal.occurrence.status]);
+    payload.state = proposal.nextState;
+  }
+  assert.deepEqual(occurrences, [
+    ["run:block:0:0:day:unscheduled", "completed"],
+    ["run:block:1:0:day:unscheduled", "skipped"],
+  ]);
+  assert.deepEqual(payload.state, {
+    ...state, revision: 2, microcycleIndex: 2, completedOccurrenceCount: 1, completed: true,
+  });
+  executeDocument(resolve, 3);
+}
+
+async function verifyRecommendationIdentity() {
+  const request = JSON.parse(await readFile(new URL("../fixtures/operations/recommend-program-v1.json", import.meta.url)));
+  const first = executeDocument(request);
+  const payload = Object.fromEntries(Object.entries(request.payload).reverse());
+  const reordered = executeDocument({ ...request, payload });
+  assert.deepEqual(reordered.recommendation, first.recommendation);
+  assert.equal(reordered.metadata.resultFingerprint, first.metadata.resultFingerprint);
+  assert.notEqual(reordered.metadata.inputFingerprint, first.metadata.inputFingerprint);
+}
+
+async function verifyAuthoredReplay() {
+  const request = JSON.parse(await readFile(new URL("../fixtures/operations/prepare-program-v1.json", import.meta.url)));
+  const { saved } = request.payload;
+  const definition = Object.fromEntries(Object.entries(structuredClone(saved.definition)).reverse());
+  definition.configurationFingerprint = "auto";
+  const instantiate = () => executeDocument({
+    schemaVersion: 1, operation: "instantiateProgram",
+    payload: { schemaVersion: 1, definition, instanceId: "two-day-run", athleteId: "host-athlete", lifecycle: "active", configuration: {} },
+  });
+  const fixed = definition.blocks[0].sessionRoles[0].items[0].fixed;
+  delete fixed.anchor;
+  const normalized = instantiate();
+  assert.equal(normalized.instance.definition.fingerprint, saved.definition.configurationFingerprint);
+  request.payload.saved = normalized;
+  const { on_completion } = executeDocument(request);
+  assert.equal(on_completion.expected_revision, 0);
+  assert.equal(on_completion.outcome.advance.completed_occurrences, 1);
+  assert.equal(on_completion.outcome.advance.session_cursor, 1);
+  assert.equal(on_completion.explanation_code, "program.transition.session_completed");
+  // Nullable optional and explicit false both mean required, but hash differently.
+  delete fixed.optional;
+  assert.equal(instantiate().instance.definition.fingerprint,
+    "ff8c827fe251d74b3ae9227c3fbe80235a66c27280f63914d10f71b5070bc552");
+  fixed.optional = false;
+  definition.displayName = "Séance 🏋";
+  assert.equal(instantiate().instance.definition.fingerprint,
+    "97f3d81601a345c4de0b527e70d65d49549f461591505b502787e43f4195d875");
+  normalized.definition.displayName = definition.displayName;
+  executeDocument(request, 3);
+}
+
+function verifyRecipeReplay() {
+  const run = program_library => executeDocument({
+    schemaVersion: 1, operation: "adaptVolume", payload: { version: 1, operation: { program_library } },
+  }).result;
+  const recipe = operation => run(operation).program_library;
+  const { example } = recipe({ example: { id: "full_body_2" } });
+  const { saved } = recipe({ instantiate: example });
+  assert.equal(saved.minutes, 60);
+  assert.equal(saved.program.fingerprint, "1ef547497e3168ad5c58902da44616af4b5872e9e586baafa06cbbf44da6172f");
+  const explicit = { ...example, selection: { version: 1, id: "full_body_2" }, minutes: 60 };
+  assert.deepEqual(recipe({ instantiate: explicit }).saved, saved);
+  assert.equal(recipe({ instantiate: { ...explicit, minutes: 61 } }).saved.program.fingerprint,
+    "dfd777230b3839035939cbf65ff87217ad2122f9d216353235ab24759a76a1c3");
+  const prepare = { saved, as_of: { bytes: "2026-08-16T12:00:00Z" } };
+  const { on_completion } = recipe({ prepare }).prepared;
+  assert.deepEqual(on_completion.outcome.advance.definition, saved.instance.definition);
+  assert.equal(on_completion.outcome.advance.completed_occurrences, 1);
+  assert.equal(on_completion.outcome.advance.session_cursor, 1);
+  saved.minutes = 61;
+  assert.deepEqual(run({ prepare }), { invalid: "StateMismatch" });
+}
+
 async function verifyDiagnostics() {
   const fixture = async name => JSON.parse(await readFile(
     new URL("../fixtures/operations/" + name + "-v1.json", import.meta.url),
@@ -429,6 +524,10 @@ try {
   };
   const planning = executeDocument(validation);
   const { definition } = validation.payload;
+  verifyClassicReplay(definition);
+  await verifyAuthoredReplay();
+  await verifyRecommendationIdentity();
+  verifyRecipeReplay();
   const saved = executeDocument({
     schemaVersion: 1, operation: "instantiateProgram",
     payload: { schemaVersion: 1, definition, instanceId: "instance", athleteId: "athlete", lifecycle: "active", configuration: {} },

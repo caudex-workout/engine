@@ -780,7 +780,20 @@ test "asynchronous sequence advances only after explicit completion" {
     const planned = try resolvePlannedSession(&occurrence, definition, instance, initialState(instance), .{ .iso_date = "2026-08-10", .weekday = .monday });
     try std.testing.expectEqualStrings("upper-a", planned.role.id);
     const proposal = try proposeAdvancement(definition, initialState(instance), planned, .completed);
-    try std.testing.expectEqualStrings("lower-a", (try resolvePlannedSession(&occurrence, definition, instance, proposal.outcome.advance, .{ .iso_date = "2026-09-01", .weekday = .tuesday })).role.id);
+    const second = try resolvePlannedSession(&occurrence, definition, instance, proposal.outcome.advance, .{ .iso_date = "2026-09-01", .weekday = .tuesday });
+    try std.testing.expectEqualStrings("lower-a", second.role.id);
+    const skip = try proposeAdvancement(definition, proposal.outcome.advance, second, .skipped);
+    const after = skip.outcome.advance;
+    // Typed classic counts consumed turns. The canonical facade projects
+    // completedOccurrenceCount separately from the supplied dispositions.
+    try std.testing.expectEqualStrings("program.transition.session_completed", proposal.explanation_code);
+    try std.testing.expectEqualStrings("program.transition.explicit_skip", skip.explanation_code);
+    try std.testing.expectEqual(2, after.revision);
+    try std.testing.expectEqual(2, after.completed_occurrences);
+    try std.testing.expectEqual(2, after.block_completed_occurrences);
+    try std.testing.expectEqual(1, after.microcycle_index);
+    try std.testing.expectEqual(0, after.session_cursor);
+    try std.testing.expect(!after.complete);
 }
 
 test "fixed weekday resolution uses explicit calendar input" {

@@ -1,3 +1,10 @@
+// Journal metadata stays outside engine inputs and definition fingerprints.
+export const planners = {
+  structural: Object.freeze({ model: "structural", version: 1 }),
+  authored: Object.freeze({ model: "authored", version: 1 }),
+  recipe: Object.freeze({ model: "recipe", version: 1 }),
+};
+
 // Older journals have only guided enrollment or independent tracking. An
 // explicit null pauses all programs, even if a guided cycle remains saved.
 export function activeProgram(athlete) {
