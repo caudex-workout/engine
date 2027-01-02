@@ -6876,6 +6876,158 @@
       ],
       "additionalProperties": false
     },
+    "AdaptiveLoadPlanGrid": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        },
+        "min": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalMeasurement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalMeasurement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalMeasurement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveLoadPlanTargetCode": {
+      "enum": [
+        "load",
+        "assistance"
+      ]
+    },
+    "AdaptiveLoadPlanTarget": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/AdaptiveLoadPlanTargetCode"
+        },
+        "value": {
+          "$ref": "#/$defs/AdaptiveCanonicalMeasurement"
+        }
+      },
+      "required": [
+        "code",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveLoadPlanScope": {
+      "enum": [
+        "total",
+        "per_hand",
+        "per_side",
+        "assistance",
+        "left_right_independent"
+      ]
+    },
+    "AdaptiveLoadPlanLane": {
+      "type": "object",
+      "properties": {
+        "setups": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "maxItems": 32
+          },
+          "maxItems": 32
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveLoadPlanTarget"
+          },
+          "maxItems": 1024
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveLoadPlanScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kilogram_millis": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "setups",
+        "targets"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveLoadPlanRequest": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1
+          },
+          "maxItems": 128
+        },
+        "grids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveLoadPlanGrid"
+          },
+          "maxItems": 64
+        },
+        "lanes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveLoadPlanLane"
+          },
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "available",
+        "grids",
+        "lanes"
+      ],
+      "additionalProperties": false
+    },
     "AdaptiveScenariosDelta": {
       "type": "object",
       "properties": {
@@ -7016,6 +7168,9 @@
         },
         "plateau_review": {
           "$ref": "#/$defs/AdaptiveProgramsPlateausRequest"
+        },
+        "plan_loads": {
+          "$ref": "#/$defs/AdaptiveLoadPlanRequest"
         },
         "compare": {
           "$ref": "#/$defs/AdaptiveScenariosRequest"
@@ -7231,6 +7386,75 @@
         "volume_muscle_id",
         "persistence",
         "options"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveLoadPlanDecisionReason": {
+      "enum": [
+        "exact",
+        "minimum",
+        "ceiling",
+        "rounded"
+      ]
+    },
+    "AdaptiveLoadPlanDecision": {
+      "type": "object",
+      "properties": {
+        "requested": {
+          "$ref": "#/$defs/AdaptiveCanonicalMeasurement"
+        },
+        "effective": {
+          "$ref": "#/$defs/AdaptiveCanonicalMeasurement"
+        },
+        "scope": {
+          "$ref": "#/$defs/AdaptiveLoadPlanScope"
+        },
+        "reason": {
+          "$ref": "#/$defs/AdaptiveLoadPlanDecisionReason"
+        }
+      },
+      "required": [
+        "requested",
+        "effective",
+        "scope",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveLoadPlanSelection": {
+      "type": "object",
+      "properties": {
+        "setup": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "maxItems": 4096
+        },
+        "equipmentId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveLoadPlanDecision"
+          },
+          "maxItems": 4096
+        }
+      },
+      "required": [
+        "setup",
+        "equipmentId",
+        "decisions"
       ],
       "additionalProperties": false
     },
@@ -11133,6 +11357,13 @@
         },
         "plateau_review": {
           "$ref": "#/$defs/AdaptivePlateauReview"
+        },
+        "loads": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveLoadPlanSelection"
+          },
+          "maxItems": 4096
         },
         "bounds": {
           "$ref": "#/$defs/AdaptiveBoundsReport"

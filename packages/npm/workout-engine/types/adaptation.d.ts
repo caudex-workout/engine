@@ -1446,6 +1446,35 @@ export interface AdaptiveProgramsPlateausRequest {
   accepted?: AdaptiveProgramsPlateausAccepted | null;
 }
 
+export interface AdaptiveLoadPlanGrid {
+  id: string;
+  min?: AdaptiveCanonicalMeasurement | null;
+  max?: AdaptiveCanonicalMeasurement | null;
+  step?: AdaptiveCanonicalMeasurement | null;
+}
+
+export type AdaptiveLoadPlanTargetCode = "load" | "assistance";
+
+export interface AdaptiveLoadPlanTarget {
+  code: AdaptiveLoadPlanTargetCode;
+  value: AdaptiveCanonicalMeasurement;
+}
+
+export type AdaptiveLoadPlanScope = "total" | "per_hand" | "per_side" | "assistance" | "left_right_independent";
+
+export interface AdaptiveLoadPlanLane {
+  setups: Array<Array<string>>;
+  targets: Array<AdaptiveLoadPlanTarget>;
+  scope?: AdaptiveLoadPlanScope | null;
+  kilogram_millis?: boolean;
+}
+
+export interface AdaptiveLoadPlanRequest {
+  available: Array<string>;
+  grids: Array<AdaptiveLoadPlanGrid>;
+  lanes: Array<AdaptiveLoadPlanLane>;
+}
+
 export type AdaptiveScenariosDelta =
   | { budget_minutes: number }
   | { extra_minutes: number }
@@ -1483,6 +1512,7 @@ export type AdaptiveRequestOperation =
   | { check_bounds: AdaptiveBoundsRequest }
   | { plateau_rows: AdaptiveAnalyticsRequest }
   | { plateau_review: AdaptiveProgramsPlateausRequest }
+  | { plan_loads: AdaptiveLoadPlanRequest }
   | { compare: AdaptiveScenariosRequest };
 
 export interface AdaptiveRequest {
@@ -1518,6 +1548,21 @@ export interface AdaptivePlateauReview {
   volume_muscle_id: AdaptivePrimitivesId | null;
   persistence: number;
   options: Array<AdaptiveProgramsPlateausAction>;
+}
+
+export type AdaptiveLoadPlanDecisionReason = "exact" | "minimum" | "ceiling" | "rounded";
+
+export interface AdaptiveLoadPlanDecision {
+  requested: AdaptiveCanonicalMeasurement;
+  effective: AdaptiveCanonicalMeasurement;
+  scope: AdaptiveLoadPlanScope;
+  reason: AdaptiveLoadPlanDecisionReason;
+}
+
+export interface AdaptiveLoadPlanSelection {
+  setup: Array<string>;
+  equipmentId: string | null;
+  decisions: Array<AdaptiveLoadPlanDecision>;
 }
 
 export type AdaptiveBoundsCode = "invalid_policy" | "invalid_exercise" | "invalid_metric" | "incompatible_technique" | "repetitions_limit" | "sets_limit" | "session_limit" | "effort_scale" | "load_jump" | "missing_load";
@@ -2300,6 +2345,7 @@ export interface AdaptiveScenariosComparison {
 export type AdaptiveResult =
   | { plateau_rows: Array<AdaptiveAnalyticsRow> }
   | { plateau_review: AdaptivePlateauReview }
+  | { loads: Array<AdaptiveLoadPlanSelection> }
   | { bounds: AdaptiveBoundsReport }
   | { observed: AdaptiveObserved }
   | { prepared: AdaptiveInputs }

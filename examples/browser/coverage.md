@@ -78,6 +78,7 @@ configuration, catalog, accepted state and evaluation time, for replay.
 | `evaluate` | Athlete, Demo, Lab | Compare fixed and hypertrophy policies, local and systemic readiness, guardrails and proposed state. |
 | `resolve` | Athlete, Demo, Lab | Accept or reject the same proposal. Inspect the resulting state before sending it to planning. |
 | `compose` | Athlete, Demo, Lab | Exclude an exercise and recompose for a substitution. Vary accepted overlays, goals, priorities, progression lanes, equipment and time limits. Compare requested and realized work. |
+| `plan_loads` | Athlete, Lab | Compare requested and effective loads, selected setup, scope and adjustment reasons for one visit before tracking. |
 | `estimate` | Athlete, Lab | Inspect [exercise capability](../../docs/contracts/capability.md) using a target effort, evidence and optional transfer. |
 | `plateau_rows`, `plateau_review` | Athlete, Lab | Inspect [plateau findings](../../docs/contracts/plateaus.md) on Progress or replay `reviewPlateaus` in the lab. |
 | `program_library` | Athlete, Lab | Preview a kit under Programs → Built-in programs, log actual work and review advancement and exercise targets. Run [list, select, example, instantiate and prepare](../../docs/contracts/program-library.md) against pinned preset versions. |

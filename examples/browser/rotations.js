@@ -2,7 +2,7 @@ import { visitReceipt, planners, programRun, restRemaining } from "./program-sta
 import { authored, authoredWorkout, compileProgram, resolveAuthored } from "./authored.js";
 import { explanations, rotationKilograms, rotationLoad } from "./views.js";
 import { workout } from "./volume-coach.js";
-import { availableEquipment, constrainSets, loadIncrement } from "./equipment.js";
+import { availableEquipment, planLoads, loadIncrement } from "./equipment.js";
 
 const bytes = value => ({ bytes: value });
 const title = id => id.replaceAll("_", " ").replaceAll("-", " ").replace(/^./, c => c.toUpperCase());
@@ -183,21 +183,13 @@ function prepareLibrary(athlete, library, call, clock, options) {
   compose.constraints.excluded_exercise_ids = excluded.map(id => bytes(aliases.get(id) ?? id));
   const { session } = call("adaptVolume", { version: 1, operation: { compose } }).result;
   if (!session) throw new Error("Check your equipment, time and excluded exercises for this program.");
-  const { prescription, plan } = structuredClone(session);
+  const { plan } = session;
   if (plan.origin.occurrence_id.bytes !== prepared.on_completion.occurrence_id.bytes) {
     throw new Error("Refresh your program before starting.");
   }
-  let adjusted = false;
-  for (const lift of prescription.exercises) {
-    const exercise = catalog.find(e => e.id === lift.exerciseId);
-    if (constrainSets(athlete, exercise, lift.sets)) {
-      adjusted = true;
-      for (const set of lift.sets) for (const metric of set.targetMetrics) {
-        if (metric.code === "load") metric.value.amount = String(rotationKilograms(metric.value));
-      }
-    }
-  }
-  return { session, adjusted, prepared, rotation: { ...rotation, catalog, prescription,
+  const { prescription, adjusted, loadPlan } = planLoads(input => call("adaptVolume", input), athlete, catalog,
+    session.prescription, { rotation: true, available: compose.constraints.available_equipment_ids.map(id => id.bytes) });
+  return { session, adjusted, prepared, rotation: { ...rotation, catalog, prescription, loadPlan,
     estimatedDurationMinutes: plan.metrics.estimated_duration_minutes } };
 }
 

@@ -46,6 +46,7 @@ pub const PrepareRequest = struct {
 pub const ComposeRequest = session_inputs.ComposeRequest;
 pub const scenarios = @import("scenarios.zig");
 pub const trace = @import("trace.zig");
+pub const load_plan = @import("load_plan.zig");
 pub const Request = struct {
     detail: ?trace.Detail = null,
     version: u32,
@@ -60,6 +61,7 @@ pub const Request = struct {
         check_bounds: limits.Request,
         plateau_rows: analytics.Request,
         plateau_review: plateaus.Request,
+        plan_loads: load_plan.Request,
         compare: scenarios.Request,
     },
 };
@@ -119,6 +121,7 @@ fn plateauRows(arena: std.mem.Allocator, input: analytics.Request) ![]const anal
 pub const Result = union(enum) {
     plateau_rows: []const analytics.Row,
     plateau_review: PlateauReview,
+    loads: []const load_plan.Selection,
     bounds: limits.Report,
     observed: Observed,
     prepared: adaptation.Inputs,
@@ -392,6 +395,7 @@ fn executeInner(arena: *std.heap.ArenaAllocator, request: Request, builder: ?*tr
     if (request.operation == .compare) return scenarios.compare(arena.allocator(), request.operation.compare, builder, composeTraced);
     if (request.operation != .program_library) try session_inputs.validate(request.operation);
     return switch (request.operation) {
+        .plan_loads => |input| .{ .loads = try load_plan.plan(arena.allocator(), input) },
         .plateau_rows => |input| .{ .plateau_rows = try plateauRows(arena.allocator(), input) },
         .plateau_review => |input| .{ .plateau_review = try reviewPlateaus(arena.allocator(), input) },
         .check_bounds => |input| .{ .bounds = try limits.check(arena.allocator(), input) },

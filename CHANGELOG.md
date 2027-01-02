@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added [visit load planning](docs/contracts/adaptive-volume.md#visit-load-planning)
+  through Zig and adaptive v1 `plan_loads` for C, WASM and initialized npm
+  consumers. The reference PWA now keeps setup and load decisions with new
+  prescriptions. Existing workouts and manual actuals retain their values.
+
 - Added `resolveTrainingContext` to the v1 executor and initialized npm
   engine. The guided PWA and Lab use the same Zig rules as recommendations.
   The resolver now rejects later exclusions of exercises required by

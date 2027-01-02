@@ -12,7 +12,7 @@ import { progress } from "./progress.js";
 import { correctSet, changeWorkout } from "./corrections.js";
 import { library } from "./library.js";
 import { templates, addToTemplate } from "./templates.js";
-import { configureMethod, constrainSets, progression } from "./equipment.js";
+import { configureMethod, planProgramLoads, progression } from "./equipment.js";
 import { activeCollection, usualCollection, selectCollection } from "./collections.js";
 import { equipmentHeader, equipmentSettings } from "./collection-ui.js";
 import { openStore, dataControls, decodeBackup } from "./store.js";
@@ -718,8 +718,8 @@ export async function mountAthlete(root, inspect, methods) {
     return startIndependent(template.exercises, { templateName: template.displayName },
       input => engine.workflows.startTemplate(template, input));
   }
-  function startSuggested(item, result) {
-    return startIndependent(result.recommendation.exercises, { suggestion: result },
+  function startSuggested(item, result, loadPlan) {
+    return startIndependent(result.recommendation.exercises, { suggestion: result, loadPlan },
       input => engine.startProgramWorkout(result, input));
   }
   function manualActions(work) {
@@ -1101,14 +1101,9 @@ export async function mountAthlete(root, inspect, methods) {
   async function prescribe(context, request, realization, estimate) {
     const { result, historyWarning } = recommendWithHistory(call, request, names);
     if (!result.ok) throw new Error(JSON.stringify(result.issues));
-    // Keep the logged engine response intact. Only new proposals use today's load bounds.
-    const proposed = structuredClone(result);
-    let adjusted = false;
-    if (!sandbox) for (const lift of proposed.recommendation.exercises) {
-      const item = catalog.find(item => item.id === lift.exerciseId);
-      if (constrainSets(athlete, item, lift.sets)) adjusted = true;
-    }
-    athlete.preview = { context, result: proposed, realization, historyWarning, estimate, adjusted };
+    const { proposed, adjusted, loadPlan } = sandbox ? { proposed: result, adjusted: false } :
+      planProgramLoads(input => call("adaptVolume", input), athlete, catalog, result, context.equipmentIds);
+    athlete.preview = { context, result: proposed, realization, historyWarning, estimate, adjusted, loadPlan };
     await save();
   }
   function prescription(parent) {
@@ -1299,7 +1294,7 @@ export async function mountAthlete(root, inspect, methods) {
         prescription: athlete.preview?.result.recommendation, acceptedProgression: progress,
         ...(!sandbox && athlete.preview ? { estimatedDurationMinutes: athlete.preview.estimate?.estimatedDurationMinutes,
           historyWarning: athlete.preview.historyWarning, context: athlete.preview.context, realization: athlete.preview.realization,
-          explanations: athlete.preview.result.explanations, metadata: athlete.preview.result.metadata } : {}) });
+          loadPlan: athlete.preview.loadPlan, explanations: athlete.preview.result.explanations, metadata: athlete.preview.result.metadata } : {}) });
       if (completion) delete athlete.temporaryCollectionId;
       delete athlete.pending;
       delete athlete.preview;

@@ -1,0 +1,1 @@
+{"schemaVersion":1,"operation":"adaptVolume","payload":{"version":1,"operation":{"plan_loads":{"available":["barbell"],"grids":[{"id":"barbell","step":{"amount":"5","unit":"lb"}}],"lanes":[{"setups":[["machine"],["plates"]],"targets":[{"code":"load","value":{"amount":"12.5","unit":"lb"}}]}]}}}}

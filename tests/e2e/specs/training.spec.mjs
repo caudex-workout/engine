@@ -1320,7 +1320,17 @@ test("library prescriptions use the collection’s dumbbell grid and usable rang
   await expect(coach).toContainText("Loads adjusted for available equipment");
   await click("Start program workout");
   const [active] = await stored(page);
-  const lifts = active.training.rotation.prescription.exercises;
+  const { loadPlan, estimatedDurationMinutes, prescription } = active.training.rotation;
+  expect(estimatedDurationMinutes).toBeGreaterThan(0);
+  const lifts = prescription.exercises;
+  expect(loadPlan.lanes).toHaveLength(lifts.length);
+  for (const [i, lane] of loadPlan.lanes.entries()) {
+    expect(lane.equipmentId).toBe("dumbbell");
+    expect(lane.decisions.map(d => d.effective)).toEqual(lifts[i].sets.map(set =>
+      set.targetMetrics.find(m => m.code === "load").value));
+  }
+  expect(new Set(loadPlan.lanes.flatMap(lane => lane.decisions.map(d => d.reason))))
+    .toEqual(new Set(["minimum", "ceiling"]));
   const amounts = new Set();
   for (const lift of lifts) {
     expect(lift.programming.config.loadIncrement).toEqual({ amount: "3", unit: "kg" });

@@ -162,6 +162,20 @@ const plateauInput = {
     })),
   }],
 };
+const visitLoads = {
+  available: ["barbell"], grids: [{ id: "barbell", step: lb(5) }],
+  lanes: [{ setups: [["machine"], ["plates"]], targets: [{ code: "load" as const, value: lb(12.5) }] }],
+};
+const loadDraft = structuredClone(visitLoads);
+deepStrictEqual(caudex.adaptVolume({ version: 1, operation: { plan_loads: visitLoads } }).result,
+  { loads: [{ setup: ["plates"], equipmentId: "barbell", decisions: [
+    { requested: lb(12.5), effective: lb(15), scope: "total", reason: "rounded" },
+  ] }] });
+deepStrictEqual(visitLoads, loadDraft);
+deepStrictEqual(caudex.runtime.adaptVolume({ version: 1, operation: {
+  plan_loads: { ...visitLoads, available: [] },
+} }).result, { invalid: "EquipmentUnavailable" });
+
 const plateauReport = caudex.reviewPlateaus(plateauInput);
 deepStrictEqual(plateauReport, caudex.runtime.reviewPlateaus(plateauInput));
 deepStrictEqual(plateauReport.options, ["hold", "change_rep_range", "switch_progression"]);

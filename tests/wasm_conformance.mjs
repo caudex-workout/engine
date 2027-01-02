@@ -379,6 +379,38 @@ async function verifyDiagnostics() {
   assert.equal(evidence.parameters.stateId, first.progression.stateId);
   assert.match(evidence.path, /^\/history\/workouts\/0\/exercises\/0(\/|$)/);
 
+  // The existing finite binding and the visit grid agree at the last step.
+  const finite = await fixture("adapt-compose");
+  const compose = finite.payload.operation.compose;
+  delete compose.goals;
+  delete compose.goal_managed_slots;
+  const machine = { bytes: "machine" };
+  const kg = amount => ({ amount: String(amount), unit: "kg" });
+  const mass = mantissa => ({ unit: "kg", value: { mantissa, scale: 0 } });
+  const slot = compose.slots[0];
+  slot.selection = { fixed: { bytes: "bench" } };
+  slot.progression.method.policy.config = {
+    family: "load_increment", initialLoad: kg(30), loadIncrement: kg(3),
+  };
+  compose.constraints = { available_equipment_ids: [machine] };
+  compose.snapshot.catalog.exercises[0].equipment_ids = [machine];
+  compose.load_equipment = [{ slot_id: slot.id, equipment_id: machine, constraint: {
+    inventory: { semantics: "total", equipment: { machine: { start: mass(6), increment: mass(3), steps: 2 } } },
+  } }];
+  const issued = executeDocument(finite).result.session.prescription.exercises[0].sets[0];
+  assert.deepEqual(issued.targetMetrics[0].value, kg(12));
+  const visit = await fixture("adapt-plan-loads");
+  const grid = structuredClone(visit);
+  grid.payload.operation.plan_loads = {
+    available: ["machine"], grids: [{ id: "machine", min: kg(6), max: kg(13), step: kg(3) }],
+    lanes: [{ setups: [["machine"]], targets: [{ code: "load", value: kg(30) }] }],
+  };
+  const decision = executeDocument(grid).result.loads[0].decisions[0];
+  assert.equal(decision.reason, "ceiling");
+  assert.deepEqual(decision.effective, issued.targetMetrics[0].value);
+  assert.deepEqual(executeDocument(visit), await fixture("adapt-plan-loads-result"));
+  visit.payload.operation.plan_loads.available = [];
+  assert.deepEqual(executeDocument(visit).result, { invalid: "EquipmentUnavailable" });
   const adaptive = await fixture("adapt-plateau-rows");
   const [workout] = adaptive.payload.operation.plateau_rows.history.workouts;
   const decimal = workout.exercises[0].sets[0].actual_metrics[0].value.value;

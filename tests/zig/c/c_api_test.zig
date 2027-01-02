@@ -42,6 +42,28 @@ fn compareAdaptive(runtime: *c.Runtime, allocator: std.mem.Allocator, operation:
     return field(decoded.object, "result");
 }
 
+test "load plans agree across direct execution and C ABI" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var runtime: ?*c.Runtime = null;
+    try std.testing.expectEqual(c.Status.ok, c.caudex_runtime_create(&runtime));
+    defer c.caudex_runtime_destroy(runtime);
+    const handle = runtime orelse return error.MissingRuntime;
+    for ([_][]const u8{ "barbell", "machine" }, 0..) |id, i| {
+        const result = try compareAdaptive(handle, arena.allocator(), .{ .plan_loads = .{
+            .available = .{id},
+            .grids = .{.{ .id = "barbell", .step = .{ .amount = "5", .unit = "lb" } }},
+            .lanes = .{.{ .setups = .{.{"plates"}}, .targets = .{.{ .code = "load", .value = .{ .amount = "12.5", .unit = "lb" } }} }},
+        } });
+        if (i == 0) {
+            const lane = (try field(result.object, "loads")).array.items[0];
+            const decision = (try field(lane.object, "decisions")).array.items[0];
+            const effective = try field(decision.object, "effective");
+            try std.testing.expectEqualStrings("15", (try field(effective.object, "amount")).string);
+        } else try std.testing.expectEqualStrings("EquipmentUnavailable", (try field(result.object, "invalid")).string);
+    }
+}
+
 test "programming limits and warnings agree across direct execution and C ABI" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

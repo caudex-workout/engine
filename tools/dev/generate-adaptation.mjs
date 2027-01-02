@@ -70,6 +70,16 @@ function describe(key, path) {
   return reference;
 }
 const oneOf = ["Request", "Response"].map(key => describe("adaptive_workflow." + key)[0]);
+const loadVisit = defs.AdaptiveLoadPlanRequest.properties;
+loadVisit.available.maxItems = 128;
+loadVisit.grids.maxItems = 64;
+loadVisit.lanes.maxItems = 64;
+const loadLane = defs.AdaptiveLoadPlanLane.properties;
+loadLane.setups.maxItems = 32;
+loadLane.setups.items.maxItems = 32;
+loadLane.targets.maxItems = 1024;
+for (const id of [loadVisit.available.items, loadLane.setups.items.items, defs.AdaptiveLoadPlanGrid.properties.id])
+  Object.assign(id, { minLength: 1, maxLength: 200 });
 const knowledge = defs.AdaptiveCanonicalExerciseKnowledge;
 const { equipmentConfigurations, modalities } = knowledge.properties;
 for (const field of [equipmentConfigurations, modalities]) Object.assign(field, { maxItems: 16, uniqueItems: true });

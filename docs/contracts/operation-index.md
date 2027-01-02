@@ -130,6 +130,7 @@ library version from the selected entry. These tags are separate from
 - [`estimate`](../../fixtures/operations/adapt-estimate-v1.json)
 - [`evaluate`](../../fixtures/operations/adapt-evaluate-v1.json)
 - [`observe`](../../fixtures/operations/adapt-observe-v1.json)
+- [`plan_loads`](../../fixtures/operations/adapt-plan-loads-v1.json) · [sample](../../fixtures/operations/adapt-plan-loads-result-v1.json)
 - [`plateau_review`](../../fixtures/operations/adapt-plateau-review-v1.json)
 - [`plateau_rows`](../../fixtures/operations/adapt-plateau-rows-v1.json)
 - [`prepare`](../../fixtures/operations/adapt-prepare-v1.json)

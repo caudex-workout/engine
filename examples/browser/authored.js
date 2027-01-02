@@ -2,7 +2,7 @@ import { visitReceipt, planners, programRun, restRemaining } from "./program-sta
 import { canAdapt, maxExercises, maxRoles, programEditor, strategies } from "./program-editor.js";
 import { validateTemplates } from "./templates.js";
 import { exerciseById } from "./library.js";
-import { availableEquipment, equipmentId, equipmentSatisfied, loadIncrement, constrainSets } from "./equipment.js";
+import { availableEquipment, equipmentId, equipmentSatisfied, loadIncrement, planLoads } from "./equipment.js";
 import { rotationKilograms } from "./views.js";
 import { capturedExercise } from "./history-input.js";
 import { workout } from "./volume-coach.js";
@@ -231,27 +231,17 @@ export function resolveAuthored(program, athlete, ui, clock, minutes, state) {
   const { session } = result;
   if (session.plan.origin.occurrence_id.bytes !== proposal.occurrence_id.bytes ||
       session.prescription.exercises.length !== catalog.length) throw new Error("Refresh this program before starting.");
-  const prescription = structuredClone(session.prescription);
-  let adjusted = false;
-  for (const [i, lift] of prescription.exercises.entries()) {
+  const draft = structuredClone(session.prescription);
+  for (const [i, lift] of draft.exercises.entries()) {
     if (lift.exerciseId !== catalog[i].id) throw new Error("Check the workout order.");
     if (modes[i] === "fixed") {
-      const fixed = template.exercises[i].sets;
-      if (constrainSets(athlete, catalog[i], structuredClone(fixed))) {
-        throw new Error("Fixed load for " + catalog[i].name + " conflicts with your equipment limits or increments. Switch equipment or update the program.");
-      }
-      lift.sets = structuredClone(fixed);
+      lift.sets = template.exercises[i].sets;
       delete lift.programming;
       delete lift.explanationRefs;
-    } else if (constrainSets(athlete, catalog[i], lift.sets)) {
-      adjusted = true;
-      for (const set of lift.sets) {
-        const load = metric(set, "load");
-        if (load) load.amount = String(rotationKilograms(load));
-      }
     }
   }
-  return { session, adjusted, rotation: { ...visit(program, before, proposal, minutes),
+  const { prescription, adjusted, loadPlan } = planLoads(engine.adaptVolume, athlete, catalog, draft, { rotation: true, modes });
+  return { session, adjusted, rotation: { ...visit(program, before, proposal, minutes), loadPlan,
     estimatedDurationMinutes: session.plan.metrics.estimated_duration_minutes, catalog, prescription } };
 }
 

@@ -63,6 +63,7 @@ one property, with an empty object for a tag without a payload.
 | `evaluate` | `proposal` | Evaluate prepared inputs or equivalent host-supplied summaries without applying a decision. |
 | `resolve` | `accepted` | Supply current inputs, the exact proposal and a choice. Save the returned state, including a rejection watermark. |
 | `plateau_rows` | `plateau_rows` | Project up to 32 selected sets into eligible [analytics rows](plateaus.md). |
+| `plan_loads` | `loads` | Select available setups and resolve requested loads before issuing a visit. |
 | `plateau_review` | `plateau_review` | Review comparable accepted occurrences and return [ranked alternatives](plateaus.md). |
 | `program_library` | `program_library` | [Discover, instantiate and prepare first-party programs](program-library.md). |
 | `compose` | `session` | Apply accepted overlays to the original targets and prescribe against the new window's accounting and today's readiness. |
@@ -197,3 +198,37 @@ ties. Deferred work is advisory. Recalculate from actual completions on the
 next call. This search cannot optimize across several flexible slots or repair
 the rotation. The [ADR](../adr/ADR-0012-feedback-driven-volume.md) explains
 the distinction between the two planning paths.
+
+## Visit load planning
+
+Use [the request](../../fixtures/operations/adapt-plan-loads-v1.json) with
+the C or WASM executor, or pass its payload to initialized
+`engine.adaptVolume`. Zig callers can use
+`caudex.adaptive_workflow.load_plan.plan(arena, request)`. Keep the request
+and arena alive through consumption. This additive v1 operation takes one
+visit's proposed load and assistance metrics in set order. Apply the
+[decisions](../../fixtures/operations/adapt-plan-loads-result-v1.json) to a
+new prescription before starting tracking. Keep the decision alongside
+each target. A draft fingerprint identifies only the draft. Do not recompute
+older targets against today's inventory.
+
+Supply up to 128 available IDs, 64 unique grid IDs and 64 lanes with at
+most 1,024 targets in total. Each lane offers at most 32 ordered setups
+of up to 32 IDs. The first fully available setup wins. Use `[[]]` for
+no required gear. The first member with a grid supplies the load, including
+an empty grid for unrestricted equipment. A barbell includes plates.
+Dumbbells default to per hand, other equipment to total. Specify a different
+scope when required. Assistance uses numeric mass, so progress can mean
+less weight. Independent left and right grids return `UnsupportedGrid`.
+
+Use canonical nonnegative kg or lb amounts. Steps start at the minimum or
+zero. Without a minimum, a positive request needs at least one step.
+Nearest ties go up. The maximum excludes higher steps. Omit the step
+for a continuous range. Mixed units use exactly 0.45359237 kg per pound
+before rounding converted output to six decimals in the requested unit.
+Use `kilogram_millis` for configured kg lanes that store whole grams.
+Reasons distinguish an exact target, a binding minimum or ceiling, and
+other rounding. No setup returns `EquipmentUnavailable`, impossible grids
+return `InvalidInventory`, and arithmetic overflow fails the visit.
+No partial decisions are issued. For finite stock, pairs, ratios or
+plate counts use the existing adaptive compose `load_equipment` binding.

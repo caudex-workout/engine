@@ -1,6 +1,6 @@
 # Caudex architectural remediation plan
 
-1 January 2027 · Planning baseline `4499c78` · S1–S3, B1–B4 and P-A–P-C complete · P-D next
+1 January 2027 · Planning baseline `4499c78` · S1–S3, B1–B4 and P-A–P-D complete · V1 next
 
 This is the implementation reference for the three responsibility audits.
 Use the package dependencies and dispositions here when their recommendations
@@ -678,6 +678,40 @@ equipment tests. Cover finite machine steps, minimum, ceiling, ties, assistance,
 plate aliases, kg/lb, alternatives and unavailable gear. Check duration,
 explanation and tracked target agree. No mutation of an old prescription.
 
+**Implemented on parent `4a5513d` (2 January 2027).** P1 and the
+feasibility portions of Z7, Z12 and C8 are resolved. The existing adaptive
+`load_equipment` machine binding correctly selected 12 kg from 6, 9 and
+12 kg for a 30 kg request. It requires a finite step count and a single
+unit. Collection steps may have no upper bound, limits may be continuous,
+and a kg lane can use lb equipment. Enumerating an arbitrary finite stock
+would change those prescriptions.
+
+The additive [adaptive v1 visit operation](../contracts/adaptive-volume.md#visit-load-planning)
+therefore uses exact grid arithmetic in Zig. One ordered decision per
+requested metric carries scope, requested and effective amounts and reason
+with the selected setup. Guided and independent recommendations, authored
+visits and library rotations share the same finalization step. It preserves
+set counts, repetitions, rest and duration. The host retains the draft and
+applies decisions only to new targets. Fixed conflicts fail before tracking.
+Adjusted proposals retain source metadata and mark draft fingerprints
+unresolved for the new values. Full lineage remains V2. Inventory choice,
+progression increments, display and actuals stay independent.
+
+The shared fixture measured 295 input and 212 output bytes, one additional
+visit call, one normal sizing retry and 12,976,128 bytes peak WASM linear
+memory including the runtime in a fresh instance. Repeated sizing and a
+211-byte buffer returned the same required size. Tests exercise allocation
+failure, aliases, ties, scopes, mixed units and explicit refusal.
+
+**Verification.** `zig test src/inventory.zig`, `zig test src/load_plan.zig --test-filter visit --global-cache-dir .zig-cache/global`,
+`zig build test-exercise-catalog test-c-api wasm test-typescript test-npm-clean -j2`
+and `zig build check -j2` passed. The P-C Chromium command above passed
+all 76 tests. The library grid test also passed with explicit checks on
+stored decisions, duration and tracked loads.
+
+V1 is next. V2 requires V1, V3 follows V2 and V4 follows V3. L2 and L5
+now await Q1. Five packages remain through Q1 and nine on the later roadmap.
+
 ## Phase 4 — Make a visit replayable
 
 ### V1 · Read-only validation and correction · R1, R3, E5, Z11, C5
@@ -818,8 +852,8 @@ Package references give the implementation and verification criteria.
 | A2 · Evaluation view | Before V2 | Edited work must remain in history even when ineligible. |
 | A3 · Selected state | Before V3 | Matching exercise or array position cannot establish lane compatibility. |
 | A4 · History diagnosis and partition | B2 diagnosis implemented. Before V2–V3 for partition and review. | Valid reviewed evidence can advance twice. Invalid evidence needs a precise reason. |
-| P1 · Physical setup | Before P-D | Post-hoc rounding disconnects explanations from targets. |
-| P1 · New grid or standalone batch query | Study L5 | First demonstrate inventory gaps or editor demand beyond a visit result. |
+| P1 · Physical setup | P-D implemented | Post-hoc rounding disconnects explanations from targets. |
+| P1 · New grid or standalone batch query | P-D visit grid implemented. Study editor fit in L5. | Open steps and mixed units exceed finite machine bindings. |
 | P2 · Unsafe reference replacement | P-B implemented | Frozen recipe identity protects replay. |
 | P2 · Kit discovery and carry | Later L2 | List and example already cover basic discovery. Restart is a safe interim outcome. |
 | P3 · Missed visit | P-B implemented | A miss needs neither feasible work nor completion credit. |
@@ -857,12 +891,12 @@ Package references give the implementation and verification criteria.
 | Z4 · Preflight | B2 implemented | Direct and persistence-backed callers need the same actionable issues. |
 | Z5 · ABI policy | B3 implemented | Equivalent calculations warrant one typed authority. Keep route-specific metadata. |
 | Z6 · Presets and measurements | B3 vectors implemented. Keep builders. | Exact arithmetic belongs in Zig. Local constructors avoid per-field calls. |
-| Z7 · Exercise facts and selection | B3 parity implemented. Before P-D for feasibility. Keep optional catalog. | Selection can change after truncation. Inventory search legitimately has different semantics. |
+| Z7 · Exercise facts and selection | B3 parity implemented. P-D feasibility implemented. Keep optional catalog. | Selection can change after truncation. Inventory search legitimately has different semantics. |
 | Z8 · Start and evaluation | Before V2 | Serialized records cannot preserve slice identity. |
 | Z9 · Completion and retry | S2 implemented for quick logging. Before V4 for finish. Later L4 for edit planning. Keep handles. | Legal changes, durable writes and promise sequencing require different owners. |
 | Z10 · Acceptance and corrections | Before V3–V4. Study L7 for dependency discovery. | Checked bindings cannot establish database freshness or infer missing lineage. |
 | Z11 · Restore and import | S1 and P-B implemented. V1 pending | Document validity and destination conflicts need separate checks. Reject mandatory WASM inside database transactions. |
-| Z12 · Load and continuity | P-B implemented. P-D pending. Later L2 for compatible kit changes. | Stop unsafe mutations now while preserving existing planner distinctions. |
+| Z12 · Load and continuity | P-B and P-D implemented. Later L2 for compatible kit changes. | Stop unsafe mutations now while preserving existing planner distinctions. |
 | Z13 · Fixed work, timing, forecast | Study L5–L6. Keep forecast loop. Reject general PWA compiler. | No shared authoring contract or demonstrated crossing bottleneck supports broader APIs. |
 | Z14 · Adaptive interpretation | Before V2–V3 for projections. Keep Zig policy. | Existing recovery and fatigue decisions suffice. Reject independent verbs without a standalone use case. |
 | Z15 · Result interpretation | B2 narrowing implemented. Later L3 for analytics. | Failure handling is immediately actionable. Aggregates require stable evidence. |
@@ -882,7 +916,7 @@ Package references give the implementation and verification criteria.
 | C5 · Restore, history and recovery | B4 and P-B implemented. V1 and V4 pending | Tracking, reporting and programming have different scopes. Reject implicit publication on CLI finish. |
 | C6 · Registry, schemas and types | B1 implemented | A clean client needs an executable, offline-decodable contract. |
 | C7 · Errors and representation | B2 diagnostics and ranges implemented. Before V2 for conversion. | A generic recommendation error violates other result types. Shape checks cannot decide evidence validity. |
-| C8 · Existing decisions and entry points | B1 guidance, B2 diagnostics, B3 parity and B4 CLI entry implemented. Before P-D, V2–V3. Later L3–L4. Study L5. | Reach existing facts first. Keep aliases, bounded preview and compact ABI. Reject a symbol per method, mutable athlete runtime and chart framework. |
+| C8 · Existing decisions and entry points | B1 guidance, B2 diagnostics, B3 parity and B4 CLI entry implemented. P-D implemented. Before V2–V3. Later L3–L4. Study L5. | Reach existing facts first. Keep aliases, bounded preview and compact ABI. Reject a symbol per method, mutable athlete runtime and chart framework. |
 | C9 · Packaging guidance | B1 offline bundles and B4 guides implemented. Before Q1 | Broken instructions undermine otherwise usable staged artifacts. |
 | C9 · Wider distribution | Study L9 for mobile qualification. Reject new SDKs, MCP service and full programming CLI in this remediation. | Host Swift and Python probes and mobile compilation establish neither device support nor demand for maintained distributions. |
 

@@ -1,5 +1,5 @@
 import { CaudexRuntimeError, kg, seconds } from "@caudex-workout/engine";
-import { constrainSets, availableEquipment, configureMethod, equipmentId, equipmentReferences, equipmentSatisfied, loadIncrement } from "./equipment.js";
+import { planLoads, LoadPlanError, availableEquipment, configureMethod, equipmentId, equipmentReferences, equipmentSatisfied, loadIncrement } from "./equipment.js";
 import { exerciseById } from "./library.js";
 import { capturedExercise } from "./history-input.js";
 import { activity } from "./volume-coach.js";
@@ -92,6 +92,7 @@ export function exerciseTargets(ui, exerciseId, replacing) {
   try {
     return composeTargets(ui, exerciseId, replacing);
   } catch (error) {
+    if (error instanceof LoadPlanError) return manual(error.message);
     if (!(error instanceof CaudexRuntimeError)) throw error;
     return manual("The engine couldn’t calculate a suggestion for this exercise.");
   }
@@ -136,15 +137,15 @@ function composeTargets(ui, exerciseId, replacing) {
     });
     const outcome = result.successful ?? result.constrained;
     if (outcome) {
-      const { sets, programming } = outcome.recommendation.exercises[0];
-      const adjusted = constrainSets(athlete, item, sets);
+      const { prescription, adjusted, loadPlan } = planLoads(engine.adaptVolume, athlete, [item], outcome.recommendation);
+      const { sets, programming } = prescription.exercises[0];
       const source = workout ? "Based on your last working sets" : "Starter targets";
       const partial = item.knowledge?.loadingMode === "distance_duration" ? " Enter distance yourself."
         : item.knowledge?.loadingMode === "load_duration" ? " Enter load yourself." : "";
       const method = methodology.id === "caudex.double-progression" ? "double progression"
         : methodology.config.family === "timed" ? "timed work"
         : methodology.config.mode === "assisted" ? "assisted reps" : "repetition targets";
-      return { programming, sets: sets.map(set => ({ ...set, restDuration: set.restDuration ?? seconds(rest) })),
+      return { programming, loadPlan, sets: sets.map(set => ({ ...set, restDuration: set.restDuration ?? seconds(rest) })),
         reason: source + " · " + method + " · " + outcome.plan.estimatedDurationMinutes + " min estimated." +
           (adjusted ? " Load adjusted for available equipment." : "") + partial };
     }

@@ -1,5 +1,4 @@
-//! Exact, allocation-free equipment queries. All requested loads, limits and
-//! results use the exercise's effective mass unit and numeric direction.
+//! Finite inventories use a single mass unit. Grids may mix kg and lb.
 //! Less assistance therefore means progress, but still uses an at-most query.
 const std = @import("std");
 const p = @import("primitives.zig");
@@ -325,6 +324,137 @@ pub fn solve(inventory: Inventory, query: Query) Error!Result {
     return .{ .resolved = solution };
 }
 
+/// Supports continuous ranges and open-ended steps.
+pub const Grid = struct {
+    min: ?Mass = null,
+    max: ?Mass = null,
+    step: ?Mass = null,
+};
+
+fn gridFactor(unit: p.Unit) Error!u128 {
+    return switch (unit) {
+        .kg => 100_000_000,
+        .lb => 45_359_237,
+        else => error.IncompatibleUnit,
+    };
+}
+
+fn gridValue(mass: Mass, scale: u8) Error!u128 {
+    const factor = try gridFactor(mass.unit);
+    if (mass.value.mantissa < 0) return error.InvalidInventory;
+    const raw: u128 = @intCast(mass.value.mantissa);
+    return std.math.mul(u128, raw * factor, std.math.pow(u128, 10, scale - mass.value.scale));
+}
+
+/// Compare kg and lb without any rounding.
+pub fn gridOrder(a: Mass, b: Mass) Error!std.math.Order {
+    const scale = @max(a.value.scale, b.value.scale);
+    if (scale > p.Decimal.max_scale) return error.InvalidInventory;
+    return std.math.order(try gridValue(a, scale), try gridValue(b, scale));
+}
+
+/// Higher ties, including assistance. Round conversions to six places.
+pub fn projectGrid(grid: Grid, requested: Mass) Error!Mass {
+    return project(grid, requested, false);
+}
+
+/// Adaptive rotation lanes store whole grams. Round directly to that precision.
+pub fn projectGridMillis(grid: Grid, requested: Mass) Error!Mass {
+    if (requested.unit != .kg) return error.IncompatibleUnit;
+    return project(grid, requested, true);
+}
+
+fn project(grid: Grid, requested: Mass, grams: bool) Error!Mass {
+    if (requested.value.mantissa < 0 or requested.value.scale > p.Decimal.max_scale)
+        return error.InvalidQuery;
+    var scale = @max(@as(u8, 6), requested.value.scale);
+    for ([_]?Mass{ grid.min, grid.max, grid.step }) |field| {
+        if (field) |mass| scale = @max(scale, mass.value.scale);
+    }
+    if (scale > p.Decimal.max_scale) return error.InvalidInventory;
+    const target = try gridValue(requested, scale);
+    const low = if (grid.min) |min| try gridValue(min, scale) else 0;
+    const high = if (grid.max) |max| try gridValue(max, scale) else std.math.maxInt(u128);
+    if (low > high) return error.InvalidInventory;
+
+    var selected = std.math.clamp(target, low, high);
+    var converted = false;
+    if (grid.step) |step| {
+        const quantum = try gridValue(step, scale);
+        if (quantum == 0 or (grid.min == null and quantum > high)) return error.InvalidInventory;
+        const remainder = (selected - low) % quantum;
+        selected -= remainder;
+        // Without a minimum, positive requests require at least one step.
+        // An explicit minimum (even zero) is itself a valid selection.
+        const first = grid.min == null and selected == 0 and target > 0;
+        if (quantum <= high - selected and (first or remainder >= quantum - remainder))
+            selected += quantum;
+        converted = step.unit != requested.unit or (grid.min != null and grid.min.?.unit != requested.unit);
+    } else if (target < low) {
+        converted = grid.min.?.unit != requested.unit;
+    } else if (target > high) {
+        converted = grid.max.?.unit != requested.unit;
+    }
+    if (selected == target and !grams) return requested;
+    const output_scale: u8 = if (grams) 3 else if (converted) 6 else scale;
+    const divisor = try gridFactor(requested.unit) * std.math.pow(u128, 10, scale - output_scale);
+    const remainder = selected % divisor;
+    const rounded = selected / divisor + @as(u128, @intFromBool(remainder >= divisor - remainder));
+    if (rounded == 0 and selected != 0) return error.InexactRatio;
+    const multiplier = std.math.pow(u128, 10, p.Decimal.max_scale - output_scale);
+    return measurement(try std.math.mul(u128, rounded, multiplier), requested.unit);
+}
+
 test {
     _ = @import("inventory_test.zig");
+}
+
+test "load grid uses the same origin, ceiling and higher ties as a finite machine" {
+    const t = std.testing;
+    const step = gridMass(.lb, "2.5");
+    const min = gridMass(.lb, "10");
+    const grid = Grid{ .min = min, .max = gridMass(.lb, "18"), .step = step };
+    const machine = Inventory{ .semantics = .assistance, .equipment = .{ .machine = .{
+        .start = min,
+        .increment = step,
+        .steps = 3,
+    } } };
+    for ([_][]const u8{ "1", "10", "11.25", "16.25", "18", "99" }) |amount| {
+        const requested = gridMass(.lb, amount);
+        const result = try solve(machine, .{ .requested = requested });
+        try t.expectEqual(result.resolved.effective, try projectGrid(grid, requested));
+    }
+    try t.expectEqual(step, try projectGrid(.{ .step = step }, gridMass(.lb, "0.1")));
+    const zero = gridMass(.lb, "0");
+    try t.expectEqual(zero, try projectGrid(.{ .step = step }, zero));
+    try t.expectEqual(zero, try projectGrid(.{ .min = zero, .step = step }, gridMass(.lb, "0.1")));
+}
+
+test "grid converts only the selected load and compares mixed bounds exactly" {
+    const t = std.testing;
+    const kg = gridMass(.kg, "1");
+    const lb = gridMass(.lb, "1");
+    try t.expectEqual(gridMass(.lb, "2.204623"), try projectGrid(.{ .min = kg }, lb));
+    try t.expectEqual(gridMass(.kg, "0.453592"), try projectGrid(.{ .max = lb }, kg));
+    const grid = Grid{ .step = lb, .max = gridMass(.kg, "0.907184739999") };
+    try t.expectEqual(lb, try projectGrid(grid, gridMass(.lb, "3")));
+    try t.expectEqual(gridMass(.kg, "0.907185"), try projectGrid(.{ .step = lb }, gridMass(.kg, "0.680388555")));
+    try t.expectEqual(gridMass(.kg, "0.453592"), try projectGrid(.{ .step = lb }, gridMass(.kg, "0.680388554")));
+    try t.expectError(error.InvalidInventory, projectGrid(.{ .min = kg, .max = lb }, kg));
+    try t.expectError(error.InvalidInventory, projectGrid(.{ .step = kg, .max = lb }, kg));
+    try t.expectError(error.InvalidInventory, projectGrid(.{ .step = gridMass(.lb, "0") }, kg));
+    try t.expectError(error.IncompatibleUnit, projectGrid(.{ .min = gridMass(.g, "1") }, kg));
+    try t.expectError(error.InvalidQuery, projectGrid(.{}, gridMass(.kg, "-1")));
+}
+
+fn gridMass(unit: p.Unit, value: []const u8) Mass {
+    return .{ .unit = unit, .value = p.Decimal.parse(value) catch unreachable };
+}
+
+test "rotation lanes round once to whole grams" {
+    const t = std.testing;
+    const grid = Grid{ .min = gridMass(.lb, "1") };
+    try t.expectEqual(gridMass(.kg, "0.454"), try projectGridMillis(grid, gridMass(.kg, "0.1")));
+    try t.expectEqual(gridMass(.kg, "0.453"), try projectGridMillis(.{ .min = gridMass(.kg, "0.4534999") }, gridMass(.kg, "0.1")));
+    try t.expectError(error.IncompatibleUnit, projectGridMillis(grid, gridMass(.lb, "1")));
 }

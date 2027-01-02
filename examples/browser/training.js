@@ -66,8 +66,8 @@ function setChanges(membershipId, sets, training, open = []) {
   });
 }
 
-export function rememberProposal(training, membershipId, { reason, programming }) {
-  (training.independent ??= {})[membershipId] = { reason, programming };
+export function rememberProposal(training, membershipId, { reason, programming, loadPlan }) {
+  (training.independent ??= {})[membershipId] = { reason, programming, loadPlan };
 }
 
 // Keep stable set identities where possible. A partially performed membership
@@ -873,7 +873,7 @@ function finish(parent, ui) {
       athlete.entries.push({
         ...recorded, repeatedFrom: athlete.training.repeatedFrom,
         prescription: athlete.training.suggestion?.recommendation ?? recorded.rotation?.prescription,
-        metadata: athlete.training.suggestion?.metadata,
+        loadPlan: athlete.training.loadPlan, metadata: athlete.training.suggestion?.metadata,
         explanations: athlete.training.suggestion?.explanations,
         cycle: athlete.cycle, date: completion.completedAt, phase: "unplanned", manual: true,
       });

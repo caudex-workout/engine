@@ -43,6 +43,7 @@ type AdaptiveTags = {
   check_bounds: "bounds";
   plateau_rows: "plateau_rows";
   plateau_review: "plateau_review";
+  plan_loads: "loads";
 };
 type ResultWithTag<Tag extends string> = Tag extends string ? Extract<AdaptiveResult, Record<Tag, unknown>> : never;
 export type AdaptiveResponseFor<Op extends AdaptiveRequestOperation> = Omit<AdaptiveResponse, "result"> & {

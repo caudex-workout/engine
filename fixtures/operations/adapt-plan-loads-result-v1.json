@@ -1,0 +1,1 @@
+{"version":1,"result":{"loads":[{"setup":["plates"],"equipmentId":"barbell","decisions":[{"requested":{"amount":"12.5","unit":"lb"},"effective":{"amount":"15","unit":"lb"},"scope":"total","reason":"rounded"}]}]}}

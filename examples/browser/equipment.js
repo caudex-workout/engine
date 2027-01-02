@@ -31,22 +31,15 @@ export function availableEquipment(athlete) {
   return athlete.preview?.context?.equipmentIds ?? activeCollection(athlete).available;
 }
 
-function loadSource(athlete, item) {
-  const available = new Set(availableEquipment(athlete));
-  const configurations = item.knowledge?.equipmentConfigurations;
-  const setup = configurations?.length
-    ? configurations.find(group => group.every(id => available.has(equipmentId(id)))) ?? []
-    : equipmentReferences(item);
-  return setup.map(equipmentId).map(id => id === "plates" ? "barbell" : id)
-    .find(id => available.has(id) && loadable.includes(id));
-}
-
+// The host can opt into using its preferred setup's step for progression.
+// Physical feasibility is resolved separately for the whole visit.
 export function loadIncrement(athlete, item) {
-  return activeCollection(athlete).increments[loadSource(athlete, item)];
-}
-
-export function loadLimits(athlete, item) {
-  return activeCollection(athlete).limits?.[loadSource(athlete, item)] ?? {};
+  const available = availableEquipment(athlete);
+  const setups = loadSetups(item, available);
+  const setup = setups.length === 1 ? setups[0] : setups.find(group => group.every(id => available.includes(id)));
+  const source = setup?.map(id => id === "plates" ? "barbell" : id)
+    .find(id => available.includes(id) && loadable.includes(id));
+  return activeCollection(athlete).increments[source];
 }
 
 function converted(step, unit) {
@@ -55,41 +48,68 @@ function converted(step, unit) {
   return (unit === "kg" ? kg : lb)(Number(amount.toFixed(6)));
 }
 
-// The browser protocol has no load range field. Project only generated targets
-// onto the physical grid, preserving authored policies and accepted lane state.
-export function constrainLoad(athlete, item, value) {
-  const { min, max } = loadLimits(athlete, item);
-  const step = loadIncrement(athlete, item);
-  if (!min && !max && !step) return value;
-  const unit = step?.unit ?? min?.unit ?? max.unit;
-  const low = min ? Number(converted(min, unit).amount) : 0;
-  const high = max ? Number(converted(max, unit).amount) : Infinity;
-  const amount = Number(converted(value, unit).amount);
-  let result = Math.max(low, Math.min(high, amount));
-  if (step) {
-    const quantum = Number(step.amount);
-    const last = Math.floor((high - low) / quantum + 1e-9);
-    const count = Math.max(!min && amount > 0 ? 1 : 0,
-      Math.min(last, Math.round((result - low) / quantum)));
-    result = low + count * quantum;
+// Catalog configurations are ordered alternatives. Legacy one-of groups
+// contribute a single available member to the host's preferred setup.
+function loadSetups(item, available) {
+  const configurations = item.knowledge?.equipmentConfigurations;
+  if (configurations?.length) return configurations.map(group => group.map(equipmentId));
+  const rules = item.knowledge?.equipmentRequirements ?? [];
+  if (!rules.length) return [(item.equipmentIds ?? []).map(equipmentId)];
+  const groups = new Set();
+  const setup = [];
+  for (const rule of rules) {
+    if (rule.requirement === "optional") continue;
+    const id = equipmentId(rule.equipmentId);
+    if (rule.requirement === "one_of") {
+      if (groups.has(rule.alternativeGroup) || !available.includes(id)) continue;
+      groups.add(rule.alternativeGroup);
+    }
+    setup.push(id);
   }
-  const load = (unit === "kg" ? kg : lb)(Number(result.toFixed(6)));
-  return converted(load, value.unit);
+  if (rules.some(rule => rule.requirement === "one_of" && !groups.has(rule.alternativeGroup))) return [];
+  return [setup];
 }
 
-export function constrainSets(athlete, item, sets) {
-  let changed = false;
-  for (const set of sets) {
-    for (const metric of set.targetMetrics ?? []) {
-      if (metric.code !== "load" && metric.code !== "assistance") continue;
-      const load = constrainLoad(athlete, item, metric.value);
-      if (Number(load.amount) !== Number(metric.value.amount)) {
-        metric.value = load;
-        changed = true;
+export class LoadPlanError extends Error {}
+
+// Plan a whole visit before accepting any targets. The draft and the engine
+// response stay intact for replay, including when a fixed set conflicts.
+export function planLoads(adaptVolume, athlete, catalog, draft,
+    { available = availableEquipment(athlete), modes, rotation = false } = {}) {
+  const { increments, limits } = activeCollection(athlete);
+  const grids = loadable.map(id => ({ id, step: increments[id], ...limits?.[id] }));
+  const exercises = structuredClone(draft.exercises);
+  const metrics = exercises.map(lift => lift.sets.flatMap(set =>
+    (set.targetMetrics ?? []).filter(m => m.code === "load" || m.code === "assistance")));
+  const lanes = exercises.map(({ exerciseId }, i) => {
+    const item = catalog.find(item => item.id === exerciseId);
+    const scope = item.knowledge?.trackingDimensions?.find(d => d.metricCode === "load")?.scope;
+    return { setups: loadSetups(item, available), scope, kilogram_millis: rotation && modes?.[i] !== "fixed",
+      targets: metrics[i].map(({ code, value }) => ({ code, value })) };
+  });
+  const { result } = adaptVolume({ version: 1, operation: { plan_loads: { available, grids, lanes } } });
+  if (!result.loads) throw new LoadPlanError("Check available equipment and load increments. " + result.invalid);
+  let adjusted = false;
+  for (const [i, lane] of result.loads.entries()) {
+    for (const [index, decision] of lane.decisions.entries()) {
+      if (decision.reason === "exact") continue;
+      if (modes?.[i] === "fixed") {
+        throw new LoadPlanError("Fixed load for " + catalog[i].name + " conflicts with your equipment limits or increments. Switch equipment or update the program.");
       }
+      metrics[i][index].value = decision.effective;
+      adjusted = true;
     }
   }
-  return changed;
+  return { prescription: { ...draft, exercises }, adjusted, loadPlan: { lanes: result.loads } };
+}
+
+export function planProgramLoads(adaptVolume, athlete, catalog, result, available) {
+  const { prescription, adjusted, loadPlan } = planLoads(adaptVolume, athlete, catalog, result.recommendation, { available });
+  if (!adjusted) return { proposed: result, adjusted, loadPlan };
+  // The original fingerprints identify the unadjusted recommendation only.
+  loadPlan.sourceMetadata = result.metadata;
+  const metadata = { ...result.metadata, inputFingerprint: "unresolved", resultFingerprint: "unresolved" };
+  return { proposed: { ...result, recommendation: prescription, metadata }, adjusted, loadPlan };
 }
 
 export function inventoryFields(parent, { add, field, row }, athlete, collection) {
@@ -204,13 +224,14 @@ export function progression(panel, item, ui, athlete, engine, methods) {
       add(resultPanel, "p", "This session does not fit double progression. Check equipment and use consistent working loads with reps.");
       return;
     }
-    const { sets } = result.recommendation.exercises[0];
-    if (constrainSets(athlete, item, sets)) add(resultPanel, "p", "Adjusted to your available loads.");
+    const { proposed, adjusted, loadPlan } = planProgramLoads(engine.adaptVolume, athlete, [item], result);
+    const { sets } = proposed.recommendation.exercises[0];
+    if (adjusted) add(resultPanel, "p", "Adjusted to your available loads.");
     add(resultPanel, "strong", "Next target · " + sets.length + " sets · " + metrics(sets[0].targetMetrics));
     add(resultPanel, "p", "Double progression · based on the last workout. This does not change your scheduled program.");
     explanations(resultPanel, result, { ...ui, names: { [id]: name } });
     if (!athlete.workoutId && !athlete.pending && !athlete.preview) {
-      button(resultPanel, "Start with suggested sets", () => startSuggested(item, result));
+      button(resultPanel, "Start with suggested sets", () => startSuggested(item, proposed, loadPlan));
     }
   }, "secondary");
 }
