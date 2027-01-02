@@ -12,6 +12,17 @@ import type {
   AdaptiveCanonicalProgramDefinitionValidationRequest,
   AdaptiveCanonicalProgramDefinitionValidationResult,
   AdaptiveCanonicalProgramInstantiationRequest,
+  AdaptiveCanonicalProgramInstantiationResult,
+  AdaptiveCanonicalProgramSnapshotRequest,
+  AdaptiveCanonicalProgramSnapshotResult,
+  AdaptiveCanonicalProgramResolutionRequest,
+  AdaptiveCanonicalPlannedSessionIntentDocument,
+  AdaptiveCanonicalProgramAdvancementRequest,
+  AdaptiveCanonicalProgramStateProposalDocument,
+  AdaptiveCanonicalProgramAcceptanceRequest,
+  AdaptiveCanonicalProgramPlanningState,
+  AdaptiveProgramsVisitRequest,
+  AdaptiveProgramsVisitResponse,
   AdaptiveProgramsCompilerPrepare,
   AdaptiveProgramsCompilerPrepared,
   AdaptiveProgramsCompilerSaved,
@@ -303,6 +314,8 @@ export {
 export {
   ProgramDefinitionError,
   acceptProgramAdvancement,
+  acceptCheckedProgramAdvancement,
+  validateProgramSnapshot,
   defineProgram,
   instantiateProgram,
   programs,
@@ -1531,6 +1544,12 @@ export interface RuntimeFacade {
   validateProgramDefinition(request: AdaptiveCanonicalProgramDefinitionValidationRequest): AdaptiveCanonicalProgramDefinitionValidationResult;
   /** Instantiate a caudex.declarative program, returning its pinned document and initial cursor. */
   instantiateProgram(request: AdaptiveCanonicalProgramInstantiationRequest): AdaptiveProgramsCompilerSaved;
+  instantiateClassicProgram(request: AdaptiveCanonicalProgramInstantiationRequest): AdaptiveCanonicalProgramInstantiationResult;
+  validateProgramSnapshot(request: AdaptiveCanonicalProgramSnapshotRequest): AdaptiveCanonicalProgramSnapshotResult;
+  resolvePlannedSession(request: AdaptiveCanonicalProgramResolutionRequest): AdaptiveCanonicalPlannedSessionIntentDocument;
+  proposeProgramAdvancement(request: AdaptiveCanonicalProgramAdvancementRequest): AdaptiveCanonicalProgramStateProposalDocument;
+  acceptProgramAdvancement(request: AdaptiveCanonicalProgramAcceptanceRequest): AdaptiveCanonicalProgramPlanningState;
+  programVisit(request: AdaptiveProgramsVisitRequest): AdaptiveProgramsVisitResponse;
   prepareProgram(request: AdaptiveProgramsCompilerPrepare): AdaptiveProgramsCompilerPrepared;
   adaptVolume<Op extends AdaptiveRequestOperation>(request: Omit<AdaptiveRequest, "operation"> & { operation: Op }): AdaptiveResponseFor<Op>;
   reviewPlateaus(request: AdaptiveProgramsPlateausRequest): AdaptivePlateauReview;
@@ -1581,6 +1600,12 @@ export interface Caudex {
   validateProgramDefinition(request: AdaptiveCanonicalProgramDefinitionValidationRequest): AdaptiveCanonicalProgramDefinitionValidationResult;
   /** Instantiate a caudex.declarative program, returning its pinned document and initial cursor. */
   instantiateProgram(request: AdaptiveCanonicalProgramInstantiationRequest): AdaptiveProgramsCompilerSaved;
+  instantiateClassicProgram(request: AdaptiveCanonicalProgramInstantiationRequest): AdaptiveCanonicalProgramInstantiationResult;
+  validateProgramSnapshot(request: AdaptiveCanonicalProgramSnapshotRequest): AdaptiveCanonicalProgramSnapshotResult;
+  resolvePlannedSession(request: AdaptiveCanonicalProgramResolutionRequest): AdaptiveCanonicalPlannedSessionIntentDocument;
+  proposeProgramAdvancement(request: AdaptiveCanonicalProgramAdvancementRequest): AdaptiveCanonicalProgramStateProposalDocument;
+  acceptProgramAdvancement(request: AdaptiveCanonicalProgramAcceptanceRequest): AdaptiveCanonicalProgramPlanningState;
+  programVisit(request: AdaptiveProgramsVisitRequest): AdaptiveProgramsVisitResponse;
   prepareProgram(request: AdaptiveProgramsCompilerPrepare): AdaptiveProgramsCompilerPrepared;
   adaptVolume<Op extends AdaptiveRequestOperation>(request: Omit<AdaptiveRequest, "operation"> & { operation: Op }): AdaptiveResponseFor<Op>;
   reviewPlateaus(request: AdaptiveProgramsPlateausRequest): AdaptivePlateauReview;
@@ -1650,7 +1675,7 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
   const volatileActiveWorkouts = new Map<string, ActiveWorkoutRecord>();
   const execute = <Request, Result>(
     request: Request,
-    operation: "recommend" | "evaluate" | "recommendProgram" | "evaluateProgram" | "composeSession" | "rankExercises" | "findSubstitutes" | "validateProgramDefinition" | "instantiateProgram" | "prepareProgram" | "resolvePlannedSession" | "proposeProgramAdvancement" | "applyTrackingCommand" | "applyTrackingBatch" | "instantiateRecommendation" | "instantiateTemplate" | "completeForEvaluation" | "calculateVolume" | "estimateVolume" | "adaptVolume" | "reviewPreferences" | "listMethodologies" | "describeMethodology" | "validateMethodologyConfig" | "validateMethodologyState" | "listCapabilities" | "exportPortable" | "validatePortableImport",
+    operation: "recommend" | "evaluate" | "recommendProgram" | "evaluateProgram" | "composeSession" | "rankExercises" | "findSubstitutes" | "validateProgramDefinition" | "instantiateProgram" | "prepareProgram" | "validateProgramSnapshot" | "acceptProgramAdvancement" | "programVisit" | "resolvePlannedSession" | "proposeProgramAdvancement" | "applyTrackingCommand" | "applyTrackingBatch" | "instantiateRecommendation" | "instantiateTemplate" | "completeForEvaluation" | "calculateVolume" | "estimateVolume" | "adaptVolume" | "reviewPreferences" | "listMethodologies" | "describeMethodology" | "validateMethodologyConfig" | "validateMethodologyState" | "listCapabilities" | "exportPortable" | "validatePortableImport",
   ): Result => {
     if (disposed) {
       throw new CaudexRuntimeError("The Caudex runtime has been disposed.");
@@ -1795,6 +1820,17 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
       }
       return execute(request, "instantiateProgram");
     },
+    instantiateClassicProgram(request) {
+      if (request.definition?.strategy?.id !== "caudex.fixed-session") {
+        throw new CaudexRuntimeError("Expected a caudex.fixed-session program definition.", STATUS_INVALID_REQUEST);
+      }
+      return execute(request, "instantiateProgram");
+    },
+    validateProgramSnapshot: (request) => execute(request, "validateProgramSnapshot"),
+    resolvePlannedSession: (request) => execute(request, "resolvePlannedSession"),
+    proposeProgramAdvancement: (request) => execute(request, "proposeProgramAdvancement"),
+    acceptProgramAdvancement: (request) => execute(request, "acceptProgramAdvancement"),
+    programVisit: (request) => execute(request, "programVisit"),
     prepareProgram: (request) => execute(request, "prepareProgram"),
     adaptVolume: <Op extends AdaptiveRequestOperation>(request: Omit<AdaptiveRequest, "operation"> & { operation: Op }) =>
       execute<AdaptiveRequest, AdaptiveResponseFor<Op>>(request, "adaptVolume"),
@@ -1915,6 +1951,12 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
     },
     validateProgramDefinition: runtimeFacade.validateProgramDefinition,
     instantiateProgram: runtimeFacade.instantiateProgram,
+    instantiateClassicProgram: runtimeFacade.instantiateClassicProgram,
+    validateProgramSnapshot: runtimeFacade.validateProgramSnapshot,
+    resolvePlannedSession: runtimeFacade.resolvePlannedSession,
+    proposeProgramAdvancement: runtimeFacade.proposeProgramAdvancement,
+    acceptProgramAdvancement: runtimeFacade.acceptProgramAdvancement,
+    programVisit: runtimeFacade.programVisit,
     prepareProgram: runtimeFacade.prepareProgram,
     adaptVolume: runtimeFacade.adaptVolume,
     reviewPlateaus: runtimeFacade.reviewPlateaus,

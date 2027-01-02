@@ -17,12 +17,34 @@ export function activeProgram(athlete) {
   return { kind: definition ? "authored" : "library", id, definition, ...programRun(athlete, id) };
 }
 
-// Visits are immutable snapshots of the supplied cursor and proposed successor.
-// Derive the current position from the decision so restore and replay agree.
+export function visitReceipt({ outcome, ...proposal }) {
+  if (!outcome.advance) throw new Error("No advancement proposed for this visit.");
+  return { next: outcome.advance, proposal };
+}
+
+export function positionAfter(rotation) {
+  return rotation?.decision === "advance" ? rotation.next : rotation?.before;
+}
+
 export function programRun(athlete, id) {
   const prior = athlete.entries.findLast(entry => entry.rotation?.selection.id === id)?.rotation;
-  const state = prior?.decision === "advance" ? prior.next : prior?.before;
-  return { prior, state };
+  return { prior, state: positionAfter(prior) };
+}
+
+// Restore checks each link once. Older journals allowed a kit change inside
+// one instance. Keep the receipt, but never create another such transition.
+export function checkVisitOrder(previous, rotation) {
+  const state = positionAfter(previous);
+  const before = rotation.before;
+  if (!state || state.instance_id.bytes !== before.instance_id.bytes) {
+    if (before.revision !== 0) throw new Error("Missing program visit.");
+    return;
+  }
+  const legacyChange = !rotation.proposal && previous.selection.equipment !== rotation.selection.equipment;
+  if (!previous.decision || state.revision !== before.revision ||
+      (!legacyChange && state.definition.fingerprint !== before.definition.fingerprint)) {
+    throw new Error("Stale or incompatible program visit.");
+  }
 }
 
 export function canSwitch(athlete) {

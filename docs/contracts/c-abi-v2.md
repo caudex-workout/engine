@@ -73,6 +73,15 @@ a normalized document and instantiation returns its pinned snapshot.
 `prepareProgram` resolves that snapshot to an adaptive composition request
 and a proposed completion transition.
 
+The additive v1 [executor routes](operation-index.md) keep ABI v2 and the
+existing sizing and ownership rules. For classic runs, validate the stored
+definition, instance and state with `validateProgramSnapshot`. Pass the
+current advancement request and pending proposal to `acceptProgramAdvancement`.
+For declarative and recipe runs use `programVisit` with `validate`, `propose`
+or `accept`. A skip needs its own proposal. Commit the returned state only
+against the revision used for acceptance. A malformed or mismatched snapshot
+fails with an invalid request. No call writes host state.
+
 `reviewPreferences` takes a [scoped history payload](preferences.md) and returns
 evidence and optional proposal and rejection records. Selection and substitution
 accept host-approved records in `context.preferenceReview`.

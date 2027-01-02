@@ -795,6 +795,24 @@ pub const ProgramLocalDate = struct {
     weekday: ProgramWeekday,
 };
 
+pub const ProgramSnapshotRequest = struct {
+    schemaVersion: u32 = 1,
+    definition: ProgramDefinitionDocument,
+    instance: ProgramInstanceDocument,
+    state: ProgramPlanningState,
+};
+
+pub const ProgramSnapshotResult = struct {
+    schemaVersion: u32 = 1,
+    valid: bool,
+};
+
+pub const ProgramAcceptanceRequest = struct {
+    schemaVersion: u32 = 1,
+    advancement: ProgramAdvancementRequest,
+    proposal: ProgramStateProposalDocument,
+};
+
 pub const ProgramResolutionRequest = struct {
     schemaVersion: u32 = 1,
     definition: ProgramDefinitionDocument,

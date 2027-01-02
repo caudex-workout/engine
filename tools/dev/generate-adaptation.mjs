@@ -92,6 +92,14 @@ for (const root of [
   "programs.compiler.Saved",
   "programs.compiler.Prepare",
   "programs.compiler.Prepared",
+  "canonical.ProgramInstantiationResult",
+  "canonical.ProgramSnapshotRequest",
+  "canonical.ProgramSnapshotResult",
+  "canonical.ProgramResolutionRequest",
+  "canonical.ProgramAdvancementRequest",
+  "canonical.ProgramAcceptanceRequest",
+  "programs.visit.Request",
+  "programs.visit.Response",
 ]) describe(root);
 // Narrow structural bounds where the domain contract is stricter than the
 // general wire collection limit. Output-only contribution rows use their own limit.
@@ -144,6 +152,7 @@ for (const [name, fields] of Object.entries({
   AdaptiveProgramsCompilerPrepare: { durations: 64 },
   AdaptiveProgramsLibraryInstantiate: { available_equipment_ids: 64 },
   AdaptiveProgramsLibraryPrepare: { observations: 512 },
+  AdaptiveProgramsVisitRequest: { observations: 512, lanes: 16 },
   AdaptiveProgramsLibrarySnapshot: { equipment_ids: 64, focus: 7 },
   AdaptiveProgramsDefinitionProgramDefinition: { blocks: 1 },
   AdaptiveProgramsDefinitionProgramBlockDefinition: { roles: 7 },
@@ -198,7 +207,13 @@ observation.exercise_id.anyOf[0] = observation.id;
 for (const name of [
   "AdaptiveCanonicalProgramDefinitionDocument", "AdaptiveCanonicalProgramDefinitionValidationRequest",
   "AdaptiveCanonicalProgramDefinitionValidationResult", "AdaptiveCanonicalProgramInstantiationRequest",
-  "AdaptiveProgramsCompilerPrepare",
+  "AdaptiveProgramsCompilerPrepare", "AdaptiveProgramsVisitRequest",
+  "AdaptiveCanonicalProgramInstantiationResult", "AdaptiveCanonicalProgramSnapshotRequest",
+  "AdaptiveCanonicalProgramSnapshotResult", "AdaptiveCanonicalProgramResolutionRequest",
+  "AdaptiveCanonicalProgramAdvancementRequest", "AdaptiveCanonicalProgramAcceptanceRequest",
+  "AdaptiveCanonicalProgramInstanceDocument", "AdaptiveCanonicalProgramPlanningState",
+  "AdaptiveCanonicalProgramOccurrenceRecord", "AdaptiveCanonicalProgramStateProposalDocument",
+  "AdaptiveCanonicalPlannedSessionIntentDocument",
 ]) defs[name].properties.schemaVersion = { const: 1 };
 const budget = defs.AdaptiveCanonicalProgramAdaptiveBudget.properties;
 for (const field of [budget.minimumSets, budget.maximumSets]) Object.assign(field, { minimum: 1, maximum: 64 });
@@ -222,13 +237,20 @@ for (const name of [
 for (const [name, field] of [
   ["AdaptiveCanonicalProgramDefinitionDocument", "blocks"],
   ["AdaptiveCanonicalProgramBlockDefinition", "sessionRoles"],
-  ["AdaptiveCanonicalProgramSessionRoleDefinition", "items"],
   ["AdaptiveCanonicalProgramNamedPool", "exerciseIds"],
   ["AdaptiveProgramsDefinitionProgramDefinition", "blocks"],
   ["AdaptiveProgramsDefinitionProgramBlockDefinition", "roles"],
   ["AdaptiveProgramsDefinitionRole", "items"],
   ["AdaptiveProgramsMesocyclePolicy", "steps"],
 ]) defs[name].properties[field].minItems = 1;
+// Classic schedules may intentionally have empty roles. Authored sessions
+// still require at least one item, including when nested in a saved run.
+Object.assign(defs.AdaptiveCanonicalProgramDefinitionDocument, {
+  if: { properties: { strategy: { properties: { id: { const: "caudex.fixed-session" } } } } },
+  else: { properties: { blocks: { items: { properties: {
+    sessionRoles: { items: { properties: { items: { minItems: 1 } } } },
+  } } } } },
+});
 for (const { properties } of [defs.AdaptiveCapabilityRequest, defs.AdaptiveCapabilityEstimate]) {
   Object.assign(properties.target_reps, { minimum: 1, maximum: 12 });
   properties.target_rir.maximum = 4;

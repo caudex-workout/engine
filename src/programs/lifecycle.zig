@@ -103,6 +103,52 @@ pub fn initialState(instance: ProgramInstance) ProgramState {
     };
 }
 
+/// Compiler and library v1 snapshots permit only consumed-turn revisions and
+/// acyclic finite blocks or manual rotations. Follow edges, never replay turns.
+pub fn validateRun(program: definition.ProgramDefinition, instance: ProgramInstance, state: ProgramState) ResolveError!void {
+    if (instance.schema_version != schema_version or state.schema_version != schema_version or
+        !definition.referencesEqual(instance.definition, definition.reference(program)) or
+        !definition.referencesEqual(state.definition, instance.definition) or
+        !state.instance_id.eql(instance.id)) return error.StateMismatch;
+    if (state.block_index >= program.blocks.len or state.deload_decision != null or
+        state.revision != state.completed_occurrences or
+        (instance.lifecycle == .created and state.revision != 0) or
+        (instance.lifecycle == .completed and !state.complete)) return error.InvalidCursor;
+
+    var prior: u64 = 0;
+    var index: usize = 0;
+    for (0..@min(program.blocks.len, definition.max_blocks)) |_| {
+        if (index >= program.blocks.len) return error.InvalidCursor;
+        const block = program.blocks[index];
+        const length = definition.scheduleLength(block.schedule);
+        if (length == 0 or length > definition.max_schedule_entries) return error.InvalidDefinition;
+        const limit: ?u64 = switch (block.length) {
+            .completed_microcycles => |n| @as(u64, n) * length,
+            .manual => null,
+            else => return error.InvalidDefinition,
+        };
+        const next = if (block.next_block_id) |id|
+            definition.findBlockIndex(program, id) orelse return error.InvalidDefinition
+        else
+            index + 1;
+        if (index == state.block_index) {
+            const cursor = @as(u64, state.microcycle_index) * length + state.session_cursor;
+            if (state.session_cursor >= length or cursor != state.block_completed_occurrences or
+                prior + cursor != state.completed_occurrences) return error.InvalidCursor;
+            if (state.complete) {
+                if (next != program.blocks.len or limit == null or cursor != limit.?) return error.InvalidCursor;
+            } else {
+                if (limit != null and cursor >= limit.?) return error.InvalidCursor;
+                _ = try phaseAt(block, state);
+            }
+            return;
+        }
+        prior += limit orelse return error.InvalidCursor;
+        index = next;
+    }
+    return error.InvalidCursor;
+}
+
 fn phaseAt(block: definition.Block, state: ProgramState) ResolveError!?mesocycle.Resolution {
     const policy = block.mesocycle orelse {
         if (state.deload_decision != null) return error.InvalidCursor;
@@ -479,7 +525,9 @@ pub fn proposeAdvancement(
     };
 }
 
-/// Accepts only the exact advancement proposed for the current revision.
+/// Apply a trusted local proposal after checking its revision and identity.
+/// For persisted authored and recipe proposals use programs.visit.execute
+/// with the current source to verify the occurrence and entire successor.
 /// Hosts remain responsible for persisting the returned snapshot.
 pub fn acceptAdvancement(
     current: ProgramState,

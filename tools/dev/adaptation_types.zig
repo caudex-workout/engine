@@ -14,6 +14,14 @@ pub fn main() void {
     emit(compiler.Saved);
     emit(compiler.Prepare);
     emit(compiler.Prepared);
+    emit(caudex.canonical.ProgramInstantiationResult);
+    emit(caudex.canonical.ProgramSnapshotRequest);
+    emit(caudex.canonical.ProgramSnapshotResult);
+    emit(caudex.canonical.ProgramResolutionRequest);
+    emit(caudex.canonical.ProgramAdvancementRequest);
+    emit(caudex.canonical.ProgramAcceptanceRequest);
+    emit(caudex.programs.visit.Request);
+    emit(caudex.programs.visit.Response);
 }
 
 fn emit(comptime T: type) void {

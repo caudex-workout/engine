@@ -1,6 +1,6 @@
 import { mountLab } from "./lab.js";
 import {
-  acceptProgramAdvancement,
+  acceptCheckedProgramAdvancement,
   createCaudex,
   instantiateProgram,
   methodologies,
@@ -411,7 +411,7 @@ function advanceProgramDemo() {
     intent,
     status: "completed",
   });
-  planning.state = acceptProgramAdvancement(planning.state, proposal);
+  planning.state = acceptCheckedProgramAdvancement({ ...planning, intent, status: "completed", proposal });
   renderProgramDemo("Host explicitly accepted one completed occurrence.", proposal);
 }
 

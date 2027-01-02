@@ -203,11 +203,17 @@ pub fn definitionRef(definition: ProgramDefinition) DefinitionRef {
 }
 
 pub fn validDate(date: []const u8) bool {
-    if (date.len != 10 or std.mem.startsWith(u8, date, "0000")) return false;
+    return calendarWeekday(date) != null;
+}
+
+fn calendarWeekday(date: []const u8) ?Weekday {
+    if (date.len != 10 or std.mem.startsWith(u8, date, "0000")) return null;
     var midnight = "0000-00-00T00:00:00Z".*;
     @memcpy(midnight[0..10], date);
-    _ = primitives.Timestamp.parse(&midnight) catch return false;
-    return true;
+    const instant = primitives.Timestamp.parse(&midnight) catch return null;
+    // The Unix epoch was a Thursday. Weekday starts with Monday at zero.
+    const days = @divExact(instant.unixSeconds(), 86_400);
+    return @enumFromInt(@mod(days + @intFromEnum(Weekday.thursday), 7));
 }
 
 pub fn initialState(instance: ProgramInstance) ProgramState {
@@ -255,10 +261,106 @@ pub fn validateDefinition(definition: ProgramDefinition, storage: []Issue) error
             }
         }
         try validateSchedule(block, storage, &count);
+        if (blockTurnLimit(block) == 0 and scheduleLength(block.schedule) != 0)
+            try issue(storage, &count, "program.block.length_invalid", "/definition/blocks/length", "A finite block must allow at least one turn.");
         if (block.next_block_id) |next| if (findBlock(definition, next) == null)
             try issue(storage, &count, "program.transition.target_unknown", "/definition/blocks/nextBlockId", "The next block reference is unknown.");
     }
     return storage[0..count];
+}
+
+/// Validate a persisted run without resolving a role or consulting the catalog.
+/// The classic wire shape omits the per-block count and reports only completions.
+/// Call restoreCursor for that projection before comparing a typed state.
+pub fn validateSnapshot(
+    definition: ProgramDefinition,
+    instance: ProgramInstance,
+    state: ProgramState,
+) ResolveError!void {
+    const expected = try restoreCursor(definition, instance, state.revision);
+    if (!sameState(expected, state)) return error.StateMismatch;
+}
+
+/// Recover consumed turns from a revision in bounded time, including definitions
+/// with cyclic successor edges. No work is proportional to the revision.
+pub fn restoreCursor(
+    definition: ProgramDefinition,
+    instance: ProgramInstance,
+    revision: u64,
+) ResolveError!ProgramState {
+    var storage: [64]Issue = undefined;
+    if ((try validateDefinition(definition, &storage)).len != 0) return error.InvalidDefinition;
+    if (instance.schema_version != schema_version or
+        !referenceEqual(instance.definition, definitionRef(definition))) return error.StateMismatch;
+    _ = primitives.Id.parse(instance.id) catch return error.StateMismatch;
+    _ = primitives.Id.parse(instance.athlete_id) catch return error.StateMismatch;
+    if (instance.started_on) |date| if (!validDate(date)) return error.StateMismatch;
+
+    var state = initialState(instance);
+    state.revision = revision;
+    state.completed_occurrences = revision;
+    var remaining = revision;
+    var seen = [_]?u64{null} ** max_blocks;
+    for (0..2 * max_blocks) |_| {
+        const block = definition.blocks[state.block_index];
+        const length: u64 = scheduleLength(block.schedule);
+        const limit = blockTurnLimit(block);
+        if (seen[state.block_index]) |prior| {
+            // A repeated block has a strictly positive cycle length. Skip all
+            // whole cycles once, then visit at most one cycle's worth of blocks.
+            remaining %= prior - remaining;
+            seen = @splat(null);
+        }
+        seen[state.block_index] = remaining;
+        if (limit) |turns| {
+            if (turns == 0) return error.InvalidDefinition;
+            if (remaining >= turns) {
+                if (turns > std.math.maxInt(u32)) return error.InvalidCursor;
+                if (try successor(definition, state.block_index)) |index| {
+                    remaining -= turns;
+                    state.block_index = index;
+                    continue;
+                }
+                if (remaining != turns) return error.InvalidCursor;
+                state.complete = true;
+            }
+        }
+        state.block_completed_occurrences = std.math.cast(u32, remaining) orelse
+            return error.InvalidCursor;
+        state.microcycle_index = @intCast(remaining / length);
+        state.session_cursor = @intCast(remaining % length);
+        return state;
+    }
+    return error.InvalidCursor;
+}
+
+fn sameState(a: ProgramState, b: ProgramState) bool {
+    return a.schema_version == b.schema_version and
+        referenceEqual(a.definition, b.definition) and std.mem.eql(u8, a.instance_id, b.instance_id) and
+        a.revision == b.revision and a.block_index == b.block_index and
+        a.microcycle_index == b.microcycle_index and a.session_cursor == b.session_cursor and
+        a.completed_occurrences == b.completed_occurrences and
+        a.block_completed_occurrences == b.block_completed_occurrences and a.complete == b.complete;
+}
+
+/// Check the exact pending proposal against the host's current snapshot.
+pub fn acceptAdvancement(
+    definition: ProgramDefinition,
+    instance: ProgramInstance,
+    state: ProgramState,
+    planned: PlannedSessionIntent,
+    completion: Completion,
+    pending: ProgramStateProposal,
+) ResolveError!ProgramState {
+    try validateSnapshot(definition, instance, state);
+    if (instance.lifecycle != .active) return error.InvalidCursor;
+    const expected = try proposeAdvancement(definition, state, planned, completion);
+    if (expected.outcome != .advance or pending.outcome != .advance or
+        expected.expected_revision != pending.expected_revision or
+        !std.mem.eql(u8, expected.occurrence_id, pending.occurrence_id) or
+        !std.mem.eql(u8, expected.explanation_code, pending.explanation_code) or
+        !sameState(expected.outcome.advance, pending.outcome.advance)) return error.StateMismatch;
+    return expected.outcome.advance;
 }
 
 pub fn resolvePlannedSession(
@@ -344,6 +446,7 @@ pub fn proposeAdvancement(
         !std.mem.eql(u8, planned.occurrence.role_id, expected_role_id) or
         planned.occurrence.microcycle_index != state.microcycle_index or
         planned.occurrence.sequence_index != state.session_cursor) return error.StateMismatch;
+    if (!validScheduleEvidence(active_block.schedule, planned.occurrence)) return error.StateMismatch;
     var expected_occurrence_storage: [1024]u8 = undefined;
     const expected_occurrence_id = std.fmt.bufPrint(&expected_occurrence_storage, "{s}:{s}:{d}:{d}:{s}:{s}", .{
         state.instance_id,
@@ -370,21 +473,16 @@ pub fn proposeAdvancement(
         next.session_cursor = 0;
         next.microcycle_index = std.math.add(u32, next.microcycle_index, 1) catch return error.InvalidCursor;
     }
-    if (blockComplete(block, next, state)) {
-        if (block.next_block_id) |next_id| {
-            next.block_index = @intCast(findBlockIndex(definition, next_id) orelse return error.InvalidDefinition);
-            next.microcycle_index = 0;
-            next.session_cursor = 0;
-            next.block_completed_occurrences = 0;
-        } else if (@as(usize, state.block_index) + 1 < definition.blocks.len) {
-            next.block_index += 1;
+    if (blockTurnLimit(block)) |limit| if (next.block_completed_occurrences >= limit) {
+        if (try successor(definition, state.block_index)) |index| {
+            next.block_index = index;
             next.microcycle_index = 0;
             next.session_cursor = 0;
             next.block_completed_occurrences = 0;
         } else {
             next.complete = true;
         }
-    }
+    };
     return .{ .expected_revision = state.revision, .occurrence_id = planned.occurrence.id, .outcome = .{ .advance = next }, .explanation_code = if (completion == .skipped) "program.transition.explicit_skip" else "program.transition.session_completed" };
 }
 
@@ -489,7 +587,8 @@ fn chooseRole(block: Block, state: ProgramState, local_date: ?LocalDate) Resolve
             const date = local_date orelse return error.NoScheduledSession;
             if (state.session_cursor >= value.entries.len) return error.InvalidCursor;
             const entry = value.entries[state.session_cursor];
-            if (entry.weekday != date.weekday) return error.NoScheduledSession;
+            if (entry.weekday != date.weekday or calendarWeekday(date.iso_date) != date.weekday)
+                return error.NoScheduledSession;
             break :blk .{ .role_id = entry.role_id, .scheduled_date = date.iso_date, .status = .due, .provenance = .weekday_match };
         },
         .explicit_dates => |value| blk: {
@@ -507,6 +606,29 @@ fn chooseRole(block: Block, state: ProgramState, local_date: ?LocalDate) Resolve
                 },
                 .provenance = .explicit_date,
             };
+        },
+    };
+}
+
+// The host supplies the observation date when resolving, but the v1 intent
+// retains only the scheduled date. Check exactly what remains verifiable.
+fn validScheduleEvidence(schedule: Schedule, occurrence: Occurrence) bool {
+    const weekday = if (occurrence.scheduled_date) |date|
+        calendarWeekday(date) orelse return false
+    else
+        null;
+    return switch (schedule) {
+        .rotation, .frequency_targeted => weekday == null and occurrence.status == .upcoming,
+        .hybrid => occurrence.status == .upcoming,
+        .fixed_weekdays => |value| occurrence.status == .due and
+            value.entries[occurrence.sequence_index].weekday == weekday,
+        .explicit_dates => |value| switch (occurrence.status) {
+            .upcoming, .due, .overdue => std.mem.eql(
+                u8,
+                value.entries[occurrence.sequence_index].local_date,
+                occurrence.scheduled_date orelse return false,
+            ),
+            else => false,
         },
     };
 }
@@ -542,6 +664,7 @@ fn validateSchedule(block: Block, storage: []Issue, count: *usize) error{OutputT
             for (v.entries[0..index]) |prior| if (prior.weekday == entry.weekday) try issue(storage, count, "program.schedule.weekday_duplicate", "/definition/blocks/schedule", "Only one role per weekday is supported.");
         },
         .explicit_dates => |v| for (v.entries, 0..) |entry, index| {
+            if (!validDate(entry.local_date)) try issue(storage, count, "program.schedule.date_invalid", "/definition/blocks/schedule", "Use a valid local date.");
             if (findRole(block, entry.role_id) == null) try issue(storage, count, "program.schedule.role_unknown", "/definition/blocks/schedule", "A date references an unknown role.");
             for (v.entries[0..index]) |prior| if (std.mem.eql(u8, prior.local_date, entry.local_date)) try issue(storage, count, "program.schedule.date_duplicate", "/definition/blocks/schedule", "Only one role per date is supported.");
         },
@@ -592,14 +715,21 @@ fn roleAtCursor(schedule: Schedule, cursor: u16) ?[]const u8 {
         .explicit_dates => |value| if (index < value.entries.len) value.entries[index].role_id else null,
     };
 }
-fn blockComplete(block: Block, next: ProgramState, prior: ProgramState) bool {
-    _ = prior;
+fn blockTurnLimit(block: Block) ?u64 {
     return switch (block.length) {
-        .completed_occurrences => |count| next.block_completed_occurrences >= count,
-        .completed_microcycles => |count| next.microcycle_index >= count,
-        .calendar_weeks, .explicit_end_date, .manual => false,
+        .completed_occurrences => |count| count,
+        .completed_microcycles => |count| @as(u64, count) * scheduleLength(block.schedule),
+        .calendar_weeks, .explicit_end_date, .manual => null,
     };
 }
+
+fn successor(definition: ProgramDefinition, index: u16) ResolveError!?u16 {
+    if (definition.blocks[index].next_block_id) |id| {
+        return @intCast(findBlockIndex(definition, id) orelse return error.InvalidDefinition);
+    }
+    return if (index + 1 < definition.blocks.len) index + 1 else null;
+}
+
 fn findItem(role: SessionRole, id: []const u8) ?SessionItem {
     for (role.items) |item| if (std.mem.eql(u8, item.id(), id)) return item;
     return null;
@@ -949,4 +1079,49 @@ test "progression precedence preserves the original assignment" {
     try std.testing.expectEqual(role, progressionFallback(block, role, null));
     try std.testing.expectEqual(block, progressionFallback(block, null, null));
     try std.testing.expect(progressionFallback(@as(?u8, null), null, null) == null);
+}
+
+test "classic restore checks terminal, cyclic and forged cursors without resolving a session" {
+    const t = std.testing;
+    var definition = presets.asynchronousUpperLower("cursor");
+    var blocks = [_]Block{definition.blocks[0]};
+    blocks[0].length = .{ .completed_occurrences = 1 };
+    definition.blocks = &blocks;
+    const instance = ProgramInstance{
+        .id = "run",
+        .athlete_id = "athlete",
+        .definition = definitionRef(definition),
+        .lifecycle = .active,
+    };
+    const initial = initialState(instance);
+    var storage: [256]u8 = undefined;
+    const plan = try resolvePlannedSession(&storage, definition, instance, initial, null);
+    var proposal = try proposeAdvancement(definition, initial, plan, .skipped);
+    const terminal = try acceptAdvancement(definition, instance, initial, plan, .skipped, proposal);
+    try t.expect(terminal.complete);
+    try validateSnapshot(definition, instance, terminal);
+    try t.expectError(error.InvalidCursor, restoreCursor(definition, instance, 2));
+    try t.expectError(error.StateMismatch, acceptAdvancement(
+        definition,
+        instance,
+        initial,
+        plan,
+        .completed,
+        proposal,
+    ));
+    proposal.outcome.advance.complete = false;
+    try t.expectError(error.StateMismatch, validateSnapshot(definition, instance, proposal.outcome.advance));
+    try t.expectError(error.StateMismatch, acceptAdvancement(
+        definition,
+        instance,
+        initial,
+        plan,
+        .skipped,
+        proposal,
+    ));
+
+    blocks[0].next_block_id = blocks[0].id;
+    const replay = try restoreCursor(definition, instance, std.math.maxInt(u64));
+    try t.expectEqual(0, replay.session_cursor);
+    try t.expect(!replay.complete);
 }

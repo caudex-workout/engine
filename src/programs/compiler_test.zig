@@ -96,3 +96,87 @@ test "implicit block edges and transitive slot ordering cannot hide cycles" {
     try t.expectEqualStrings("program.cycle", order.code);
     try t.expectEqualStrings("/definition/blocks/0/sessionRoles/0/items/0/fixed/ordering", order.path);
 }
+
+test "checked authored skip restores terminal state and rejects stale or forged successors" {
+    const visit = @import("visit.zig");
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const saved = try compiler.instantiate(a, .{
+        .definition = document(&.{block("base")}),
+        .athleteId = "person",
+        .instanceId = "run",
+        .lifecycle = .active,
+        .configuration = .{ .object = .empty },
+    });
+    var request = visit.Request{ .source = .{ .authored = saved }, .action = .propose, .disposition = .skipped };
+    const first = try visit.execute(a, request);
+    try t.expectEqual(.skipped, first.occurrence.?.status);
+    try t.expectEqualStrings("program.transition.explicit_skip", first.proposal.?.explanation_code);
+    request.action = .accept;
+    request.proposal = first.proposal;
+    request.proposal.?.outcome.advance.complete = true;
+    try t.expectError(error.StateMismatch, visit.execute(a, request));
+    request.proposal = first.proposal;
+    request.disposition = .completed;
+    try t.expectError(error.StateMismatch, visit.execute(a, request));
+    request.disposition = .skipped;
+    request.source.authored.state = (try visit.execute(a, request)).state;
+    try t.expectError(error.StateMismatch, visit.execute(a, request));
+    request.action = .propose;
+    request.proposal = null;
+    const second = try visit.execute(a, request);
+    request.source.authored.state = second.proposal.?.outcome.advance;
+    try t.expectError(error.InvalidCursor, visit.execute(a, request));
+    request.action = .validate;
+    request.disposition = null;
+    try t.expect((try visit.execute(a, request)).state.complete);
+    request.source.authored.state.complete = false;
+    try t.expectError(error.InvalidCursor, visit.execute(a, request));
+    try t.expectEqual(0, saved.state.revision);
+}
+
+test "visit checks policy lanes against the resolved role before accepting progression" {
+    const visit = @import("visit.zig");
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const saved = try compiler.instantiate(a, .{
+        .definition = document(&.{block("base")}),
+        .athleteId = "person",
+        .instanceId = "run",
+        .lifecycle = .active,
+        .configuration = .{ .object = .empty },
+    });
+    const lane = visit.Lane{
+        .stateId = "push/main",
+        .state = .{ .data = .{
+            .exerciseId = "push-up",
+            .family = .dynamic_rir,
+            .mode = .bodyweight,
+            .target = 9,
+            .workingSets = 4,
+        } },
+    };
+    var lanes = [_]visit.Lane{ lane, lane };
+    var request = visit.Request{
+        .source = .{ .authored = saved },
+        .action = .propose,
+        .disposition = .completed,
+        .lanes = lanes[0..1],
+    };
+    request.proposal = (try visit.execute(a, request)).proposal;
+    request.action = .accept;
+    try t.expectEqual(1, (try visit.execute(a, request)).state.revision);
+    request.lanes = &lanes;
+    try t.expectError(error.StateMismatch, visit.execute(a, request));
+    request.lanes = lanes[0..1];
+    lanes[0].state.data.target = 0;
+    try t.expectError(error.InvalidState, visit.execute(a, request));
+    lanes[0] = lane;
+    lanes[0].state.data.exerciseId = "unrelated";
+    try t.expectError(error.StateMismatch, visit.execute(a, request));
+    lanes[0] = lane;
+    lanes[0].stateId = "other/main";
+    try t.expectError(error.StateMismatch, visit.execute(a, request));
+}

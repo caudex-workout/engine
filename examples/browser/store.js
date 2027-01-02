@@ -3,9 +3,9 @@ import { guided, validProgressions, validGuidedPolicies } from "./guided.js";
 import { acceptedLoads } from "./corrections.js";
 import { validateLibrary, validCustomProjection } from "./library.js";
 import { activeCollection, validateCollections, validInventory } from "./collections.js";
-import { laneId, programRounds, validPrograms } from "./authored.js";
+import { laneId, validPrograms } from "./authored.js";
 import { validateTemplates } from "./templates.js";
-import { resolveNextSession, validateProgram, proposeProgramAdvancement, seconds } from "@caudex-workout/engine";
+import { validateProgramSnapshot, acceptCheckedProgramAdvancement, seconds } from "@caudex-workout/engine";
 import { IndexedDbPersistenceAdapter } from "@caudex-workout/persistence-indexeddb";
 
 const changed = "This athlete changed in another tab. Reload and check the latest workout before retrying.";
@@ -373,15 +373,6 @@ function checkRotation(rotation, customIds, programs) {
   const program = programs.get(selection.id);
   if (program) {
     const role = program.roles[before.session_cursor];
-    // Authored runs have a single block and advance exactly once per
-    // resolved turn, including a miss. A valid role alone cannot prove order.
-    const length = program.roles.length;
-    const end = length * programRounds;
-    check(!before.complete && before.revision < end && next.complete === (next.revision === end));
-    for (const cursor of [before, next]) {
-      check(cursor.session_cursor === cursor.revision % length &&
-        cursor.microcycle_index === Math.floor(cursor.revision / length));
-    }
     check(selection.equipment === "authored" && Number.isInteger(before.session_cursor) &&
       role?.template.id === rotation.templateId && role.template.revision === rotation.templateRevision &&
       (next.complete || (Number.isInteger(next.session_cursor) && program.roles[next.session_cursor])) &&
@@ -534,8 +525,7 @@ function validateAthlete(athlete) {
       ["", "novice", "intermediate", "advanced"].includes(config.experience ?? "") &&
       Array.isArray(config.days ?? []) && (config.days ?? []).every(day =>
         ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"].includes(day)));
-    check(validateProgram(planning.definition).valid && planning.state.instanceId === planning.instance.id);
-    if (!planning.state.completed) resolveNextSession({ ...planning, occurrence: { id: "restore" } });
+    check(planning.definition.id === "journal-" + config.program && validateProgramSnapshot(planning).valid);
   }
   const { activeProgramId, pausedGuided, programPreferences } = athlete;
   if (activeProgramId !== undefined) {
@@ -551,9 +541,8 @@ function validateAthlete(athlete) {
       check(Object.hasOwn(guided, key) && key !== config.program &&
         Number.isSafeInteger(saved.cycle) && saved.cycle > 0 && !cycles.has(saved.cycle) &&
         plan.definition.id === "journal-" + key && plan.instance.athleteId === id &&
-        validateProgram(plan.definition).valid && plan.state.instanceId === plan.instance.id);
+        validateProgramSnapshot(plan).valid);
       cycles.add(saved.cycle);
-      if (!plan.state.completed) resolveNextSession({ ...plan, occurrence: { id: "restore" } });
     }
   }
   if (programPreferences !== undefined) {
@@ -671,9 +660,8 @@ function validateAthlete(athlete) {
         check(new Set(proposals.map(lane => lane.stateId)).size === proposals.length);
       }
     } else check(!pending.evaluation && !pending.tracked && !preview);
-    const proposal = proposeProgramAdvancement({ ...planning, intent: pending.intent,
+    acceptCheckedProgramAdvancement({ ...planning, intent: pending.intent, proposal: pending.proposal,
       status: pending.completion ? "completed" : "skipped" });
-    check(JSON.stringify(proposal) === JSON.stringify(pending.proposal));
   }
   if (workoutId) {
     const workout = workoutOf(tracking);

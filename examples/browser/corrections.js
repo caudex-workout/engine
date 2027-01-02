@@ -1,5 +1,5 @@
 import {
-  resolveNextSession, proposeProgramAdvancement, acceptProgramAdvancement,
+  resolveNextSession, proposeProgramAdvancement, acceptCheckedProgramAdvancement,
 } from "@caudex-workout/engine";
 import { workoutCatalog } from "./training.js";
 
@@ -162,7 +162,7 @@ function link(athlete, association, date, id) {
   }
   const intent = resolveNextSession({ ...planning, occurrence: { id } });
   const proposal = proposeProgramAdvancement({ ...planning, intent, status: "completed" });
-  planning.state = acceptProgramAdvancement(planning.state, proposal);
+  planning.state = acceptCheckedProgramAdvancement({ ...planning, intent, status: "completed", proposal });
   return { record: { cycle: athlete.cycle, intent, proposal, phase: intent.phase, advanced: true },
     schedule: "Complete " + intent.roleId + " and " + (planning.state.completed ? "finish this cycle."
       : "advance to session " + (planning.state.revision + 1) + ".") + " No new targets are accepted." };

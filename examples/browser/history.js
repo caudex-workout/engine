@@ -89,6 +89,9 @@ function decisions(panel, entry, ui, names) {
     add(original, "p", rotation.name + " · " + rotation.role +
       (rotation.templateRevision ? " · template v" + rotation.templateRevision : "") + " · " +
       (!rotation.decision ? "Awaiting review" : rotation.decision === "hold" ? "Position kept" : rotation.missed ? "Missed · program advanced" : "Program advanced"));
+    if (rotation.selection.id === "rolling_recovered" && !rotation.recovery) {
+      add(original, "p", "Original readiness selection cannot be verified.");
+    }
     add(original, "p", rotation.superseded ? "Targets superseded after a correction" :
       rotation.accepted ? "Targets accepted" : "Previous targets kept");
     explanations(original, rotation.evaluation, { ...ui, names });

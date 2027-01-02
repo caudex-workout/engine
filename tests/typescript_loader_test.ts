@@ -525,6 +525,47 @@ const customRun = caudex.instantiateProgram({
   definition: validated.normalizedDefinition,
   instanceId: "host-run", athleteId: "host-athlete", lifecycle: "active", configuration: {},
 });
+// Restore and consume a turn even if no feasible prescription is available.
+for (const source of [{ authored: customRun }, { recipe: customKit.saved }]) {
+  const restored = caudex.programVisit({ source, action: "validate" });
+  deepStrictEqual(restored.state.revision, 0);
+  const visit = { source, disposition: "skipped" as const };
+  const { proposal, occurrence } = caudex.runtime.programVisit({ ...visit, action: "propose" });
+  if (!proposal || !occurrence) throw new Error("Missing skip proposal or occurrence");
+  deepStrictEqual(occurrence.status, "skipped");
+  const acceptance = { ...visit, proposal, action: "accept" as const };
+  const accepted = caudex.programVisit(acceptance);
+  deepStrictEqual(accepted.state.revision, 1);
+  throws(() => caudex.programVisit({ ...acceptance, disposition: "completed" }), CaudexRuntimeError);
+  const forged = structuredClone(acceptance);
+  if (!("advance" in forged.proposal.outcome)) throw new Error("Expected a successor");
+  forged.proposal.outcome.advance.revision++;
+  throws(() => caudex.programVisit(forged), CaudexRuntimeError);
+  deepStrictEqual(caudex.programVisit(acceptance), accepted);
+}
+const classic = JSON.parse(await readFile(
+  new URL("../fixtures/operations/resolve-planned-session-v1.json", import.meta.url), "utf8",
+)).payload;
+const initialized = caudex.instantiateClassicProgram({
+  definition: classic.definition, instanceId: classic.instance.id, athleteId: classic.instance.athleteId,
+  lifecycle: "active", configuration: {},
+});
+deepStrictEqual(initialized.state, classic.state);
+const advance = { ...classic, intent: caudex.runtime.resolvePlannedSession(classic), status: "skipped" };
+const classicProposal = caudex.proposeProgramAdvancement(advance);
+const classicAccepted = caudex.acceptProgramAdvancement({ advancement: advance, proposal: classicProposal });
+deepStrictEqual(classicAccepted.completedOccurrenceCount, 0);
+deepStrictEqual(classicAccepted.completed, true);
+deepStrictEqual(caudex.validateProgramSnapshot({
+  definition: classic.definition, instance: classic.instance, state: classicAccepted,
+}).valid, true);
+throws(() => caudex.acceptProgramAdvancement({ advancement: advance, proposal: {
+  ...classicProposal, nextState: { ...classicAccepted, microcycleIndex: 0 },
+} }), CaudexRuntimeError);
+throws(() => caudex.instantiateClassicProgram({
+  definition: customRun.definition, instanceId: "mixed", athleteId: "host-athlete", configuration: {},
+}), CaudexRuntimeError);
+
 const customInput = {
   saved: customRun, catalogId: "caudex.barbell", catalogVersion: 1,
   snapshot: { as_of: libraryTime, catalog: customKit.saved.catalog },
@@ -1585,6 +1626,8 @@ if (invalid.ok || invalid.issues?.[0]?.code !== "protocol.unsupported_version") 
 }
 caudex.dispose();
 caudex.dispose();
+throws(() => caudex.programVisit({ source: { authored: customRun }, action: "validate" }), CaudexRuntimeError);
+throws(() => caudex.runtime.resolvePlannedSession(classic), CaudexRuntimeError);
 throws(() => caudex.recommendProgram({} as never), CaudexRuntimeError);
 throws(() => caudex.composeSession({ schemaVersion: 999 } as never), CaudexRuntimeError);
 try {

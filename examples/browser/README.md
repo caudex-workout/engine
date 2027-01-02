@@ -328,9 +328,9 @@ up to 32 recent matching workouts and that observation to choose a role.
 The intermediate plan requires actual training in the selected catalog.
 
 A visit is one workout turn. **Save program settings** changes preferences
-without consuming one. Switching equipment kits keeps the next visit. A lift
-uses an accepted target only when its exercise, progression rule and slot
-match. Switching back restores compatible targets. An unavailable kit or
+without consuming one. To switch equipment kits, choose **Restart at visit 1** on
+Programs. Return to the original kit to resume before logging the restart.
+The new run starts with fresh targets. An unavailable kit or
 insufficient time can block a preview without losing progress.
 
 New programs start at visit 1. **Restart at visit 1** proposes a new run.
@@ -682,7 +682,7 @@ canonical catalog, history, targets, and scope.
 
 The program-planning lab below the recommendation workspace uses the package's
 actual `programs` presets, `instantiateProgram`, `resolveNextSession`,
-`proposeProgramAdvancement`, and `acceptProgramAdvancement` exports. It contrasts
+`proposeProgramAdvancement`, and `acceptCheckedProgramAdvancement` exports. It contrasts
 an asynchronous upper/lower rotation, fixed weekdays supplied as explicit host
 facts, and a structured accumulation/deload block. Restarting creates a fresh
 versioned instance and state; previewing is pure; clicking **Accept completion**

@@ -175,7 +175,26 @@ function verifyClassicReplay(source) {
       schemaVersion: 1, operation: "proposeProgramAdvancement", payload: { ...payload, intent, status },
     });
     occurrences.push([proposal.occurrence.occurrenceId, proposal.occurrence.status]);
-    payload.state = proposal.nextState;
+    const acceptance = {
+      schemaVersion: 1, operation: "acceptProgramAdvancement",
+      payload: { schemaVersion: 1, advancement: { ...payload, intent, status }, proposal },
+    };
+    for (const patch of [
+      { occurrenceId: "other" }, { roleId: "other" }, { scheduleStatus: "completed" },
+      { scheduledDate: "2026-09-01", occurrenceId: intent.occurrenceId.replace("unscheduled", "2026-09-01") },
+    ]) {
+      const changed = structuredClone(acceptance);
+      Object.assign(changed.payload.advancement.intent, patch);
+      if (patch.occurrenceId) changed.payload.proposal.occurrence.occurrenceId = patch.occurrenceId;
+      executeDocument(changed, 3);
+    }
+    const forged = structuredClone(acceptance);
+    forged.payload.proposal.nextState.completedOccurrenceCount++;
+    executeDocument(forged, 3);
+    payload.state = executeDocument(acceptance);
+    assert.deepEqual(payload.state, proposal.nextState);
+    acceptance.payload.advancement.state = payload.state;
+    executeDocument(acceptance, 3);
   }
   assert.deepEqual(occurrences, [
     ["run:block:0:0:day:unscheduled", "completed"],
@@ -185,6 +204,13 @@ function verifyClassicReplay(source) {
     ...state, revision: 2, microcycleIndex: 2, completedOccurrenceCount: 1, completed: true,
   });
   executeDocument(resolve, 3);
+  const validate = { schemaVersion: 1, operation: "validateProgramSnapshot", payload };
+  assert.deepEqual(executeDocument(validate), { schemaVersion: 1, valid: true });
+  const impossible = structuredClone(validate);
+  impossible.payload.state.completedOccurrenceCount = 3;
+  executeDocument(impossible, 3);
+  definition.blocks[0].schedule.rotation.roleIds.push("day");
+  executeDocument(validate, 3);
 }
 
 async function verifyRecommendationIdentity() {
@@ -195,6 +221,21 @@ async function verifyRecommendationIdentity() {
   assert.deepEqual(reordered.recommendation, first.recommendation);
   assert.equal(reordered.metadata.resultFingerprint, first.metadata.resultFingerprint);
   assert.notEqual(reordered.metadata.inputFingerprint, first.metadata.inputFingerprint);
+}
+
+function verifyVisit(source) {
+  const payload = { schemaVersion: 1, source, action: "propose", disposition: "skipped" };
+  const visit = { schemaVersion: 1, operation: "programVisit", payload };
+  const { proposal, occurrence } = executeDocument(visit);
+  assert.equal(occurrence.status, "skipped");
+  assert.equal(proposal.outcome.advance.completed_occurrences, 1);
+  Object.assign(payload, { action: "accept", proposal });
+  assert.deepEqual(executeDocument(visit).state, proposal.outcome.advance);
+  payload.disposition = "completed";
+  executeDocument(visit, 3);
+  payload.disposition = "skipped";
+  proposal.outcome.advance.session_cursor++;
+  executeDocument(visit, 3);
 }
 
 async function verifyAuthoredReplay() {
@@ -210,6 +251,7 @@ async function verifyAuthoredReplay() {
   delete fixed.anchor;
   const normalized = instantiate();
   assert.equal(normalized.instance.definition.fingerprint, saved.definition.configurationFingerprint);
+  verifyVisit({ authored: normalized });
   request.payload.saved = normalized;
   const { on_completion } = executeDocument(request);
   assert.equal(on_completion.expected_revision, 0);
@@ -235,6 +277,7 @@ function verifyRecipeReplay() {
   const recipe = operation => run(operation).program_library;
   const { example } = recipe({ example: { id: "full_body_2" } });
   const { saved } = recipe({ instantiate: example });
+  verifyVisit({ recipe: saved });
   assert.equal(saved.minutes, 60);
   assert.equal(saved.program.fingerprint, "1ef547497e3168ad5c58902da44616af4b5872e9e586baafa06cbbf44da6172f");
   const explicit = { ...example, selection: { version: 1, id: "full_body_2" }, minutes: 60 };

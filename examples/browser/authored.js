@@ -1,4 +1,4 @@
-import { planners, programRun, restRemaining } from "./program-state.js";
+import { visitReceipt, planners, programRun, restRemaining } from "./program-state.js";
 import { canAdapt, maxExercises, maxRoles, programEditor, strategies } from "./program-editor.js";
 import { validateTemplates } from "./templates.js";
 import { exerciseById } from "./library.js";
@@ -154,20 +154,16 @@ function visit(program, before, proposal, minutes) {
   return { planner: planners.authored, selection: { id: program.id, version: 1, equipment: "authored" },
     name: program.name, role: template.displayName, templateId: template.id, templateRevision: template.revision,
     nextRole: next.complete ? undefined : program.roles[next.session_cursor].template.displayName,
-    before, next, minutes };
+    before, ...visitReceipt(proposal), minutes };
 }
 
 // A missed turn advances the schedule even when no feasible workout can be
 // composed. It has no prescription, performance, or progression proposal.
-function missedVisit(program, athlete, engine, clock, minutes, state) {
+function missedVisit(program, athlete, engine, minutes, state) {
   const saved = instantiate(engine, program, athlete, state);
-  const { compose, on_completion } = engine.prepareProgram({ saved, catalogId, catalogVersion: 1,
-    snapshot: { catalog: { exercises: [] }, as_of: bytes(clock.now()), history: { workouts: [] } },
-    constraints: {} });
-  if (compose.origin.occurrence_id.bytes !== on_completion.occurrence_id.bytes) {
-    throw new Error("Refresh this program before skipping a visit.");
-  }
-  return { ...visit(program, saved.state, on_completion, minutes), catalog: [], prescription: { exercises: [] } };
+  const { proposal } = engine.programVisit({ schemaVersion: 1, source: { authored: saved },
+    action: "propose", disposition: "skipped" });
+  return { ...visit(program, saved.state, proposal, minutes), catalog: [], prescription: { exercises: [] } };
 }
 
 export function resolveAuthored(program, athlete, ui, clock, minutes, state) {
@@ -312,5 +308,5 @@ export function authoredWorkout(panel, athlete, ui, clock, start, program) {
   });
   preview.before(action);
   if (active && !position?.complete) button(panel, "Mark visit as missed", () =>
-    ui.missProgramWorkout(missedVisit(program, athlete, ui.engine, clock, budget, state)), "secondary");
+    ui.missProgramWorkout(missedVisit(program, athlete, ui.engine, budget, state)), "secondary");
 }

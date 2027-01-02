@@ -19,6 +19,7 @@ helpers keep their separate existing format.
 | `validateProgramDefinition` | `{ definition }` | `valid`, issues, and a normalized definition for valid declarative input |
 | `instantiateProgram` | Normalized definition, instance and athlete IDs, `lifecycle: "active"`, `configuration: {}` | Saved definition, instance and initial state |
 | `prepareProgram` | Saved snapshot, catalog ID and version, observation snapshot and today's constraints | `compose` request and conditional `on_completion` proposal |
+| `programVisit` | Saved run, action and any disposition or proposal | Checked state, occurrence and proposal when applicable |
 | `adaptVolume` | `{ version: 1, operation: { compose } }` | Shared session prescription, conflict or planning failure |
 
 The [canonical schema](../../schemas/v0/canonical.schema.json) defines
@@ -51,6 +52,45 @@ invalidating the definition. A host must only apply `on_completion` after
 the matching occurrence has actually completed and its revision still
 matches. Store accepted progression and volume changes separately. Attach
 them to the prepared lanes and `compose.accepted` as appropriate.
+
+## Restore and resolve a visit
+
+Use `caudex.programs.visit.execute(arena, request)` in Zig, `programVisit` in
+the v1 executor or the initialized npm method below. Zig results borrow
+the request and arena. Both [recipe](program-library.md) and authored
+sources use the same actions.
+
+```ts
+const source = { authored: saved };
+const restored = engine.programVisit({ schemaVersion: 1, source, action: "validate" });
+if (!restored.state.complete) {
+  const request = { schemaVersion: 1, source, disposition: "skipped" } as const;
+  const { proposal } = engine.programVisit({ ...request, action: "propose" });
+  const accepted = engine.programVisit({ ...request, action: "accept", proposal });
+  // Persist accepted.state and accepted.occurrence together if still current.
+}
+```
+
+- Validate with the source alone. Validation checks the pinned definition,
+  instance, reachable block, counters and exact terminal position. It needs
+  no catalog, time, session or history for an authored run. A finished run
+  validates but cannot produce another turn.
+- Propose with `completed` or `skipped` and, for an authored calendar, the
+  same `localDate` used to resolve the session. The state stays unchanged.
+  The occurrence records the requested disposition. Both consume one turn
+  in lifecycle v1. A skip records no performance. For a hold or unrelated
+  workout retain the prior state.
+- Accept against the current source with the original scheduling inputs and
+  proposal. For an actual completion use the prepared `on_completion`.
+  The engine recomputes the occurrence, disposition, revision, provenance
+  and entire successor. A stale or modified proposal fails. Save the returned
+  state atomically against the expected revision. The engine holds no journal.
+- On a completed proposal or acceptance, supply up to 16 optional `lanes`.
+  Each has a unique `stateId`, the proposed policy `state` and any
+  `initialLoad` and `loadIncrement` overrides used for that visit. The
+  selected role must support the exercise, method and state. An open catalog
+  choice cannot prove membership without catalog evidence. Omit lanes for
+  skips and snapshot-only validation. Checking a lane does not commit it.
 
 ## Document rules
 

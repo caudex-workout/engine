@@ -42,11 +42,19 @@ Use `recommend` and `evaluate` for standalone methodology calls. A fixed
 session with multiple progression lanes uses `recommendProgram` and
 `evaluateProgram`. For classic planning, pass the instance and state from
 `instantiateProgram` to `resolvePlannedSession`, then pass the intent and
-disposition to `proposeProgramAdvancement`. The synchronous structural npm
+disposition to `proposeProgramAdvancement`. Use `validateProgramSnapshot` for a
+read-only restore check, including a finished run. For `acceptProgramAdvancement`,
+supply the original advancement inputs with the current stored state and the
+pending proposal. Persist the returned state only if that revision is still
+current. An invalid cursor, stale revision or altered successor fails the
+request. The synchronous structural npm
 helpers are separate local contracts. For declarative programs pass the saved
 snapshot to `prepareProgram` and its compose request to `adaptVolume`.
-The program schema links below describe the declarative route. The classic
-instance and state appear in the resolution example.
+The instantiation result depends on the strategy. See the
+[classic result schema](../../schemas/adaptation/v1/adaptation.schema.json#/$defs/AdaptiveCanonicalProgramInstantiationResult)
+and the declarative result linked below. For either a recipe or a declarative
+snapshot, use `programVisit`
+to validate, propose a skip or verify a saved successor.
 
 ## Versions, limits and errors
 
@@ -80,10 +88,13 @@ result or throw a runtime error. No transport success implies host acceptance.
 | [`rankExercises`](../../fixtures/operations/rank-exercises-v1.json) | [schema](../../schemas/selection/v1/exercise-selection-request.schema.json) | [schema](../../schemas/selection/v1/exercise-selection-result.schema.json) | rankExercises |
 | [`findSubstitutes`](../../fixtures/operations/find-substitutes-v1.json) | [schema](../../schemas/selection/v1/exercise-substitution-request.schema.json) | [schema](../../schemas/selection/v1/exercise-selection-result.schema.json) | findSubstitutes |
 | [`validateProgramDefinition`](../../fixtures/operations/validate-program-definition-v1.json) | [schema](../../schemas/adaptation/v1/adaptation.schema.json#/$defs/AdaptiveCanonicalProgramDefinitionValidationRequest) | [schema](../../schemas/adaptation/v1/adaptation.schema.json#/$defs/AdaptiveCanonicalProgramDefinitionValidationResult) | validateProgramDefinition |
-| [`instantiateProgram`](../../fixtures/operations/instantiate-program-v1.json) | [schema](../../schemas/adaptation/v1/adaptation.schema.json#/$defs/AdaptiveCanonicalProgramInstantiationRequest) | [schema](../../schemas/adaptation/v1/adaptation.schema.json#/$defs/AdaptiveProgramsCompilerSaved) | instantiateProgram (declarative) |
+| [`instantiateProgram`](../../fixtures/operations/instantiate-program-v1.json) | [schema](../../schemas/adaptation/v1/adaptation.schema.json#/$defs/AdaptiveCanonicalProgramInstantiationRequest) | [schema](../../schemas/adaptation/v1/adaptation.schema.json#/$defs/AdaptiveProgramsCompilerSaved) | instantiateProgram (declarative), instantiateClassicProgram (classic) |
 | [`prepareProgram`](../../fixtures/operations/prepare-program-v1.json) | [schema](../../schemas/adaptation/v1/adaptation.schema.json#/$defs/AdaptiveProgramsCompilerPrepare) | [schema](../../schemas/adaptation/v1/adaptation.schema.json#/$defs/AdaptiveProgramsCompilerPrepared) | prepareProgram |
-| [`resolvePlannedSession`](../../fixtures/operations/resolve-planned-session-v1.json) | [sample](../../fixtures/operations/resolve-planned-session-v1.json) | [sample](../../fixtures/operations/resolve-planned-session-result-v1.json) | raw only |
-| [`proposeProgramAdvancement`](../../fixtures/operations/propose-program-advancement-v1.json) | [sample](../../fixtures/operations/propose-program-advancement-v1.json) | [sample](../../fixtures/operations/propose-program-advancement-result-v1.json) | raw only |
+| [`resolvePlannedSession`](../../fixtures/operations/resolve-planned-session-v1.json) | [sample](../../fixtures/operations/resolve-planned-session-v1.json) | [sample](../../fixtures/operations/resolve-planned-session-result-v1.json) | resolvePlannedSession |
+| [`proposeProgramAdvancement`](../../fixtures/operations/propose-program-advancement-v1.json) | [sample](../../fixtures/operations/propose-program-advancement-v1.json) | [sample](../../fixtures/operations/propose-program-advancement-result-v1.json) | proposeProgramAdvancement |
+| [`validateProgramSnapshot`](../../fixtures/operations/validate-program-snapshot-v1.json) | [schema](../../schemas/adaptation/v1/adaptation.schema.json#/$defs/AdaptiveCanonicalProgramSnapshotRequest) | [schema](../../schemas/adaptation/v1/adaptation.schema.json#/$defs/AdaptiveCanonicalProgramSnapshotResult) | validateProgramSnapshot |
+| [`acceptProgramAdvancement`](../../fixtures/operations/accept-program-advancement-v1.json) | [schema](../../schemas/adaptation/v1/adaptation.schema.json#/$defs/AdaptiveCanonicalProgramAcceptanceRequest) | [schema](../../schemas/adaptation/v1/adaptation.schema.json#/$defs/AdaptiveCanonicalProgramPlanningState) | acceptProgramAdvancement |
+| [`programVisit`](../../fixtures/operations/program-visit-v1.json) | [schema](../../schemas/adaptation/v1/adaptation.schema.json#/$defs/AdaptiveProgramsVisitRequest) | [schema](../../schemas/adaptation/v1/adaptation.schema.json#/$defs/AdaptiveProgramsVisitResponse) | programVisit |
 | [`composeSession`](../../fixtures/operations/compose-session-v1.json) | [sample](../../fixtures/operations/compose-session-v1.json) | [sample](../../fixtures/operations/compose-session-result-v1.json) | composeSession |
 | [`calculateVolume`](../../fixtures/operations/calculate-volume-v1.json) | [sample](../../fixtures/operations/calculate-volume-v1.json) | [sample](../../fixtures/operations/calculate-volume-result-v1.json) | calculateVolume |
 | [`estimateVolume`](../../fixtures/operations/estimate-volume-v1.json) | [sample](../../fixtures/operations/estimate-volume-v1.json) | [sample](../../fixtures/operations/estimate-volume-result-v1.json) | estimateVolume |

@@ -1,4 +1,4 @@
-import { planners, activeProgram, canSwitch, finishRest, nextCycleNumber } from "./program-state.js";
+import { checkVisitOrder, planners, activeProgram, canSwitch, finishRest, nextCycleNumber } from "./program-state.js";
 import { releaseScreen } from "./wake.js";
 import { chestMain, guided, mainLifts, laneId, liftMethod, liftPolicy, methodNames, programPreference, validProgressions } from "./guided.js";
 import { progressionChanges } from "./decisions.js";
@@ -6,7 +6,7 @@ import { addToPreview, customize, planned, startCustomized } from "./customizati
 import { capturedExercise, recommendWithHistory } from "./history-input.js";
 import { authoredPolicyEditor } from "./authored-policy.js";
 import { compileProgram } from "./authored.js";
-import { programLibrary, upcomingProgram } from "./rotations.js";
+import { checkVisit, programLibrary, upcomingProgram } from "./rotations.js";
 import { historyPage } from "./history.js";
 import { progress } from "./progress.js";
 import { correctSet, changeWorkout } from "./corrections.js";
@@ -20,7 +20,7 @@ import { track as train, startManual, addCatalogExercise, includeExercise, forEv
 import { guidedExercisePolicy, startingGuidance, preferences, profile, excluded, displayMetrics, explanations, summary } from "./views.js";
 import {
   createCaudex, defineProgram, instantiateProgram, resolveNextSession,
-  proposeProgramAdvancement, acceptProgramAdvancement,
+  proposeProgramAdvancement, acceptCheckedProgramAdvancement,
 } from "@caudex-workout/engine";
 import { IndexedDbPersistenceAdapter } from "@caudex-workout/persistence-indexeddb";
 import { activity, volumeCatalog, volumeEvidence, seedVolumeHistory, planVolume, reviewVolume, decideVolume } from "./volume-coach.js";
@@ -181,22 +181,21 @@ export async function mountAthlete(root, inspect, methods) {
         throw new Error("Unknown active program.");
       }
     }
-    const fingerprints = new Map();
+    const visits = new Map();
     for (const record of [...data.entries, data.training]) {
       const rotation = record?.rotation;
-      if (!rotation || !definitions.has(rotation.selection.id)) continue;
-      const id = rotation.selection.id;
-      if (!fingerprints.has(id)) {
-        const saved = engine.instantiateProgram({ definition: definitions.get(id),
-          instanceId: rotation.before.instance_id.bytes, athleteId: data.id, lifecycle: "active", configuration: {} });
-        fingerprints.set(id, saved.state.definition.fingerprint);
-      }
-      if (rotation.before.definition.fingerprint !== fingerprints.get(id)) {
-        throw new Error("Rotation does not match its saved program.");
-      }
+      if (!rotation) continue;
+      const instance = rotation.before.instance_id.bytes;
+      checkVisitOrder(visits.get(instance), rotation);
+      visits.set(instance, rotation);
+      if (rotation.selection.equipment === "authored" && !definitions.has(rotation.selection.id)) continue;
+      checkVisit(engine, data, rotation, definitions.get(rotation.selection.id));
     }
     if (data.pending?.volume) {
-      decideVolume((operation, input) => engine[operation](input), data.pending.volume, "reject");
+      const { inputs, proposal } = data.pending.volume;
+      const { result } = engine.adaptVolume({ version: 1, detail: "concise", operation: { evaluate: inputs } });
+      if (inputs.instance_id.bytes !== data.planning.instance.id ||
+          JSON.stringify(result.proposal) !== JSON.stringify(proposal)) throw new Error("Incompatible volume proposal.");
     }
     if (data.tracking) {
       const { snapshot } = data.tracking;
@@ -324,9 +323,8 @@ export async function mountAthlete(root, inspect, methods) {
   }
   function missProgramWorkout(rotation) {
     if (!confirm("Miss " + rotation.role + " and advance one visit? No sets or new targets will be recorded.")) return;
+    checkVisit(engine, athlete, { ...rotation, missed: true });
     selectVisit(rotation);
-    // The engine gives explicit skips and completions the same successor.
-    // Only the cursor is shared. A miss has no workout or evaluated targets.
     const date = clock.now();
     athlete.entries.push({ date, manual: true, prescription: rotation.prescription,
       rotation: { ...rotation, decision: "advance", missed: true, resolvedAt: date } });
@@ -495,7 +493,8 @@ export async function mountAthlete(root, inspect, methods) {
       add(item, "div", selected ? selected.map(e => (ui.names[e.exerciseId] ?? e.exerciseId) +
         " · " + e.sets.length + " sets").join(", ") : lifts);
       if (!i && !athlete.workoutId) add(item, "a", "Open on Today").href = "#today";
-      future.state = acceptProgramAdvancement(future.state, proposeProgramAdvancement({ ...future, intent, status: "completed" }));
+      const request = { ...future, intent, status: "completed" };
+      future.state = acceptCheckedProgramAdvancement({ ...request, proposal: proposeProgramAdvancement(request) });
     }
     if (planning.state.completed) add(root, "p", "Cycle complete. Start your next one on Today.");
     else if (future.state.completed) add(root, "p", "End of cycle after this sequence.");
@@ -816,7 +815,7 @@ export async function mountAthlete(root, inspect, methods) {
       for (const entry of fresh.entries) {
         const intent = resolveNextSession({ ...fresh.planning, occurrence: { id: entry.completion.id } });
         const proposal = proposeProgramAdvancement({ ...fresh.planning, intent, status: "completed" });
-        fresh.planning.state = acceptProgramAdvancement(fresh.planning.state, proposal);
+        fresh.planning.state = acceptCheckedProgramAdvancement({ ...fresh.planning, intent, status: "completed", proposal });
       }
     }
     await journal.save(fresh);
@@ -1271,7 +1270,7 @@ export async function mountAthlete(root, inspect, methods) {
     }
     const actions = row(parent);
     const accept = async (progress, advance = true) => {
-      if (advance) planning.state = acceptProgramAdvancement(planning.state, proposal);
+      if (advance) planning.state = acceptCheckedProgramAdvancement({ ...planning, intent, status: completion ? "completed" : "skipped", proposal });
       if (progress) for (const lane of evaluation.progressionStateProposals) athlete.lanes[lane.stateId] = lane.state;
       const decisionTime = clock.now();
       athlete.entries.push({ ...pending, cycle: athlete.cycle, phase: intent.phase, advanced: advance,

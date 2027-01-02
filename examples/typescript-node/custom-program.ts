@@ -43,10 +43,12 @@ try {
 
     // Simulate completion. A real host checks the occurrence and revision
     // when atomically saving the recorded workout and accepted cursor.
-    if (on_completion.expected_revision !== saved.state.revision ||
-        on_completion.occurrence_id.bytes !== planned.session.plan.origin.occurrence_id.bytes ||
-        !("advance" in on_completion.outcome)) throw new Error("Stale completion");
-    saved = { ...saved, state: on_completion.outcome.advance };
+    if (on_completion.occurrence_id.bytes !== planned.session.plan.origin.occurrence_id.bytes) {
+      throw new Error("Stale completion");
+    }
+    const { state } = engine.programVisit({ schemaVersion: 1, source: { authored: saved },
+      action: "accept", disposition: "completed", proposal: on_completion });
+    saved = { ...saved, state };
   }
   console.log(JSON.stringify(rotation));
 } finally {

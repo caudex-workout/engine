@@ -197,6 +197,43 @@ document fields. A missing piece of equipment can instead produce an
 completed occurrence and expected revision. These calls use safe integer
 numbers, and protocol or stale-snapshot failures throw `CaudexRuntimeError`.
 
+## Restore and accept program visits
+
+For an authored run, check the saved snapshot without preparing exercises.
+Pass the same source, date (when scheduled) and disposition on acceptance.
+Use the accepted state for the next visit. Persist it atomically with the
+occurrence against the original revision.
+
+```ts
+const source = { authored: saved };
+caudex.programVisit({ source, action: "validate" });
+const visit = { source, disposition: "skipped" as const };
+const { proposal } = caudex.programVisit({ ...visit, action: "propose" });
+const { state, occurrence } = caudex.programVisit({ ...visit, action: "accept", proposal });
+```
+
+Use `source: { recipe: savedRecipe }` for a frozen library snapshot.
+For readiness-based selection supply the same `as_of` and `observations`
+when proposing and accepting. When `future_observations_required` is true,
+the next role can change with new evidence. A skip consumes a turn without
+creating workout history. A finished run supports validation only.
+
+For classic fixed-session documents use `caudex.instantiateClassicProgram`.
+Pass the original `definition`, `instance` and `state` to
+`caudex.validateProgramSnapshot`. Call `caudex.resolvePlannedSession` with
+those snapshots and any catalog or local date. Supply the snapshots, returned
+intent and status as `advancement` to `caudex.proposeProgramAdvancement`,
+then call `caudex.acceptProgramAdvancement({ advancement, proposal })`.
+These operations are also available through `caudex.runtime`. Invalid
+requests or stale proposals throw `CaudexRuntimeError`.
+
+For synchronous structural v1 runs use the package-level
+`validateProgramSnapshot({ definition, instance, state })` and check `valid`.
+Use `acceptCheckedProgramAdvancement({ ...advancement, proposal })` with the
+original inputs to verify the exact successor. The older two-argument
+`acceptProgramAdvancement` only checks local consistency and cannot establish
+schedule legality without a definition. Keep each model's own snapshots.
+
 ## Plateau review
 
 Use `caudex.reviewPlateaus` with one accepted program window. For example,

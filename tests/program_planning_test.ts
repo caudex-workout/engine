@@ -1,6 +1,8 @@
 import {
   ProgramDefinitionError,
   acceptProgramAdvancement,
+  acceptCheckedProgramAdvancement,
+  validateProgramSnapshot,
   defineProgram,
   instantiateProgram,
   programs,
@@ -197,6 +199,34 @@ assert(turns.map((turn) => turn.status).join() === "completed,skipped" && termin
   "two accepted turns retain their dispositions");
 assert(terminal.completedOccurrenceCount === 1 && terminal.completed && terminal.blockIndex === 1 &&
   terminal.microcycleIndex === 1 && terminal.sessionCursor === 0, "structural v1 terminal cursor and actual completions");
+
+// Restore requires neither a dynamic selection nor a hypothetical next turn.
+assert(validateProgramSnapshot({ definition, ...instantiated }).valid, "restore before a dynamic selection");
+assert(validateProgramSnapshot({ ...end, state: terminal }).valid, "restore a completed run");
+for (const forged of [
+  { ...terminal, revision: 1 },
+  { ...terminal, completedOccurrenceCount: 3 },
+  { ...terminal, blockIndex: 0 },
+  { ...terminal, sessionCursor: 1 },
+  { ...terminal, completed: false },
+  { ...rolled, microcycleIndex: 1 },
+]) {
+  assert(!validateProgramSnapshot({ ...end, state: forged }).valid, "reject unreachable cursor");
+}
+assert(!validateProgramSnapshot({ ...end, instance: { ...end.instance, athleteId: "" } }).valid,
+  "reject missing athlete identity");
+assert(!validateProgramSnapshot({ ...end, state: {
+  ...rolled, strategyState: { schemaVersion: -1, data: {} },
+} }).valid, "reject invalid stored strategy state");
+const acceptance = { ...end, intent: last, status: "skipped" as const, proposal: skipped };
+assert(acceptCheckedProgramAdvancement(acceptance).completed, "accept a checked skip");
+expectError(() => acceptCheckedProgramAdvancement({ ...acceptance, state: terminal }), TypeError);
+expectError(() => acceptCheckedProgramAdvancement({ ...acceptance, proposal: {
+  ...skipped, nextState: { ...terminal, sessionCursor: 1 },
+} }), TypeError);
+expectError(() => acceptCheckedProgramAdvancement({ ...acceptance, proposal: {
+  ...skipped, occurrence: { ...skipped.occurrence, occurrenceId: "substitute" },
+} }), TypeError);
 
 const fixedDefinition = programs.presets.fixedWeekdayUpperLower({ id: "fixed", version: "1", strategy });
 const fixed = instantiateProgram(fixedDefinition, { instanceId: "fixed:1", athleteId: "athlete:7" });

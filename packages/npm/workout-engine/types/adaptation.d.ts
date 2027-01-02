@@ -2643,3 +2643,207 @@ export interface AdaptiveProgramsCompilerPrepared {
   compose: AdaptiveComposeRequest;
   on_completion: AdaptiveProgramsLifecycleProgramStateProposal;
 }
+
+export interface AdaptiveCanonicalProgramDefinitionReference {
+  id: string;
+  version: string;
+  configurationFingerprint: string;
+}
+
+export interface AdaptiveCanonicalProgramInstanceDocument {
+  schemaVersion?: number;
+  id: string;
+  athleteId: string;
+  definition: AdaptiveCanonicalProgramDefinitionReference;
+  startedOn?: string | null;
+  lifecycle: AdaptiveCanonicalProgramInstanceLifecycle;
+  configuration: unknown;
+}
+
+export interface AdaptiveCanonicalProgramPlanningState {
+  schemaVersion?: number;
+  instanceId: string;
+  definition: AdaptiveCanonicalProgramDefinitionReference;
+  revision: number;
+  blockIndex: number;
+  microcycleIndex: number;
+  sessionCursor: number;
+  completedOccurrenceCount: number;
+  completed?: boolean;
+  strategyState?: AdaptiveCanonicalProgramState | null;
+}
+
+export interface AdaptiveCanonicalProgramInstantiationResult {
+  schemaVersion?: number;
+  instance: AdaptiveCanonicalProgramInstanceDocument;
+  state: AdaptiveCanonicalProgramPlanningState;
+}
+
+export interface AdaptiveCanonicalProgramSnapshotRequest {
+  schemaVersion?: number;
+  definition: AdaptiveCanonicalProgramDefinitionDocument;
+  instance: AdaptiveCanonicalProgramInstanceDocument;
+  state: AdaptiveCanonicalProgramPlanningState;
+}
+
+export interface AdaptiveCanonicalProgramSnapshotResult {
+  schemaVersion?: number;
+  valid: boolean;
+}
+
+export type AdaptiveCanonicalMuscleRole = "primary" | "secondary" | "stabilizer" | "custom";
+
+export interface AdaptiveCanonicalMuscleContribution {
+  muscleId: string;
+  role: AdaptiveCanonicalMuscleRole;
+  weight?: string | null;
+}
+
+export interface AdaptiveCanonicalExercise {
+  id: string;
+  name?: string | null;
+  equipmentIds?: Array<string>;
+  movementTags?: Array<string>;
+  muscleContributions?: Array<AdaptiveCanonicalMuscleContribution>;
+  unilateral?: boolean | null;
+  aliases?: Array<string>;
+  attributes?: unknown | null;
+  knowledge?: AdaptiveCanonicalExerciseKnowledge | null;
+}
+
+export interface AdaptiveCanonicalProgramResolutionRequest {
+  schemaVersion?: number;
+  definition: AdaptiveCanonicalProgramDefinitionDocument;
+  instance: AdaptiveCanonicalProgramInstanceDocument;
+  state: AdaptiveCanonicalProgramPlanningState;
+  localDate?: AdaptiveCanonicalProgramLocalDate | null;
+  catalog?: Array<AdaptiveCanonicalExercise>;
+}
+
+export type AdaptiveCanonicalProgramOccurrenceStatus = "upcoming" | "due" | "overdue" | "completed" | "skipped" | "partial" | "abandoned";
+
+export interface AdaptiveCanonicalProgramExerciseSlot {
+  slotId: string;
+  exerciseId: string;
+  progression: AdaptiveCanonicalProgressionAssignment;
+}
+
+export interface AdaptiveCanonicalProgramPlan {
+  strategy: AdaptiveCanonicalProgramStrategyRef;
+  state?: AdaptiveCanonicalProgramState | null;
+  exercises: Array<AdaptiveCanonicalProgramExerciseSlot>;
+  trainingContext?: AdaptiveCanonicalProgramTrainingContext;
+}
+
+export interface AdaptiveCanonicalPlannedSessionIntentDocument {
+  schemaVersion?: number;
+  instanceId: string;
+  definition: AdaptiveCanonicalProgramDefinitionReference;
+  blockId: string;
+  roleId: string;
+  occurrenceId: string;
+  scheduledDate?: string | null;
+  scheduleStatus?: AdaptiveCanonicalProgramOccurrenceStatus;
+  planningStateRevision: number;
+  program: AdaptiveCanonicalProgramPlan;
+}
+
+export type AdaptiveCanonicalProgramAdvancementStatus = "completed" | "skipped";
+
+export interface AdaptiveCanonicalProgramAdvancementRequest {
+  schemaVersion?: number;
+  definition: AdaptiveCanonicalProgramDefinitionDocument;
+  instance: AdaptiveCanonicalProgramInstanceDocument;
+  state: AdaptiveCanonicalProgramPlanningState;
+  intent: AdaptiveCanonicalPlannedSessionIntentDocument;
+  status: AdaptiveCanonicalProgramAdvancementStatus;
+  nextStrategyState?: AdaptiveCanonicalProgramState | null;
+}
+
+export interface AdaptiveCanonicalProgramOccurrenceRecord {
+  schemaVersion?: number;
+  instanceId: string;
+  definition: AdaptiveCanonicalProgramDefinitionReference;
+  blockId: string;
+  roleId: string;
+  occurrenceId: string;
+  status: AdaptiveCanonicalProgramOccurrenceStatus;
+  beforeRevision: number;
+  afterRevision: number;
+}
+
+export interface AdaptiveCanonicalProgramStateProposalDocument {
+  schemaVersion?: number;
+  instanceId: string;
+  definition: AdaptiveCanonicalProgramDefinitionReference;
+  expectedRevision: number;
+  nextState: AdaptiveCanonicalProgramPlanningState;
+  occurrence: AdaptiveCanonicalProgramOccurrenceRecord;
+}
+
+export interface AdaptiveCanonicalProgramAcceptanceRequest {
+  schemaVersion?: number;
+  advancement: AdaptiveCanonicalProgramAdvancementRequest;
+  proposal: AdaptiveCanonicalProgramStateProposalDocument;
+}
+
+export interface AdaptiveProgramsLibraryVisitSelection {
+  selection: AdaptiveProgramsLibrarySelection;
+  instance_id: AdaptivePrimitivesId;
+  athlete_id: AdaptivePrimitivesId;
+  state?: AdaptiveProgramsLifecycleProgramState | null;
+  minutes?: number | null;
+  accessory?: AdaptiveProgramsLibraryAccessory | null;
+  history?: AdaptiveTrainingHistorySnapshot;
+}
+
+export type AdaptiveProgramsVisitSource =
+  | { authored: AdaptiveProgramsCompilerSaved }
+  | { recipe: AdaptiveProgramsLibrarySnapshot }
+  | { selection: AdaptiveProgramsLibraryVisitSelection };
+
+export type AdaptiveProgramsVisitRequestAction = "validate" | "propose" | "accept";
+
+export type AdaptiveProgramsVisitRequestDisposition = "completed" | "skipped";
+
+export interface AdaptiveProgramsVisitLane {
+  stateId: string;
+  state: AdaptiveProgressionPolicyState;
+  initialLoad?: AdaptiveCanonicalMeasurement | null;
+  loadIncrement?: AdaptiveCanonicalMeasurement | null;
+}
+
+export interface AdaptiveProgramsVisitRequest {
+  schemaVersion?: number;
+  source: AdaptiveProgramsVisitSource;
+  action: AdaptiveProgramsVisitRequestAction;
+  disposition?: AdaptiveProgramsVisitRequestDisposition | null;
+  lanes?: Array<AdaptiveProgramsVisitLane>;
+  proposal?: AdaptiveProgramsLifecycleProgramStateProposal | null;
+  localDate?: AdaptiveCanonicalProgramLocalDate | null;
+  as_of?: AdaptivePrimitivesTimestamp | null;
+  observations?: Array<AdaptiveRecoveryObservation>;
+}
+
+export type AdaptiveProgramsLifecycleOccurrenceStatus = "upcoming" | "due" | "overdue" | "completed" | "skipped" | "partial" | "abandoned";
+
+export type AdaptiveProgramsLifecycleSchedulingProvenance = "rotation_next" | "weekday_match" | "frequency_sequence" | "explicit_date" | "hybrid_sequence";
+
+export interface AdaptiveProgramsLifecycleOccurrence {
+  id: AdaptivePrimitivesId;
+  instance_id: AdaptivePrimitivesId;
+  block_id: AdaptivePrimitivesId;
+  microcycle_index: number;
+  role_id: AdaptivePrimitivesId;
+  sequence_index: number;
+  scheduled_date: string | null;
+  status: AdaptiveProgramsLifecycleOccurrenceStatus;
+  scheduling_provenance: AdaptiveProgramsLifecycleSchedulingProvenance;
+}
+
+export interface AdaptiveProgramsVisitResponse {
+  state: AdaptiveProgramsLifecycleProgramState;
+  occurrence?: AdaptiveProgramsLifecycleOccurrence | null;
+  proposal?: AdaptiveProgramsLifecycleProgramStateProposal | null;
+  future_observations_required: boolean;
+}

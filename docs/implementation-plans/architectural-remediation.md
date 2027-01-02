@@ -1,6 +1,6 @@
 # Caudex architectural remediation plan
 
-1 January 2027 · Planning baseline `4499c78` · S1–S3, B1–B4 and P-A complete · P-B ready
+1 January 2027 · Planning baseline `4499c78` · S1–S3, B1–B4 and P-A–P-B complete · P-C next
 
 This is the implementation reference for the three responsibility audits.
 Use the package dependencies and dispositions here when their recommendations
@@ -548,6 +548,65 @@ successor, change schedule shape, replay stale acceptance and restore pending
 volume decisions without rejecting them. No fabricated performance, duplicate
 turn, reset without consent or alteration of legacy counters.
 
+**Implementation record · 1 January 2027 · working tree based on `3609e08`.**
+P-A and B2 satisfied both prerequisites. P-B resolves P3 and R2, closes the
+unsafe reference replacement in P2 and covers the planning portions of Z1,
+Z2, Z11, Z12, C4 and C5. No architectural decision or dependency changed.
+
+Classic Zig validates a reachable cursor from the revision without replaying
+each turn. The [executor](../contracts/operation-index.md) checks the full
+wire occurrence and successor, retaining completion-only counts. The
+initialized package exposes classic instantiation, resolution, proposal,
+restore and acceptance. Guided plans keep the exact synchronous structural
+model and use checked acceptance. The old two-argument helper remains
+available to existing clients that only need a local consistency check.
+
+[Program visits](../contracts/declarative-programs.md#restore-and-resolve-a-visit)
+share compiler and library validation, readiness selection, disposition and
+successor checks. The PWA saves the proposal metadata alongside its existing
+successor and retains rolling evidence. A miss requires no prescription or
+performance. Restore checks visit order, lane state and pending volume
+without applying a decision. Legacy deterministic receipts can reconstruct
+a proposal. A legacy rolling visit without evidence is labelled unverifiable
+and can only be held if pending. Deleted definitions leave history only.
+Changing kits requires an explicit new run. No automatic cursor or lane
+conversion. The Node authoring example also uses checked acceptance.
+
+**Crossing measurements.** Compact fixture request/result bytes and peak
+live native debug allocator backing bytes, measured over sizing and exact
+fill with Zig 0.16.0 on arm64 macOS, excluding caller buffers:
+
+| Operation | Request | Result | Peak bytes |
+| --- | ---: | ---: | ---: |
+| `validateProgramSnapshot` | 856 | 32 | 6,160,992 |
+| `programVisit` (recipe skip) | 252 | 1,306 | 6,377,138 |
+| `acceptProgramAdvancement` | 2,143 | 239 | 6,160,992 |
+
+All three returned to zero backing bytes after disposal. In fresh WASM
+instances the corresponding linear memory capacities reached 12,976,128,
+13,238,272 and 13,107,200 bytes from 1,310,720. One sizing call and one
+fill per operation, zero retries. One new visit call checks a prepared
+completion or saved receipt. An explicit skip or replay of an older receipt
+uses two (propose and accept). No per-set crossing. Rolling history still
+uses the existing catalog lookup pending L2.
+
+**Verification.** `zig build test-program-planning test-workflows test-c-api wasm test-typescript test-npm-clean check`
+and the Chromium training, authored, guided retry and journal cases cover
+terminal restore, low-budget skips without history, stale state, forged
+proposals, lanes, pending volume, explicit restart and offline reload.
+The first browser pass caught an omitted versus null field comparison.
+Typed validation now checks the supplied successor directly. The architecture
+scan also caught a time namespace reference in calendar arithmetic. The
+validator now uses the same day length as the timestamp parser.
+After fixing an unavailable documentation link in the standalone C bundle
+and freeing local build cache space, `zig build check --summary all` passed
+all 133 steps and 521 tests. All 83 Chromium cases passed with
+`node tests/e2e/run.mjs local training.spec.mjs authored.spec.mjs athlete.spec.mjs athlete-storage.spec.mjs backup-integrity.spec.mjs journal.spec.mjs --workers=4`.
+
+P-C is next in plan order. V1 is independently ready. P-D awaits P-C,
+V2 awaits V1, L1 awaits Q1 and L2 awaits P-D and Q1. Seven packages
+remain through Q1 and nine on the subsequent roadmap.
+
 ### P-C · Effective training context · Z3, C4
 
 **Depends on** B2. Expose `src/athlete_profile.zig` resolution for profile,
@@ -718,9 +777,9 @@ Package references give the implementation and verification criteria.
 | A4 · History diagnosis and partition | B2 diagnosis implemented. Before V2–V3 for partition and review. | Valid reviewed evidence can advance twice. Invalid evidence needs a precise reason. |
 | P1 · Physical setup | Before P-D | Post-hoc rounding disconnects explanations from targets. |
 | P1 · New grid or standalone batch query | Study L5 | First demonstrate inventory gaps or editor demand beyond a visit result. |
-| P2 · Unsafe reference replacement | Before P-B | Frozen recipe identity protects replay. |
+| P2 · Unsafe reference replacement | P-B implemented | Frozen recipe identity protects replay. |
 | P2 · Kit discovery and carry | Later L2 | List and example already cover basic discovery. Restart is a safe interim outcome. |
-| P3 · Missed visit | Before P-B | A miss needs neither feasible work nor completion credit. |
+| P3 · Missed visit | P-B implemented | A miss needs neither feasible work nor completion credit. |
 | P4 · Mixed fixed work | Study L6 | New item semantics affect duration, identity and evidence together. |
 | P5 · Candidate fit | Study L5 | Timing can be shared only under explicit comparable assumptions. |
 | P6 · Replacement planning | Later L4 | Existing batches cover legal edits while lineage stabilizes. |
@@ -731,7 +790,7 @@ Package references give the implementation and verification criteria.
 | E4 · Result narrowing and facts | B2 implemented | Missing sessions have distinct causes that callers must handle. |
 | E5 · Document validation and distance | B3 distance implemented. Before V1 for validation. | Public validity must be usable independently of a draft or start. |
 | R1 · Snapshot restore | Before V1 | Trial transitions exclude valid terminal and boundary states. |
-| R2 · Saved programs | P-A identity baseline implemented. P-B pending | A plausible cursor cannot prove a legal successor. |
+| R2 · Saved programs | P-A and P-B implemented | A plausible cursor cannot prove a legal successor. |
 | R3 · Revision links and stale decisions | Before V1–V4 | Reusing a superseded evaluation violates freshness. |
 | R3 · General impact query | Study L7 | Historical references may be incomplete. Reject automatic rollback because acceptance is a host decision. |
 | R4 · Quick logging | S2 implemented | One transaction covers the workout and receipts. |
@@ -749,8 +808,8 @@ Package references give the implementation and verification criteria.
 
 | Finding | Disposition | Rationale |
 | --- | --- | --- |
-| Z1 · Planner execution | P-A parity baseline implemented. P-B for classic access. Later L1 for remaining structural execution. | Existing wire models differ. Silent replacement would change schedules. |
-| Z2 · Identity | P-A references pinned. P-B for replay guards. Later L1 for shared structural normalization. | JS text rules and frozen inputs cannot be interchanged. |
+| Z1 · Planner execution | P-A parity baseline implemented. P-B classic access implemented. Later L1 for remaining structural execution. | Existing wire models differ. Silent replacement would change schedules. |
+| Z2 · Identity | P-A references pinned. P-B replay guards implemented. Later L1 for shared structural normalization. | JS text rules and frozen inputs cannot be interchanged. |
 | Z3 · Context and goals | Before P-C | Empty overrides and deduplication affect effective inputs. Keep profile editing local. |
 | Z4 · Preflight | B2 implemented | Direct and persistence-backed callers need the same actionable issues. |
 | Z5 · ABI policy | B3 implemented | Equivalent calculations warrant one typed authority. Keep route-specific metadata. |
@@ -759,8 +818,8 @@ Package references give the implementation and verification criteria.
 | Z8 · Start and evaluation | Before V2 | Serialized records cannot preserve slice identity. |
 | Z9 · Completion and retry | S2 implemented for quick logging. Before V4 for finish. Later L4 for edit planning. Keep handles. | Legal changes, durable writes and promise sequencing require different owners. |
 | Z10 · Acceptance and corrections | Before V3–V4. Study L7 for dependency discovery. | Checked bindings cannot establish database freshness or infer missing lineage. |
-| Z11 · Restore and import | S1 implemented. Before V1, P-B | Document validity and destination conflicts need separate checks. Reject mandatory WASM inside database transactions. |
-| Z12 · Load and continuity | Before P-B, P-D. Later L2 for compatible kit changes. | Stop unsafe mutations now while preserving existing planner distinctions. |
+| Z11 · Restore and import | S1 and P-B implemented. V1 pending | Document validity and destination conflicts need separate checks. Reject mandatory WASM inside database transactions. |
+| Z12 · Load and continuity | P-B implemented. P-D pending. Later L2 for compatible kit changes. | Stop unsafe mutations now while preserving existing planner distinctions. |
 | Z13 · Fixed work, timing, forecast | Study L5–L6. Keep forecast loop. Reject general PWA compiler. | No shared authoring contract or demonstrated crossing bottleneck supports broader APIs. |
 | Z14 · Adaptive interpretation | Before V2–V3 for projections. Keep Zig policy. | Existing recovery and fatigue decisions suffice. Reject independent verbs without a standalone use case. |
 | Z15 · Result interpretation | B2 narrowing implemented. Later L3 for analytics. | Failure handling is immediately actionable. Aggregates require stable evidence. |
@@ -776,8 +835,8 @@ Package references give the implementation and verification criteria.
 | C2 · CLI retries | S2 implemented | Replay uses supplied intent and the original result. |
 | C2 · Automation | B4 JSON and batch semantics implemented. Keep aggregate exit behavior. | Scripts need parseable results. Silently changing exit policy breaks existing automation. |
 | C3 · Consumed evidence | Before V2–V4 | Correct raw calls alone cannot prevent duplicate advancement. Keep existing method rules. |
-| C4 · Planning and context | P-A differences pinned. P-B and P-C pending. Later L1 for structural convergence. | Name similarity cannot establish replay equivalence. |
-| C5 · Restore, history and recovery | B4 readback implemented. Before V1, P-B, V4 | Tracking, reporting and programming have different scopes. Reject implicit publication on CLI finish. |
+| C4 · Planning and context | P-A differences pinned. P-B implemented. P-C pending. Later L1 for structural convergence. | Name similarity cannot establish replay equivalence. |
+| C5 · Restore, history and recovery | B4 and P-B implemented. V1 and V4 pending | Tracking, reporting and programming have different scopes. Reject implicit publication on CLI finish. |
 | C6 · Registry, schemas and types | B1 implemented | A clean client needs an executable, offline-decodable contract. |
 | C7 · Errors and representation | B2 diagnostics and ranges implemented. Before V2 for conversion. | A generic recommendation error violates other result types. Shape checks cannot decide evidence validity. |
 | C8 · Existing decisions and entry points | B1 guidance, B2 diagnostics, B3 parity and B4 CLI entry implemented. Before P-D, V2–V3. Later L3–L4. Study L5. | Reach existing facts first. Keep aliases, bounded preview and compact ABI. Reject a symbol per method, mutable athlete runtime and chart framework. |

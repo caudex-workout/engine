@@ -178,6 +178,19 @@ for (const line of guide.split("\\n")) {
     operation.startsWith("list") ? undefined : payload;
   const result = caudex[method](input);
   assert.ok(result, operation);
+  if (operation === "resolvePlannedSession") {
+    const saved = caudex.instantiateClassicProgram({
+      definition: payload.definition, instanceId: payload.instance.id,
+      athleteId: payload.instance.athleteId, lifecycle: "active", configuration: {},
+    });
+    assert.deepEqual(saved.state, payload.state);
+  }
+  if (operation === "programVisit") {
+    assert.equal(result.occurrence.status, "skipped");
+    const acceptance = { ...payload, action: "accept", proposal: result.proposal };
+    assert.equal(caudex.runtime.programVisit(acceptance).state.revision, 1);
+    assert.throws(() => caudex.programVisit({ ...acceptance, disposition: "completed" }), CaudexRuntimeError);
+  }
   if (operation === "recommendProgram") {
     const [first, second] = payload.program.exercises;
     second.progression.stateId = first.progression.stateId;
@@ -369,6 +382,27 @@ function evaluateAdaptive(runtime: RuntimeFacade, request: AdaptiveRequest): Ada
   return runtime.adaptVolume(request);
 }
 void evaluateAdaptive;
+function restoreClassic(
+  runtime: RuntimeFacade,
+  request: import("@caudex-workout/engine").AdaptiveCanonicalProgramInstantiationRequest,
+) {
+  const { instance, state } = runtime.instantiateClassicProgram(request);
+  const snapshot = { definition: request.definition, instance, state };
+  runtime.validateProgramSnapshot(snapshot);
+  const intent = runtime.resolvePlannedSession(snapshot);
+  const advancement = { ...snapshot, intent, status: "skipped" as const };
+  const proposal = runtime.proposeProgramAdvancement(advancement);
+  return runtime.acceptProgramAdvancement({ advancement, proposal }).completedOccurrenceCount;
+}
+void restoreClassic;
+function restoreVisit(
+  runtime: RuntimeFacade, source: import("@caudex-workout/engine").AdaptiveProgramsVisitSource,
+) {
+  const visit = { source, disposition: "skipped" as const };
+  const { proposal } = runtime.programVisit({ ...visit, action: "propose" });
+  return runtime.programVisit({ ...visit, proposal, action: "accept" }).state.revision;
+}
+void restoreVisit;
 function narrow(runtime: RuntimeFacade, evaluate: import("@caudex-workout/engine").AdaptiveInputs) {
   const response = runtime.adaptVolume({ version: 1, operation: { evaluate } });
   if ("invalid" in response.result) return response.result.invalid;

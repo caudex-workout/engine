@@ -9,6 +9,17 @@ import type {
   AdaptiveCanonicalProgramDefinitionValidationRequest,
   AdaptiveCanonicalProgramDefinitionValidationResult,
   AdaptiveCanonicalProgramInstantiationRequest,
+  AdaptiveCanonicalProgramInstantiationResult,
+  AdaptiveCanonicalProgramSnapshotRequest,
+  AdaptiveCanonicalProgramSnapshotResult,
+  AdaptiveCanonicalProgramResolutionRequest,
+  AdaptiveCanonicalPlannedSessionIntentDocument,
+  AdaptiveCanonicalProgramAdvancementRequest,
+  AdaptiveCanonicalProgramStateProposalDocument,
+  AdaptiveCanonicalProgramAcceptanceRequest,
+  AdaptiveCanonicalProgramPlanningState,
+  AdaptiveProgramsVisitRequest,
+  AdaptiveProgramsVisitResponse,
   AdaptiveProgramsCompilerPrepare,
   AdaptiveProgramsCompilerPrepared,
   AdaptiveProgramsCompilerSaved,
@@ -727,6 +738,12 @@ export interface RuntimeFacade {
   validateProgramDefinition(request: AdaptiveCanonicalProgramDefinitionValidationRequest): AdaptiveCanonicalProgramDefinitionValidationResult;
   /** Instantiate a caudex.declarative program, returning its pinned document and initial cursor. */
   instantiateProgram(request: AdaptiveCanonicalProgramInstantiationRequest): AdaptiveProgramsCompilerSaved;
+  instantiateClassicProgram(request: AdaptiveCanonicalProgramInstantiationRequest): AdaptiveCanonicalProgramInstantiationResult;
+  validateProgramSnapshot(request: AdaptiveCanonicalProgramSnapshotRequest): AdaptiveCanonicalProgramSnapshotResult;
+  resolvePlannedSession(request: AdaptiveCanonicalProgramResolutionRequest): AdaptiveCanonicalPlannedSessionIntentDocument;
+  proposeProgramAdvancement(request: AdaptiveCanonicalProgramAdvancementRequest): AdaptiveCanonicalProgramStateProposalDocument;
+  acceptProgramAdvancement(request: AdaptiveCanonicalProgramAcceptanceRequest): AdaptiveCanonicalProgramPlanningState;
+  programVisit(request: AdaptiveProgramsVisitRequest): AdaptiveProgramsVisitResponse;
   prepareProgram(request: AdaptiveProgramsCompilerPrepare): AdaptiveProgramsCompilerPrepared;
   adaptVolume<Op extends AdaptiveRequestOperation>(request: Omit<AdaptiveRequest, "operation"> & { operation: Op }): AdaptiveResponseFor<Op>;
   reviewPreferences(request: PreferenceReviewRequest): PreferenceReviewResult;
@@ -764,6 +781,12 @@ export interface Caudex {
   validateProgramDefinition(request: AdaptiveCanonicalProgramDefinitionValidationRequest): AdaptiveCanonicalProgramDefinitionValidationResult;
   /** Instantiate a caudex.declarative program, returning its pinned document and initial cursor. */
   instantiateProgram(request: AdaptiveCanonicalProgramInstantiationRequest): AdaptiveProgramsCompilerSaved;
+  instantiateClassicProgram(request: AdaptiveCanonicalProgramInstantiationRequest): AdaptiveCanonicalProgramInstantiationResult;
+  validateProgramSnapshot(request: AdaptiveCanonicalProgramSnapshotRequest): AdaptiveCanonicalProgramSnapshotResult;
+  resolvePlannedSession(request: AdaptiveCanonicalProgramResolutionRequest): AdaptiveCanonicalPlannedSessionIntentDocument;
+  proposeProgramAdvancement(request: AdaptiveCanonicalProgramAdvancementRequest): AdaptiveCanonicalProgramStateProposalDocument;
+  acceptProgramAdvancement(request: AdaptiveCanonicalProgramAcceptanceRequest): AdaptiveCanonicalProgramPlanningState;
+  programVisit(request: AdaptiveProgramsVisitRequest): AdaptiveProgramsVisitResponse;
   prepareProgram(request: AdaptiveProgramsCompilerPrepare): AdaptiveProgramsCompilerPrepared;
   adaptVolume<Op extends AdaptiveRequestOperation>(request: Omit<AdaptiveRequest, "operation"> & { operation: Op }): AdaptiveResponseFor<Op>;
   reviewPreferences(request: PreferenceReviewRequest): PreferenceReviewResult;
@@ -801,6 +824,8 @@ export {
 export {
   ProgramDefinitionError,
   acceptProgramAdvancement,
+  acceptCheckedProgramAdvancement,
+  validateProgramSnapshot,
   defineProgram,
   instantiateProgram,
   programs,

@@ -212,6 +212,20 @@ test "rolling readiness selects a recovered muscle at the same accepted cursor" 
     try t.expect((try compose(&arena, second)).plan.origin.role_id.eql(roles[1].id));
     try t.expectEqual(0, saved.state.revision);
     try t.expect(lifecycle.acceptAdvancement(saved.state, second.on_completion) != null);
+    const visit = @import("visit.zig");
+    var request = visit.Request{
+        .source = .{ .recipe = saved },
+        .action = .accept,
+        .as_of = now,
+        .observations = &evidence,
+        .disposition = .completed,
+        .proposal = second.on_completion,
+    };
+    const accepted = try visit.execute(arena.allocator(), request);
+    try t.expect(accepted.occurrence.?.role_id.eql(roles[1].id));
+    try t.expect(accepted.future_observations_required);
+    request.proposal = first.on_completion;
+    try t.expectError(error.StateMismatch, visit.execute(arena.allocator(), request));
 }
 
 test "accessory and time overrides leave shared defaults and saved session replay intact" {
@@ -336,4 +350,73 @@ test "v2 timing admits required work and the accessory at their respective thres
     request.available_equipment_ids = &.{};
     const travel = try compose(&arena, try prepare(&arena, try instantiate(&arena, request), &.{}));
     try t.expect(travel.plan.metrics.estimated_duration_minutes.? < 33);
+}
+
+test "recipe visit skips without history or feasible budget and pins the kit" {
+    var arena = Arena.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const visit = @import("visit.zig");
+    const original = try example(&arena, .{ .id = .intermediate_strength_hypertrophy, .version = 2 });
+    const source = library.VisitSelection{
+        .selection = original.selection,
+        .instance_id = original.instance_id,
+        .athlete_id = original.athlete_id,
+        .minutes = 1,
+    };
+    var request = visit.Request{ .source = .{ .selection = source }, .action = .propose, .disposition = .skipped };
+    const first = try visit.execute(a, request);
+    try t.expect(!first.future_observations_required);
+    try t.expectEqual(.skipped, first.occurrence.?.status);
+    request.proposal = first.proposal;
+    request.action = .accept;
+    const accepted = try visit.execute(a, request);
+    try t.expectEqual(1, accepted.state.completed_occurrences);
+    request.source.selection.state = accepted.state;
+    try t.expectError(error.StateMismatch, visit.execute(a, request));
+    request.source.selection.minutes = 60;
+    request.action = .validate;
+    request.proposal = null;
+    request.disposition = null;
+    try t.expectError(error.StateMismatch, visit.execute(a, request));
+    request.source.selection = .{
+        .selection = .{ .id = .full_body_2, .equipment = .barbell },
+        .instance_id = original.instance_id,
+        .athlete_id = original.athlete_id,
+    };
+    const validated = try visit.execute(a, request);
+    request.source.selection.state = validated.state;
+    request.source.selection.selection.equipment = .travel;
+    try t.expectError(error.StateMismatch, visit.execute(a, request));
+}
+
+test "rolling skip replays the same history projection as preparation" {
+    const visit = @import("visit.zig");
+    var arena = Arena.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var input = try example(&arena, .{ .id = .rolling_recovered, .equipment = .barbell });
+    input.history = try catalog.exampleHistory(a, .barbell);
+    const saved = try instantiate(&arena, input);
+    const prepared = try prepare(&arena, saved, &.{});
+    var request = visit.Request{
+        .source = .{ .selection = .{
+            .selection = input.selection,
+            .athlete_id = input.athlete_id,
+            .instance_id = input.instance_id,
+            .history = input.history,
+            .state = saved.state,
+        } },
+        .action = .propose,
+        .disposition = .skipped,
+        .as_of = now,
+    };
+    const skipped = try visit.execute(a, request);
+    try t.expect(skipped.future_observations_required);
+    try t.expect(skipped.occurrence.?.id.eql(prepared.on_completion.occurrence_id));
+    request.as_of = try training.Timestamp.parse("2025-12-01T12:00:00Z");
+    try t.expectError(error.InvalidSnapshot, visit.execute(a, request));
+    request.source.selection.history = .{};
+    const unobserved = try visit.execute(a, request);
+    try t.expect(unobserved.occurrence.?.role_id.eql(saved.program.blocks[0].roles[0].id));
 }

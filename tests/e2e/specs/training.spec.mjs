@@ -151,8 +151,9 @@ test("a first-party rotation uses the chosen kit and waits for explicit advancem
   await expect(coach.getByRole("button", { name: "Start program workout" })).toHaveCount(0);
   await kit.selectOption("dumbbell");
   await expect(coach).toContainText("Next visit · 2");
-  await click("Preview workout");
-  await expect(coach).toContainText("Visit 2 · " + entry.rotation.nextRole);
+  await coach.getByRole("button", { name: "Preview workout", exact: true }).click();
+  await expect(coach.getByRole("alert")).toContainText("Restart at visit 1");
+  await expect(coach.getByRole("button", { name: "Start program workout" })).toHaveCount(0);
   await kit.selectOption("travel");
   await expect(coach).toContainText("Next visit · 2");
   await minutes.fill("60");
@@ -249,7 +250,7 @@ test("a held first visit resumes the same instance on Today", async ({ page }) =
   expect(resumed.training.rotation.before).toEqual(resumed.entries[0].rotation.before);
 });
 
-test("a missed visit with a different kit advances once and retains prior exercise targets", async ({ page }) => {
+test("a kit change requires restart and a miss on the saved kit preserves targets", async ({ page }) => {
   const { coach, click, workout } = await training(page, "Track without a program");
   await page.goto("./#program");
   await coach.getByLabel("Built-in program").selectOption("full_body_2");
@@ -263,6 +264,14 @@ test("a missed visit with a different kit advances once and retains prior exerci
   const [first] = (await stored(page))[0].entries;
   await page.goto("./#program");
   await kit.selectOption("dumbbell");
+  await coach.getByRole("button", { name: "Preview workout", exact: true }).click();
+  await expect(coach.getByRole("alert")).toContainText("Restart at visit 1");
+  await expect(coach.getByRole("button", { name: "Mark visit as missed" })).toBeHidden();
+  await coach.getByLabel("Program progress").selectOption("restart");
+  await click("Preview workout");
+  await expect(coach).toContainText("Visit 1 ·");
+  await coach.getByLabel("Program progress").selectOption("resume");
+  await kit.selectOption("travel");
   await click("Preview workout");
   await expect(coach).toContainText("Visit 2 · " + first.rotation.nextRole);
   page.once("dialog", dialog => dialog.dismiss());
@@ -276,7 +285,8 @@ test("a missed visit with a different kit advances once and retains prior exerci
   expect(saved.entries[0]).toEqual(first);
   const miss = saved.entries[1];
   expect(miss.completion).toBeUndefined();
-  expect(miss.rotation).toMatchObject({ missed: true, decision: "advance", selection: { equipment: "dumbbell" },
+  expect(miss.rotation).toMatchObject({ missed: true, decision: "advance", selection: { equipment: "travel" },
+    proposal: { explanation_code: "program.transition.explicit_skip" },
     before: { revision: 1 }, next: { revision: 2 } });
   await page.goto("./#history");
   await coach.getByLabel("Workout type").selectOption("missed");
@@ -319,7 +329,10 @@ test("a legacy journal with independent kits resumes the latest cursor and compa
   const [data] = await stored(page);
   delete data.activeProgramId;
   delete data.programPreferences;
-  for (const { rotation } of data.entries) delete rotation.freshStart;
+  for (const { rotation } of data.entries) {
+    delete rotation.freshStart;
+    delete rotation.proposal;
+  }
   const [first, second] = data.entries.map(entry => entry.rotation);
   expect(first.before.instance_id).not.toEqual(second.before.instance_id);
   const sha256 = createHash("sha256").update(JSON.stringify(data)).digest("hex");
@@ -336,13 +349,16 @@ test("a legacy journal with independent kits resumes the latest cursor and compa
   page.once("dialog", dialog => dialog.accept());
   await click("Mark visit as missed");
   await kit.selectOption("travel");
+  await coach.getByRole("button", { name: "Preview workout", exact: true }).click();
+  await expect(coach.getByRole("alert")).toContainText("Restart at visit 1");
+  await kit.selectOption("dumbbell");
   await click("Preview workout");
   await click("Start program workout");
   const [resumed] = await stored(page);
   expect(resumed.entries.slice(0, 2)).toEqual(data.entries);
   expect(resumed.training.rotation.before.instance_id).toEqual(second.before.instance_id);
   expect(resumed.training.rotation.before.revision).toBe(2);
-  const target = first.evaluation.progressionStateProposals[0].state.data;
+  const target = second.evaluation.progressionStateProposals[0].state.data;
   const [lift] = (await workout()).exercises;
   expect(lift.exerciseId).toBe(target.exerciseId);
   expect(lift.sets[0].targetMetrics).toContainEqual({
@@ -651,6 +667,8 @@ test("unplanned catalog work survives restart without consuming the next prescri
   expect(review.pending.volume.inputs.exposures.at(-1).volume).toMatchObject({
     completed_credit: 2_000_000, prescribed_credit: 0,
   });
+  await page.reload();
+  await expect(coach.getByRole("button", { name: "Accept volume" })).toBeVisible();
   await click("Accept volume");
   const [next] = await stored(page);
   const compose = next.log.findLast(event => event.input.operation?.compose).input.operation.compose;
@@ -1315,4 +1333,40 @@ test("library prescriptions use the collection’s dumbbell grid and usable rang
   expect(amounts).toEqual(new Set([6, 12]));
   await page.reload();
   await expect(field("Load (kg)")).toHaveValue("12");
+});
+
+test("a first recipe skip needs no history and does not freeze an infeasible visit budget", async ({ page }) => {
+  const { coach, click } = await training(page, "Track without a program");
+  await page.goto("./#program");
+  await coach.getByLabel("Built-in program").selectOption("intermediate_strength_hypertrophy");
+  await coach.getByLabel("Time limit (min)").fill("1");
+  await click("Follow built-in program");
+  page.once("dialog", dialog => dialog.accept());
+  await click("Mark visit as missed");
+  await page.reload();
+  await expect(coach).toContainText("Next visit · 2");
+  const [saved] = await stored(page);
+  expect(saved.entries).toHaveLength(1);
+  const [entry] = saved.entries;
+  expect(entry.completion).toBeUndefined();
+  expect(entry.rotation).toMatchObject({ minutes: 1, missed: true, next: { revision: 1 },
+    proposal: { explanation_code: "program.transition.explicit_skip" } });
+  expect(entry.rotation.definitionMinutes).toBeGreaterThan(1);
+});
+
+test("a terminal guided cursor reloads without scheduling another session", async ({ page }) => {
+  const { coach, click } = await training(page);
+  const [initial] = await stored(page);
+  const turns = initial.config.sessions + 1;
+  for (let i = 0; i < turns; i++) {
+    await click("Mark session as missed");
+    await click("Confirm missed session");
+  }
+  const [finished] = await stored(page);
+  expect(finished.planning.state).toMatchObject({ revision: turns, completed: true, completedOccurrenceCount: 0 });
+  await page.reload();
+  await expect(coach).toContainText("Mesocycle complete");
+  await expect(coach.getByRole("alert")).toHaveCount(0);
+  await expect(coach.getByRole("button", { name: "Mark session as missed" })).toHaveCount(0);
+  expect((await stored(page))[0].planning).toEqual(finished.planning);
 });

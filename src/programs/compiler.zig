@@ -527,6 +527,24 @@ pub fn instantiate(arena: Allocator, input: c.ProgramInstantiationRequest) !Save
     return .{ .definition = compiled.document, .instance = instance, .state = lifecycle.initialState(instance) };
 }
 
+pub fn validateSaved(arena: Allocator, saved: Saved) !Compiled {
+    try session.validate(saved.instance);
+    try session.validate(saved.state);
+    if (eq(saved.definition.configurationFingerprint, "auto")) return error.StateMismatch;
+    const result = try compile(arena, saved.definition);
+    if (result != .compiled) return error.InvalidDefinition;
+    const compiled = result.compiled;
+    if (saved.instance.started_on) |date| if (!program_planning.validDate(date)) return error.InvalidRequest;
+    try lifecycle.validateRun(compiled.program, saved.instance, saved.state);
+    return compiled;
+}
+
+pub fn localDate(value: ?c.ProgramLocalDate) !?lifecycle.LocalDate {
+    const date = value orelse return null;
+    if (!program_planning.validDate(date.isoDate)) return error.InvalidRequest;
+    return .{ .iso_date = date.isoDate, .weekday = @enumFromInt(@intFromEnum(date.weekday)) };
+}
+
 pub fn prepare(arena: Allocator, input: Prepare) !Prepared {
     if (input.schemaVersion != 1) return error.UnsupportedVersion;
     if (input.durations.len > hypertrophy.max_duration_estimates) return error.InvalidRequest;
@@ -534,27 +552,12 @@ pub fn prepare(arena: Allocator, input: Prepare) !Prepared {
     try session.validate(input.constraints);
     try session.validate(input.durations);
     const saved = input.saved;
-    try session.validate(saved.instance);
-    try session.validate(saved.state);
-    if (eq(saved.definition.configurationFingerprint, "auto")) return error.StateMismatch;
-    const result = try compile(arena, saved.definition);
-    if (result != .compiled) return error.InvalidDefinition;
-    const compiled = result.compiled;
+    const compiled = try validateSaved(arena, saved);
     const options = compiled.document.authoring orelse return error.InvalidDefinition;
-    if (saved.state.block_index >= compiled.program.blocks.len) return error.InvalidCursor;
-    const block = compiled.program.blocks[saved.state.block_index];
-    const length = definition.scheduleLength(block.schedule);
-    const position = @as(u64, saved.state.microcycle_index) * length + saved.state.session_cursor;
-    if (saved.state.microcycle_index >= block.length.completed_microcycles or
-        saved.state.session_cursor >= length or position != saved.state.block_completed_occurrences or
-        position > saved.state.completed_occurrences) return error.InvalidCursor;
     if (!eq(input.catalogId, options.catalogId) or input.catalogVersion != options.catalogVersion)
         return error.StateMismatch;
     if (input.snapshot.targets.len != 0) return error.InvalidRequest;
-    const local: ?lifecycle.LocalDate = if (input.localDate) |date| blk: {
-        if (!program_planning.validDate(date.isoDate)) return error.InvalidRequest;
-        break :blk .{ .iso_date = date.isoDate, .weekday = @enumFromInt(@intFromEnum(date.weekday)) };
-    } else null;
+    const local = try localDate(input.localDate);
     const planned = try lifecycle.resolvePlannedSession(try arena.alloc(u8, lifecycle.max_occurrence_id_bytes), try arena.alloc(plan.Slot, 16), compiled.program, saved.instance, saved.state, local);
     const intent = planned.intent;
     const source = compiled.document.blocks[saved.state.block_index];

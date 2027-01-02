@@ -12252,8 +12252,7 @@
           "items": {
             "$ref": "#/$defs/AdaptiveCanonicalProgramSessionItem"
           },
-          "maxItems": 16,
-          "minItems": 1
+          "maxItems": 16
         },
         "defaultPolicy": {
           "anyOf": [
@@ -12623,7 +12622,37 @@
         "configurationFingerprint",
         "blocks"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "strategy": {
+            "properties": {
+              "id": {
+                "const": "caudex.fixed-session"
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "blocks": {
+            "items": {
+              "properties": {
+                "sessionRoles": {
+                  "items": {
+                    "properties": {
+                      "items": {
+                        "minItems": 1
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "AdaptiveCanonicalProgramDefinitionValidationRequest": {
       "type": "object",
@@ -12879,6 +12908,933 @@
       "required": [
         "compose",
         "on_completion"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalProgramDefinitionReference": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "configurationFingerprint": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "configurationFingerprint"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalProgramInstanceDocument": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "athleteId": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "definition": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramDefinitionReference"
+        },
+        "startedOn": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lifecycle": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramInstanceLifecycle"
+        },
+        "configuration": {}
+      },
+      "required": [
+        "id",
+        "athleteId",
+        "definition",
+        "lifecycle",
+        "configuration"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalProgramPlanningState": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "instanceId": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "definition": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramDefinitionReference"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "blockIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "microcycleIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "sessionCursor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "completedOccurrenceCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "completed": {
+          "type": "boolean"
+        },
+        "strategyState": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalProgramState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "instanceId",
+        "definition",
+        "revision",
+        "blockIndex",
+        "microcycleIndex",
+        "sessionCursor",
+        "completedOccurrenceCount"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalProgramInstantiationResult": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "instance": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramInstanceDocument"
+        },
+        "state": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramPlanningState"
+        }
+      },
+      "required": [
+        "instance",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalProgramSnapshotRequest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "definition": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramDefinitionDocument"
+        },
+        "instance": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramInstanceDocument"
+        },
+        "state": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramPlanningState"
+        }
+      },
+      "required": [
+        "definition",
+        "instance",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalProgramSnapshotResult": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "valid": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "valid"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalMuscleRole": {
+      "enum": [
+        "primary",
+        "secondary",
+        "stabilizer",
+        "custom"
+      ]
+    },
+    "AdaptiveCanonicalMuscleContribution": {
+      "type": "object",
+      "properties": {
+        "muscleId": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "role": {
+          "$ref": "#/$defs/AdaptiveCanonicalMuscleRole"
+        },
+        "weight": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "muscleId",
+        "role"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalExercise": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "equipmentIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "maxItems": 4096
+        },
+        "movementTags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "maxItems": 4096
+        },
+        "muscleContributions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveCanonicalMuscleContribution"
+          },
+          "maxItems": 4096
+        },
+        "unilateral": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "maxItems": 4096
+        },
+        "attributes": {
+          "anyOf": [
+            {},
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "knowledge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalExerciseKnowledge"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalProgramResolutionRequest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "definition": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramDefinitionDocument"
+        },
+        "instance": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramInstanceDocument"
+        },
+        "state": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramPlanningState"
+        },
+        "localDate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalProgramLocalDate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "catalog": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveCanonicalExercise"
+          },
+          "maxItems": 4096
+        }
+      },
+      "required": [
+        "definition",
+        "instance",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalProgramOccurrenceStatus": {
+      "enum": [
+        "upcoming",
+        "due",
+        "overdue",
+        "completed",
+        "skipped",
+        "partial",
+        "abandoned"
+      ]
+    },
+    "AdaptiveCanonicalProgramExerciseSlot": {
+      "type": "object",
+      "properties": {
+        "slotId": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "exerciseId": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "progression": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgressionAssignment"
+        }
+      },
+      "required": [
+        "slotId",
+        "exerciseId",
+        "progression"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalProgramPlan": {
+      "type": "object",
+      "properties": {
+        "strategy": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramStrategyRef"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalProgramState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exercises": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveCanonicalProgramExerciseSlot"
+          },
+          "maxItems": 4096
+        },
+        "trainingContext": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramTrainingContext"
+        }
+      },
+      "required": [
+        "strategy",
+        "exercises"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalPlannedSessionIntentDocument": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "instanceId": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "definition": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramDefinitionReference"
+        },
+        "blockId": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "roleId": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "occurrenceId": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "scheduledDate": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scheduleStatus": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramOccurrenceStatus"
+        },
+        "planningStateRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "program": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramPlan"
+        }
+      },
+      "required": [
+        "instanceId",
+        "definition",
+        "blockId",
+        "roleId",
+        "occurrenceId",
+        "planningStateRevision",
+        "program"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalProgramAdvancementStatus": {
+      "enum": [
+        "completed",
+        "skipped"
+      ]
+    },
+    "AdaptiveCanonicalProgramAdvancementRequest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "definition": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramDefinitionDocument"
+        },
+        "instance": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramInstanceDocument"
+        },
+        "state": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramPlanningState"
+        },
+        "intent": {
+          "$ref": "#/$defs/AdaptiveCanonicalPlannedSessionIntentDocument"
+        },
+        "status": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramAdvancementStatus"
+        },
+        "nextStrategyState": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalProgramState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "definition",
+        "instance",
+        "state",
+        "intent",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalProgramOccurrenceRecord": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "instanceId": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "definition": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramDefinitionReference"
+        },
+        "blockId": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "roleId": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "occurrenceId": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "status": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramOccurrenceStatus"
+        },
+        "beforeRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "afterRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "instanceId",
+        "definition",
+        "blockId",
+        "roleId",
+        "occurrenceId",
+        "status",
+        "beforeRevision",
+        "afterRevision"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalProgramStateProposalDocument": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "instanceId": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "definition": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramDefinitionReference"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "nextState": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramPlanningState"
+        },
+        "occurrence": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramOccurrenceRecord"
+        }
+      },
+      "required": [
+        "instanceId",
+        "definition",
+        "expectedRevision",
+        "nextState",
+        "occurrence"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalProgramAcceptanceRequest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "advancement": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramAdvancementRequest"
+        },
+        "proposal": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramStateProposalDocument"
+        }
+      },
+      "required": [
+        "advancement",
+        "proposal"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgramsLibraryVisitSelection": {
+      "type": "object",
+      "properties": {
+        "selection": {
+          "$ref": "#/$defs/AdaptiveProgramsLibrarySelection"
+        },
+        "instance_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "athlete_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveProgramsLifecycleProgramState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minutes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accessory": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveProgramsLibraryAccessory"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "history": {
+          "$ref": "#/$defs/AdaptiveTrainingHistorySnapshot"
+        }
+      },
+      "required": [
+        "selection",
+        "instance_id",
+        "athlete_id"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgramsVisitSource": {
+      "type": "object",
+      "properties": {
+        "authored": {
+          "$ref": "#/$defs/AdaptiveProgramsCompilerSaved"
+        },
+        "recipe": {
+          "$ref": "#/$defs/AdaptiveProgramsLibrarySnapshot"
+        },
+        "selection": {
+          "$ref": "#/$defs/AdaptiveProgramsLibraryVisitSelection"
+        }
+      },
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false
+    },
+    "AdaptiveProgramsVisitRequestAction": {
+      "enum": [
+        "validate",
+        "propose",
+        "accept"
+      ]
+    },
+    "AdaptiveProgramsVisitRequestDisposition": {
+      "enum": [
+        "completed",
+        "skipped"
+      ]
+    },
+    "AdaptiveProgramsVisitLane": {
+      "type": "object",
+      "properties": {
+        "stateId": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "state": {
+          "$ref": "#/$defs/AdaptiveProgressionPolicyState"
+        },
+        "initialLoad": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalMeasurement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "loadIncrement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalMeasurement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "stateId",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgramsVisitRequest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "source": {
+          "$ref": "#/$defs/AdaptiveProgramsVisitSource"
+        },
+        "action": {
+          "$ref": "#/$defs/AdaptiveProgramsVisitRequestAction"
+        },
+        "disposition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveProgramsVisitRequestDisposition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lanes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveProgramsVisitLane"
+          },
+          "maxItems": 16
+        },
+        "proposal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveProgramsLifecycleProgramStateProposal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "localDate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalProgramLocalDate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "as_of": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptivePrimitivesTimestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveRecoveryObservation"
+          },
+          "maxItems": 512
+        }
+      },
+      "required": [
+        "source",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgramsLifecycleOccurrenceStatus": {
+      "enum": [
+        "upcoming",
+        "due",
+        "overdue",
+        "completed",
+        "skipped",
+        "partial",
+        "abandoned"
+      ]
+    },
+    "AdaptiveProgramsLifecycleSchedulingProvenance": {
+      "enum": [
+        "rotation_next",
+        "weekday_match",
+        "frequency_sequence",
+        "explicit_date",
+        "hybrid_sequence"
+      ]
+    },
+    "AdaptiveProgramsLifecycleOccurrence": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "instance_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "block_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "microcycle_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "role_id": {
+          "$ref": "#/$defs/AdaptivePrimitivesId"
+        },
+        "sequence_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "scheduled_date": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/AdaptiveProgramsLifecycleOccurrenceStatus"
+        },
+        "scheduling_provenance": {
+          "$ref": "#/$defs/AdaptiveProgramsLifecycleSchedulingProvenance"
+        }
+      },
+      "required": [
+        "id",
+        "instance_id",
+        "block_id",
+        "microcycle_index",
+        "role_id",
+        "sequence_index",
+        "scheduled_date",
+        "status",
+        "scheduling_provenance"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveProgramsVisitResponse": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/AdaptiveProgramsLifecycleProgramState"
+        },
+        "occurrence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveProgramsLifecycleOccurrence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "proposal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveProgramsLifecycleProgramStateProposal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "future_observations_required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "state",
+        "future_observations_required"
       ],
       "additionalProperties": false
     }

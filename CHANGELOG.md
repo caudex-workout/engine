@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Added checked program restore and advancement through the
+  [v1 executor](docs/contracts/operation-index.md) and initialized npm engine.
+  Authored and library visits can be skipped without composing a workout.
+  Existing structural runs retain their original counters. In the reference
+  PWA, choose **Restart at visit 1** to change a running recipe’s equipment
+  kit. Existing history stays available.
+
 - New reference PWA plans and rotation receipts record the
   [planner model and version](docs/contracts/planner-identity.md).
   Existing backups remain readable without converting counters or cursors.

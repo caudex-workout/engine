@@ -366,7 +366,7 @@ test("missing equipment does not prevent confirming a missed authored workout", 
   expect(after.entries).toHaveLength(2);
   expect(after.entries[0]).toEqual(saved.entries[0]);
   expect(after.entries[1].rotation).toMatchObject({
-    missed: true, decision: "advance", before: saved.entries[0].rotation.next,
+    missed: true, decision: "advance", proposal: { explanation_code: "program.transition.explicit_skip" }, before: saved.entries[0].rotation.next,
   });
   expect(after.entries[1].completion).toBeUndefined();
   await page.reload();
@@ -475,6 +475,7 @@ test("a legacy authored backup retains pinned workouts and accepted targets with
     const data = structuredClone(saved);
     delete data.activeProgramId;
     delete data.entries[0].rotation.planner;
+    delete data.entries[0].rotation.proposal;
     delete data.authoredPrograms[0].strategy;
     for (const role of data.authoredPrograms[0].roles) delete role.restDays;
     const sha256 = createHash("sha256").update(JSON.stringify(data)).digest("hex");
@@ -524,6 +525,10 @@ test("restore rejects mismatched program pins, modes, lanes and cursors before r
       row => { row.activeProgramId = "missing-program"; },
       row => { row.entries[0].rotation.restTaken = 8; },
       row => { row.authoredPrograms[0].roles[0].inherited[0] = true; },
+      row => { row.entries[0].rotation.evaluation.progressionStateProposals[0].state.data.target = 0; },
+      row => { row.entries[0].rotation.proposal.occurrence_id.bytes = "another-turn"; },
+      row => { row.entries[0].rotation.proposal.explanation_code = "program.transition.explicit_skip"; },
+      row => { row.entries.push(structuredClone(row.entries[0])); row.entries[1].completion.id += "-copy"; },
       row => { row.entries[0].rotation.next.session_cursor = 100; },
       row => { row.entries[0].rotation.next.session_cursor = 0; },
       row => { row.entries[0].rotation.next.microcycle_index++; },

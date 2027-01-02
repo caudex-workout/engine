@@ -129,6 +129,53 @@ fn instantiate(arena: std.mem.Allocator, input: Instantiate, entry: catalog.Entr
     const exercises = try catalog.example(arena, mode);
     if (try checkHistory(exercises, input.history) < entry.minimum_history)
         return .{ .missing = .{ .code = .history, .minimum = entry.minimum_history } };
+    return buildSnapshot(arena, input, entry, mode, exercises, .training);
+}
+
+/// Frozen recipe identity can be reconstructed without meeting today's
+/// training prerequisites. History is optional evidence for rolling order.
+pub const VisitSelection = struct {
+    selection: Selection,
+    instance_id: Id,
+    athlete_id: Id,
+    state: ?lifecycle.ProgramState = null,
+    minutes: ?u16 = null,
+    accessory: ?Accessory = null,
+    history: training.HistorySnapshot = .{},
+};
+
+fn restore(arena: std.mem.Allocator, input: VisitSelection) !Snapshot {
+    if (input.history.workouts.len > 256 or input.minutes == 0) return error.InvalidSnapshot;
+    try workflow.validate(input);
+    const response = try execute(arena, .{ .select = input.selection });
+    if (response != .selected) return error.InvalidSnapshot;
+    const entry = response.selected;
+    const mode = input.selection.equipment orelse entry.default_equipment;
+    const result = try buildSnapshot(arena, .{
+        .selection = input.selection,
+        .instance_id = input.instance_id,
+        .athlete_id = input.athlete_id,
+        .available_equipment_ids = &.{},
+        .history = input.history,
+        .accessory = input.accessory,
+        .minutes = input.minutes,
+    }, entry, mode, try catalog.example(arena, mode), .scheduling);
+    if (result != .saved) return error.InvalidSnapshot;
+    var saved = result.saved;
+    if (input.state) |state| saved.state = state;
+    try lifecycle.validateRun(saved.program, saved.instance, saved.state);
+    return saved;
+}
+
+fn buildSnapshot(
+    arena: std.mem.Allocator,
+    input: Instantiate,
+    entry: catalog.Entry,
+    mode: catalog.Equipment,
+    exercises: training.ExerciseCatalog,
+    purpose: enum { training, scheduling },
+) !Response {
+    const equipment = catalog.equipmentIds(mode);
     const recipes = catalog.roles(entry.id);
     const minutes = input.minutes orelse entry.default_minutes;
     const roles = try arena.alloc(definition.Role, recipes.len);
@@ -144,7 +191,7 @@ fn instantiate(arena: std.mem.Allocator, input: Instantiate, entry: catalog.Entr
         for (recipe.movements, 0..) |movement, j| {
             const optional = j + 1 == items.len;
             // Preserve v1's minimum-budget failure before validating overrides.
-            if (optional and entry.version == 1 and minutes < required)
+            if (purpose == .training and optional and entry.version == 1 and minutes < required)
                 return .{ .missing = .{ .code = .minutes, .minimum = required } };
             var exercise = try Id.parse(catalog.exerciseId(mode, movement));
             if (input.accessory) |override| {
@@ -158,7 +205,7 @@ fn instantiate(arena: std.mem.Allocator, input: Instantiate, entry: catalog.Entr
                 }
             }
             items[j] = try makeItem(arena, entry, mode, recipe.id, exercise, j, optional);
-            if (!optional) {
+            if (purpose == .training and !optional) {
                 const estimate = try slotEstimate(
                     entry.version,
                     exercises,
@@ -340,9 +387,9 @@ fn checkSaved(arena: std.mem.Allocator, saved: Snapshot) !void {
             if (item.selection != .fixed or lane.method != .policy) return error.InvalidSnapshot;
         }
     }
-    const completed = @as(u64, saved.state.microcycle_index) * block.roles.len + saved.state.session_cursor;
-    if (completed != saved.state.block_completed_occurrences or
-        completed != saved.state.completed_occurrences) return error.InvalidCursor;
+    var issues: [64]definition.Issue = undefined;
+    if ((try definition.validate(saved.program, &issues)).len != 0) return error.InvalidDefinition;
+    try lifecycle.validateRun(saved.program, saved.instance, saved.state);
     const expected = try fingerprint(arena, saved.program, saved.equipment_ids, saved.focus, saved.minutes, saved.catalog, saved.behavior);
     if (!std.mem.eql(u8, expected, saved.program.fingerprint)) return error.StateMismatch;
 }
@@ -371,13 +418,59 @@ fn rollingIndex(arena: std.mem.Allocator, input: Prepare) !usize {
     return best;
 }
 
-fn prepare(arena: std.mem.Allocator, input: Prepare) !Prepared {
-    const saved = input.saved;
-    if (input.observations.len > recovery.max_observations) return error.InvalidSnapshot;
-    try checkSaved(arena, saved);
+pub const VisitRun = struct {
+    program: definition.ProgramDefinition,
+    instance: lifecycle.ProgramInstance,
+    state: lifecycle.ProgramState,
+    rolling: bool = false,
+};
+
+/// Reconstruct the frozen snapshot or validate the supplied one before
+/// applying the same optional readiness projection used by preparation.
+pub fn visitRun(
+    arena: std.mem.Allocator,
+    source: union(enum) { recipe: Snapshot, selection: VisitSelection },
+    as_of: ?training.Timestamp,
+    observations: []const recovery.Observation,
+) !VisitRun {
+    if (observations.len > recovery.max_observations or
+        (as_of == null and observations.len != 0)) return error.InvalidRequest;
+    try workflow.validate(as_of);
+    try workflow.validate(observations);
+    const saved = switch (source) {
+        .recipe => |snapshot| blk: {
+            try workflow.validate(snapshot);
+            try checkSaved(arena, snapshot);
+            break :blk snapshot;
+        },
+        .selection => |selection| try restore(arena, selection),
+    };
+    return .{
+        .program = if (as_of) |instant|
+            (try project(arena, saved, instant, observations)).program
+        else
+            saved.program,
+        .instance = saved.instance,
+        .state = saved.state,
+        .rolling = saved.behavior == .rolling,
+    };
+}
+
+const Projection = struct { program: definition.ProgramDefinition, index: usize };
+
+fn project(
+    arena: std.mem.Allocator,
+    saved: Snapshot,
+    as_of: training.Timestamp,
+    observations: []const recovery.Observation,
+) !Projection {
     var program = saved.program;
     const cursor = saved.state.session_cursor;
-    const index = if (saved.behavior == .rolling) try rollingIndex(arena, input) else cursor;
+    const index = if (saved.behavior == .rolling) try rollingIndex(arena, .{
+        .saved = saved,
+        .as_of = as_of,
+        .observations = observations,
+    }) else cursor;
     if (index != cursor) {
         const blocks = try arena.dupe(definition.Block, program.blocks);
         const rotation = &blocks[0].schedule.rotation;
@@ -386,6 +479,16 @@ fn prepare(arena: std.mem.Allocator, input: Prepare) !Prepared {
         rotation.role_ids = ids;
         program.blocks = blocks;
     }
+    return .{ .program = program, .index = index };
+}
+
+fn prepare(arena: std.mem.Allocator, input: Prepare) !Prepared {
+    const saved = input.saved;
+    if (input.observations.len > recovery.max_observations) return error.InvalidSnapshot;
+    try checkSaved(arena, saved);
+    const projected = try project(arena, saved, input.as_of, input.observations);
+    const program = projected.program;
+    const index = projected.index;
     const planned = try lifecycle.resolvePlannedSession(
         try arena.alloc(u8, lifecycle.max_occurrence_id_bytes),
         try arena.alloc(planner.Slot, 4),

@@ -159,6 +159,9 @@ fn executeDispatch(runtime: *Runtime, input: []const u8, out: *OwnedBuffer) Exec
         .instantiateProgram => executeProgramInstantiation(runtime, writer.buffered(), out),
         .prepareProgram => executeProgramPreparation(runtime, writer.buffered(), out),
         .resolvePlannedSession => executePlannedSessionResolution(runtime, writer.buffered(), out),
+        .programVisit => executeProgramVisit(runtime, writer.buffered(), out),
+        .validateProgramSnapshot => executeProgramSnapshotValidation(runtime, writer.buffered(), out),
+        .acceptProgramAdvancement => executeProgramAcceptance(runtime, writer.buffered(), out),
         .proposeProgramAdvancement => executeProgramAdvancement(runtime, writer.buffered(), out),
         .rankExercises => executeExerciseSelection(runtime, writer.buffered(), out, false),
         .findSubstitutes => executeExerciseSelection(runtime, writer.buffered(), out, true),
@@ -448,12 +451,16 @@ fn executeProgramPreparation(
     defer arena.deinit();
     const prepared = program_compiler.prepare(arena.allocator(), request.value) catch |err|
         return mapProgramCompilerError(err);
+    return encodeProgramResult(runtime, prepared, out);
+}
+
+fn encodeProgramResult(runtime: *Runtime, value: anytype, out: *OwnedBuffer) ExecuteError!void {
     // The adaptive wire contract includes explicit nulls for phase provenance
     // and other optional values, including fields with no decoding default.
     const bytes = try runtime.allocator().alloc(u8, max_result_bytes);
     errdefer runtime.allocator().free(bytes);
     var writer = std.Io.Writer.fixed(bytes);
-    std.json.Stringify.value(prepared, .{}, &writer) catch return error.OutputLimitReached;
+    std.json.Stringify.value(value, .{}, &writer) catch return error.OutputLimitReached;
     out.* = .{ .data = bytes.ptr, .len = writer.buffered().len, .capacity = bytes.len };
 }
 
@@ -482,7 +489,7 @@ fn executePlannedSessionResolution(
     );
     const definition = try translateProgramDefinition(allocator, request.value.definition);
     const instance = try translateProgramInstance(request.value.instance);
-    const state = try translateProgramPlanningState(request.value.state);
+    const state = try translateProgramPlanningState(definition, instance, request.value.state);
     const local_date: ?program_planning.LocalDate = if (request.value.localDate) |date| blk: {
         if (!program_planning.validDate(date.isoDate)) return error.InvalidRequest;
         break :blk .{
@@ -866,6 +873,70 @@ fn compositionScore(score: planning_model.ScoreVector) canonical.CompositionScor
     };
 }
 
+fn executeProgramVisit(runtime: *Runtime, input: []const u8, out: *OwnedBuffer) ExecuteError!void {
+    const visit = caudex.programs.visit;
+    const request = try canonical_json.decodeValue(
+        visit.Request,
+        runtime.allocator(),
+        input,
+        .{ .max_collection_items = 100_000 },
+    );
+    defer request.deinit();
+    if (request.value.schemaVersion != 1) return error.UnsupportedVersion;
+    var arena = std.heap.ArenaAllocator.init(runtime.allocator());
+    defer arena.deinit();
+    const result = visit.execute(arena.allocator(), request.value) catch |err|
+        return mapProgramCompilerError(err);
+    return encodeProgramResult(runtime, result, out);
+}
+
+fn executeProgramSnapshotValidation(
+    runtime: *Runtime,
+    input: []const u8,
+    out: *OwnedBuffer,
+) ExecuteError!void {
+    const request = try canonical_json.decodeValue(
+        canonical.ProgramSnapshotRequest,
+        runtime.allocator(),
+        input,
+        .{ .max_collection_items = 100_000 },
+    );
+    defer request.deinit();
+    if (request.value.schemaVersion != 1) return error.UnsupportedVersion;
+    var arena = std.heap.ArenaAllocator.init(runtime.allocator());
+    defer arena.deinit();
+    const value = request.value;
+    try validateProgramSnapshotReferences(value.definition, value.instance, value.state);
+    const definition = try translateProgramDefinition(arena.allocator(), value.definition);
+    _ = try translateProgramPlanningState(definition, try translateProgramInstance(value.instance), value.state);
+    return encodeOwned(runtime, canonical.ProgramSnapshotResult{ .valid = true }, out);
+}
+
+fn executeProgramAcceptance(
+    runtime: *Runtime,
+    input: []const u8,
+    out: *OwnedBuffer,
+) ExecuteError!void {
+    const request = try canonical_json.decodeValue(
+        canonical.ProgramAcceptanceRequest,
+        runtime.allocator(),
+        input,
+        .{ .max_collection_items = 100_000 },
+    );
+    defer request.deinit();
+    if (request.value.schemaVersion != 1) return error.UnsupportedVersion;
+    var arena = std.heap.ArenaAllocator.init(runtime.allocator());
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const expected = try programAdvancement(allocator, request.value.advancement);
+    // Compare the typed projections, including the completion-only wire
+    // counter, occurrence record and host's opaque strategy payload.
+    const proposed = try std.json.Stringify.valueAlloc(allocator, request.value.proposal, .{});
+    const verified = try std.json.Stringify.valueAlloc(allocator, expected, .{});
+    if (!std.mem.eql(u8, proposed, verified)) return error.InvalidRequest;
+    return encodeOwned(runtime, expected.nextState, out);
+}
+
 fn executeProgramAdvancement(
     runtime: *Runtime,
     input: []const u8,
@@ -878,48 +949,53 @@ fn executeProgramAdvancement(
         .{ .max_collection_items = 100_000 },
     );
     defer request.deinit();
-    if (request.value.schemaVersion != program_planning.schema_version) {
-        return error.UnsupportedVersion;
-    }
     var arena = std.heap.ArenaAllocator.init(runtime.allocator());
     defer arena.deinit();
-    const allocator = arena.allocator();
+    return encodeOwned(runtime, try programAdvancement(arena.allocator(), request.value), out);
+}
+
+fn programAdvancement(
+    allocator: std.mem.Allocator,
+    request: canonical.ProgramAdvancementRequest,
+) ExecuteError!canonical.ProgramStateProposalDocument {
+    if (request.schemaVersion != program_planning.schema_version) return error.UnsupportedVersion;
     try validateProgramSnapshotReferences(
-        request.value.definition,
-        request.value.instance,
-        request.value.state,
+        request.definition,
+        request.instance,
+        request.state,
     );
-    if ((try translateProgramInstance(request.value.instance)).lifecycle != .active or
-        request.value.intent.schemaVersion != program_planning.schema_version) return error.InvalidRequest;
-    if (request.value.intent.planningStateRevision != request.value.state.revision or
-        !std.mem.eql(u8, request.value.intent.instanceId, request.value.instance.id) or
+    const instance = try translateProgramInstance(request.instance);
+    if (instance.lifecycle != .active or
+        request.intent.schemaVersion != program_planning.schema_version) return error.InvalidRequest;
+    if (request.intent.planningStateRevision != request.state.revision or
+        !std.mem.eql(u8, request.intent.instanceId, request.instance.id) or
         !canonicalDefinitionReferencesEqual(
-            request.value.intent.definition,
-            request.value.state.definition,
+            request.intent.definition,
+            request.state.definition,
         )) return error.InvalidRequest;
-    const definition = try translateProgramDefinition(allocator, request.value.definition);
-    const state = try translateProgramPlanningState(request.value.state);
-    if (request.value.state.blockIndex >= request.value.definition.blocks.len) {
+    const definition = try translateProgramDefinition(allocator, request.definition);
+    const state = try translateProgramPlanningState(definition, instance, request.state);
+    if (request.state.blockIndex >= request.definition.blocks.len) {
         return error.InvalidRequest;
     }
-    const block = definition.blocks[request.value.state.blockIndex];
-    if (!std.mem.eql(u8, request.value.intent.blockId, block.id)) return error.InvalidRequest;
-    const role = findProgramRole(block, request.value.intent.roleId) orelse
+    const block = definition.blocks[request.state.blockIndex];
+    if (!std.mem.eql(u8, request.intent.blockId, block.id)) return error.InvalidRequest;
+    const role = findProgramRole(block, request.intent.roleId) orelse
         return error.InvalidRequest;
     const planned = program_planning.PlannedSessionIntent{
         .definition = state.definition,
-        .instance_id = request.value.instance.id,
+        .instance_id = request.instance.id,
         .block_id = block.id,
         .block_phase = block.phase,
         .occurrence = .{
-            .id = request.value.intent.occurrenceId,
-            .instance_id = request.value.instance.id,
+            .id = request.intent.occurrenceId,
+            .instance_id = request.instance.id,
             .block_id = block.id,
             .microcycle_index = state.microcycle_index,
             .role_id = role.id,
             .sequence_index = state.session_cursor,
-            .scheduled_date = request.value.intent.scheduledDate,
-            .status = @enumFromInt(@intFromEnum(request.value.intent.scheduleStatus)),
+            .scheduled_date = request.intent.scheduledDate,
+            .status = @enumFromInt(@intFromEnum(request.intent.scheduleStatus)),
         },
         .role = role,
         .block_default_progression = block.default_progression,
@@ -930,7 +1006,7 @@ fn executeProgramAdvancement(
         definition,
         state,
         planned,
-        switch (request.value.status) {
+        switch (request.status) {
             .completed => .completed,
             .skipped => .skipped,
         },
@@ -941,33 +1017,33 @@ fn executeProgramAdvancement(
     };
     var next_state = programPlanningStateToCanonical(
         next,
-        request.value.state.definition,
-        request.value.nextStrategyState orelse request.value.state.strategyState,
+        request.state.definition,
+        request.nextStrategyState orelse request.state.strategyState,
     );
-    next_state.completedOccurrenceCount = if (request.value.status == .completed)
-        std.math.add(u64, request.value.state.completedOccurrenceCount, 1) catch
+    next_state.completedOccurrenceCount = if (request.status == .completed)
+        std.math.add(u64, request.state.completedOccurrenceCount, 1) catch
             return error.InvalidRequest
     else
-        request.value.state.completedOccurrenceCount;
-    return encodeOwned(runtime, canonical.ProgramStateProposalDocument{
-        .instanceId = request.value.instance.id,
-        .definition = request.value.state.definition,
-        .expectedRevision = request.value.state.revision,
+        request.state.completedOccurrenceCount;
+    return .{
+        .instanceId = request.instance.id,
+        .definition = request.state.definition,
+        .expectedRevision = request.state.revision,
         .nextState = next_state,
         .occurrence = .{
-            .instanceId = request.value.instance.id,
-            .definition = request.value.state.definition,
-            .blockId = request.value.intent.blockId,
-            .roleId = request.value.intent.roleId,
-            .occurrenceId = request.value.intent.occurrenceId,
-            .status = switch (request.value.status) {
+            .instanceId = request.instance.id,
+            .definition = request.state.definition,
+            .blockId = request.intent.blockId,
+            .roleId = request.intent.roleId,
+            .occurrenceId = request.intent.occurrenceId,
+            .status = switch (request.status) {
                 .completed => .completed,
                 .skipped => .skipped,
             },
-            .beforeRevision = request.value.state.revision,
+            .beforeRevision = request.state.revision,
             .afterRevision = next.revision,
         },
-    }, out);
+    };
 }
 
 fn translateProgramDefinition(
@@ -1196,23 +1272,21 @@ fn translateProgramInstance(
 }
 
 fn translateProgramPlanningState(
+    definition: program_planning.ProgramDefinition,
+    instance: program_planning.ProgramInstance,
     source: canonical.ProgramPlanningState,
 ) ExecuteError!program_planning.ProgramState {
-    if (source.schemaVersion != program_planning.schema_version) {
-        return error.UnsupportedVersion;
-    }
-    return .{
-        .instance_id = source.instanceId,
-        .definition = try translateProgramDefinitionReference(source.definition),
-        .revision = source.revision,
-        .block_index = std.math.cast(u16, source.blockIndex) orelse
-            return error.InvalidRequest,
-        .microcycle_index = source.microcycleIndex,
-        .session_cursor = std.math.cast(u16, source.sessionCursor) orelse
-            return error.InvalidRequest,
-        .completed_occurrences = source.completedOccurrenceCount,
-        .complete = source.completed,
-    };
+    if (source.schemaVersion != program_planning.schema_version) return error.UnsupportedVersion;
+    const expected = program_planning.restoreCursor(definition, instance, source.revision) catch
+        return error.InvalidRequest;
+    // Wire completion counts exclude skipped visits. Their exact value is
+    // known only with disposition history, but cannot exceed consumed turns.
+    if (source.completedOccurrenceCount > source.revision or
+        source.blockIndex != expected.block_index or
+        source.microcycleIndex != expected.microcycle_index or
+        source.sessionCursor != expected.session_cursor or
+        source.completed != expected.complete) return error.InvalidRequest;
+    return expected;
 }
 
 fn programPlanningStateToCanonical(
@@ -3556,7 +3630,7 @@ test "versioned dispatcher plans programs without accepting proposals" {
     try std.testing.expectEqualStrings("day", intent.value.roleId);
 
     const intent_json =
-        \\{"schemaVersion":1,"instanceId":"run","definition":{"id":"program","version":"1","configurationFingerprint":"fixture-v1"},"blockId":"block","roleId":"day","occurrenceId":"run:block:0:0:day","planningStateRevision":0,"program":{"strategy":{"id":"caudex.fixed-session","configVersion":1,"config":{}},"exercises":[]}}
+        \\{"schemaVersion":1,"instanceId":"run","definition":{"id":"program","version":"1","configurationFingerprint":"fixture-v1"},"blockId":"block","roleId":"day","occurrenceId":"run:block:0:0:day:unscheduled","planningStateRevision":0,"program":{"strategy":{"id":"caudex.fixed-session","configVersion":1,"config":{}},"exercises":[]}}
     ;
     const advance_request = try std.fmt.allocPrint(std.testing.allocator,
         \\{{"schemaVersion":1,"operation":"proposeProgramAdvancement","payload":{{"schemaVersion":1,"definition":{s},"instance":{s},"state":{s},"intent":{s},"status":"completed"}}}}

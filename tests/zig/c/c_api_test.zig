@@ -293,42 +293,8 @@ test "programming diagnostic survives repeated sizing and a short caller buffer"
         .limited(4096),
     );
     defer t.allocator.free(input);
-    var runtime: ?*c.Runtime = null;
-    try t.expectEqual(c.Status.ok, c.caudex_runtime_create(&runtime));
-    defer c.caudex_runtime_destroy(runtime);
-    var required: usize = 0;
-    try t.expectEqual(c.Status.insufficient_output, c.caudex_runtime_execute(
-        runtime,
-        input.ptr,
-        input.len,
-        null,
-        0,
-        &required,
-    ));
-    try t.expect(required > 0);
-    const output = try t.allocator.alloc(u8, required);
+    const output = try checkSizedResult(input);
     defer t.allocator.free(output);
-    @memset(output, 0xaa);
-    for ([_]usize{ 0, output.len - 1 }) |capacity| {
-        try t.expectEqual(c.Status.insufficient_output, c.caudex_runtime_execute(
-            runtime,
-            input.ptr,
-            input.len,
-            output.ptr,
-            capacity,
-            &required,
-        ));
-        try t.expectEqual(output.len, required);
-        try t.expect(std.mem.allEqual(u8, output, 0xaa));
-    }
-    try t.expectEqual(c.Status.ok, c.caudex_runtime_execute(
-        runtime,
-        input.ptr,
-        input.len,
-        output.ptr,
-        output.len,
-        &required,
-    ));
     const parsed = try std.json.parseFromSlice(std.json.Value, t.allocator, output, .{});
     defer parsed.deinit();
     const issue = (try field(parsed.value.object, "issues")).array.items[0].object;
@@ -360,4 +326,84 @@ test "context diagnostics never turn allocation failure into a profile rejection
         &issue,
     ));
     try std.testing.expect(issue == null);
+}
+
+fn checkSizedResult(input: []const u8) ![]u8 {
+    const t = std.testing;
+    var runtime: ?*c.Runtime = null;
+    try t.expectEqual(c.Status.ok, c.caudex_runtime_create(&runtime));
+    defer c.caudex_runtime_destroy(runtime);
+    var required: usize = 0;
+    try t.expectEqual(c.Status.insufficient_output, c.caudex_runtime_execute(
+        runtime,
+        input.ptr,
+        input.len,
+        null,
+        0,
+        &required,
+    ));
+    try t.expect(required > 0);
+    const output = try t.allocator.alloc(u8, required);
+    errdefer t.allocator.free(output);
+    @memset(output, 0xaa);
+    for ([_]usize{ 0, output.len - 1 }) |capacity| {
+        try t.expectEqual(c.Status.insufficient_output, c.caudex_runtime_execute(
+            runtime,
+            input.ptr,
+            input.len,
+            output.ptr,
+            capacity,
+            &required,
+        ));
+        try t.expectEqual(output.len, required);
+        try t.expect(std.mem.allEqual(u8, output, 0xaa));
+    }
+    try t.expectEqual(c.Status.ok, c.caudex_runtime_execute(
+        runtime,
+        input.ptr,
+        input.len,
+        output.ptr,
+        output.len,
+        &required,
+    ));
+    return output;
+}
+
+test "checked program operations preserve short buffers and return verified results" {
+    const t = std.testing;
+    for ([_][]const u8{
+        "fixtures/operations/validate-program-snapshot-v1.json",
+        "fixtures/operations/accept-program-advancement-v1.json",
+        "fixtures/operations/program-visit-v1.json",
+    }) |path| {
+        const input = try std.Io.Dir.cwd().readFileAlloc(t.io, path, t.allocator, .limited(4096));
+        defer t.allocator.free(input);
+        var failing = t.FailingAllocator.init(std.heap.page_allocator, .{ .fail_index = 0 });
+        var runtime = c.Runtime{ .debug_allocator = .init };
+        runtime.debug_allocator.backing_allocator = failing.allocator();
+        defer _ = runtime.debug_allocator.deinit();
+        var required: usize = 99;
+        try t.expectEqual(c.Status.out_of_memory, c.caudex_runtime_execute(
+            &runtime,
+            input.ptr,
+            input.len,
+            null,
+            0,
+            &required,
+        ));
+        try t.expectEqual(0, required);
+
+        const output = try checkSizedResult(input);
+        defer t.allocator.free(output);
+        const result = try std.json.parseFromSlice(std.json.Value, t.allocator, output, .{});
+        defer result.deinit();
+        const object = result.value.object;
+        if (object.get("valid")) |valid| {
+            try t.expect(valid.bool);
+        } else if (object.get("occurrence")) |record| {
+            try t.expectEqualStrings("skipped", (try field(record.object, "status")).string);
+        } else {
+            try t.expect((try field(object, "completed")).bool);
+        }
+    }
 }

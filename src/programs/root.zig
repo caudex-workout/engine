@@ -1,5 +1,6 @@
 //! Program lifecycle and composition intent.
 
+pub const visit = @import("visit.zig");
 pub const compiler = @import("compiler.zig");
 pub const library = @import("library.zig");
 pub const goals = @import("goals.zig");

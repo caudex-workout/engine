@@ -25,7 +25,9 @@ interpretation. This mapping authorizes no cursor migration.
 **Explicitly convertible** requires the stated projection and all its inputs.
 **Unsupported** means the comparison would invent or discard semantics.
 For authored and recipe runs, lifecycle governs the cursor. Their public
-preparers return a conditional `on_completion` proposal.
+preparers return a conditional `on_completion` proposal. Use
+[`programVisit`](declarative-programs.md#restore-and-resolve-a-visit) for
+checked acceptance, explicit skips and terminal restore.
 
 | Fact | Classification | Conditions and limits |
 | --- | --- | --- |
@@ -59,7 +61,7 @@ Only compare those two facts across these fixtures. Terminal status depends on t
 | Classic v1 typed (one of two microcycles, two roles each) | 2 | `completed_occurrences` and block count 1 → 2 | no |
 | Classic v1 C/WASM (two one-role microcycles) | 2 | `completedOccurrenceCount` 1 → 1 | yes |
 | Lifecycle v1 typed (two-occurrence limit) | 2 | `completed_occurrences` and block count 1 → 2 | yes |
-| Authored and recipe preparation | — | Unsupported as a skip operation | depends on the saved run |
+| Authored and recipe `programVisit` | 2 | `completed_occurrences` 1 → 2 | depends on the saved run |
 
 The classic executor explicitly projects a completion-only count after typed
 advancement. It omits the block count. Never treat the two state shapes as

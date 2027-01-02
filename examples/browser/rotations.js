@@ -1,5 +1,5 @@
-import { planners, programRun, restRemaining } from "./program-state.js";
-import { authored, authoredWorkout, resolveAuthored } from "./authored.js";
+import { visitReceipt, planners, programRun, restRemaining } from "./program-state.js";
+import { authored, authoredWorkout, compileProgram, resolveAuthored } from "./authored.js";
 import { explanations, rotationKilograms, rotationLoad } from "./views.js";
 import { workout } from "./volume-coach.js";
 import { availableEquipment, constrainSets, loadIncrement } from "./equipment.js";
@@ -59,45 +59,84 @@ function acceptedTargets(athlete, selection, state) {
   return lanes;
 }
 
+// Older readiness-based visits lack the observations that selected the role.
+// Their history remains readable, but a pending decision can only be held.
+function unverifiable(rotation) {
+  return rotation.selection.id === "rolling_recovered" && !rotation.recovery;
+}
+
+export function checkVisit(engine, athlete, rotation, definition) {
+  const { before, next, selection, recovery, proposal } = rotation;
+  const athlete_id = bytes(athlete.id);
+  const instance_id = before.instance_id;
+  let source;
+  if (selection.equipment === "authored") {
+    definition ??= compileProgram(engine, athlete.authoredPrograms.find(p => p.id === selection.id));
+    source = { authored: { definition, state: before,
+      instance: { id: instance_id, athlete_id, definition: before.definition, lifecycle: "active" } } };
+  } else {
+    source = { selection: { selection, instance_id, athlete_id, state: before,
+      minutes: rotation.definitionMinutes ?? rotation.minutes, history: recovery?.history } };
+  }
+  const lanes = unverifiable(rotation) ? undefined : rotation.evaluation?.progressionStateProposals?.map(({ stateId, state }) => {
+    const lift = rotation.prescription.exercises.find(e => e.programming?.stateId === stateId);
+    if (!lift) throw new Error("Unknown progression lane.");
+    const { initialLoad, loadIncrement } = lift.programming.config;
+    return { stateId, state, initialLoad, loadIncrement };
+  });
+  const request = { schemaVersion: 1, source, lanes, as_of: recovery?.as_of, observations: recovery?.observations,
+    disposition: rotation.missed ? "skipped" : "completed" };
+  // The journal keeps the successor in its original field. Bind it to the
+  // proposal before crossing so legacy omitted nulls follow the Zig decoder.
+  const pending = proposal ?? engine.programVisit({ ...request, action: "propose" }).proposal;
+  const result = engine.programVisit({ ...request, action: "accept",
+    proposal: { ...pending, outcome: { advance: next } } });
+  if (selection.equipment !== "authored" && !unverifiable(rotation) && title(result.occurrence.role_id.bytes) !== rotation.role) {
+    throw new Error("The saved visit does not match its program.");
+  }
+}
+
 function resolveLibraryVisit(athlete, library, call, clock, options) {
   const { selection, name, state, prior, minutes, readiness, weights, missed } = options;
+  if (state && prior && prior.selection.equipment !== selection.equipment) {
+    throw new Error("Choose Restart at visit 1 on Programs to use a different kit.");
+  }
+  const instance_id = state?.instance_id ?? bytes(crypto.randomUUID());
+  const athlete_id = bytes(athlete.id);
+  const budget = state ? prior?.definitionMinutes ?? prior?.minutes ?? minutes : missed ? options.defaultMinutes : minutes;
+  const as_of = bytes(clock.now());
+  const observations = readiness ? [{ id: bytes("ready"), observed_at: as_of, valid_for_seconds: 3600,
+    subject: { muscle: bytes(readiness) }, kind: "subjective_readiness", level: "high" }] : [];
+  const rolling = selection.id === "rolling_recovered";
+  // The existing catalog lookup is needed only when projecting actual history.
+  function historyForKit(example) {
+    const base = library({ instantiate: { selection: { ...selection, id: "full_body_2" },
+      available_equipment_ids: example.available_equipment_ids, instance_id, athlete_id, minutes: 60 } });
+    return recentHistory(athlete, base.saved.catalog);
+  }
+  if (missed) {
+    const history = rolling && athlete.entries.length ? historyForKit(library({ example: selection }).example) : undefined;
+    const request = { selection, instance_id, athlete_id, minutes: budget, state, history };
+    const { state: before, proposal, occurrence } = call("programVisit", { schemaVersion: 1,
+      source: { selection: request }, action: "propose", disposition: "skipped", as_of, observations });
+    return { rotation: { planner: planners.recipe, selection, name, role: title(occurrence.role_id.bytes),
+      before, ...visitReceipt(proposal), definitionMinutes: budget, minutes, ...weights,
+      freshStart: !state, ...(rolling && { recovery: { as_of, observations, history } }) } };
+  }
   const { example } = library({ example: selection });
   const absent = missingGear(athlete, example);
-  if (!missed && absent.length) throw new Error("Switch equipment or choose another kit. Missing " + absent.join(", "));
-  const changeKit = state && prior && prior.selection.equipment !== selection.equipment;
+  if (absent.length) throw new Error("Switch equipment or choose another kit. Missing " + absent.join(", "));
   const input = { selection, available_equipment_ids: example.available_equipment_ids,
-    instance_id: state ? state.instance_id : bytes(crypto.randomUUID()),
-    athlete_id: bytes(athlete.id), history: { workouts: [] },
-    // The definition fingerprint includes its original budget. Vary only the compose request.
-    minutes: state && !changeKit ? prior?.definitionMinutes ?? prior?.minutes ?? minutes : minutes };
-  // Every rotation shares its kit catalog. Discover it without supplying sample workouts.
-  const base = library({ instantiate: { ...input, selection: { ...selection, id: "full_body_2" }, minutes: 60 } });
-  input.history = recentHistory(athlete, base.saved.catalog);
-  // A missed visit requires a valid definition but no allocation of work.
-  // Keep its actual time preference separate from this definition budget.
-  if (missed && (!state || changeKit)) input.minutes = 240;
+    instance_id, athlete_id, history: historyForKit(example), minutes: budget };
   const { saved, missing } = library({ instantiate: input });
   if (!saved) throw new Error(missing.code === "minutes" ? "Allow at least " + missing.minimum + " minutes." :
     "Log a completed set with this kit before choosing this program.");
   if (state) {
-    // A library recipe has the same schedule across equipment profiles. Rebind
-    // the cursor only for that specific change, preserving the journal receipt.
-    if (changeKit) {
-      if (state.definition.id.bytes !== selection.id || state.definition.version !== selection.version ||
-          state.definition.fingerprint !== prior.before.definition.fingerprint) {
-        throw new Error("Check the saved program before changing equipment.");
-      }
-      saved.state = { ...state, definition: saved.state.definition };
-    } else {
-      if (state.definition.fingerprint !== saved.program.fingerprint) {
-        throw new Error("This saved program has changed. Restart at visit 1 to use the new definition.");
-      }
-      saved.state = state;
+    if (state.definition.fingerprint !== saved.program.fingerprint) {
+      throw new Error("This saved program has changed. Restart at visit 1 to use the new definition.");
     }
+    saved.state = state;
   }
-  const as_of = bytes(clock.now());
-  const observations = readiness ? [{ id: bytes("ready"), observed_at: as_of, valid_for_seconds: 3600,
-    subject: { muscle: bytes(readiness) }, kind: "subjective_readiness", level: "high" }] : [];
   const { prepared } = call("adaptVolume", { version: 1, operation: {
     program_library: { prepare: { saved, as_of, observations } },
   } }).result.program_library;
@@ -110,7 +149,8 @@ function resolveLibraryVisit(athlete, library, call, clock, options) {
   const nextRole = next.complete || prepared.selection === "readiness" ? undefined :
     title(saved.program.blocks[0].schedule.rotation.role_ids[next.session_cursor].bytes);
   const rotation = { planner: planners.recipe, selection, name, role: title(compose.origin.role_id.bytes), nextRole,
-    phase: compose.origin.phase, before: saved.state, next,
+    phase: compose.origin.phase, before: saved.state, ...visitReceipt(proposal),
+    ...(prepared.selection === "readiness" && { recovery: { as_of, observations, history: input.history } }),
     definitionMinutes: input.minutes, minutes, ...weights, freshStart: !state };
   return { prepared, rotation, saved };
 }
@@ -178,6 +218,11 @@ export function programLibrary(root, athlete, ui, call, clock, start, activeOnly
   if (last && !last.decision) {
     add(root, "h2", "Finish scheduled visit");
     add(root, "p", last.name + " · Visit " + (last.before.revision + 1) + " · " + last.role + " is logged.");
+    if (unverifiable(last)) {
+      add(root, "p", "This visit lacks the original readiness evidence. Keep it as extra work and preview again.");
+      button(root, "Count as extra workout", () => decide("hold"));
+      return;
+    }
     if (last.selection.equipment === "authored" && !athlete.authoredPrograms?.some(p => p.id === last.selection.id)) {
       add(root, "p", "This program was replaced or deleted. The workout stays in History. No current program or targets will change.");
       button(root, "Keep workout in history", () => decide("hold"));
@@ -201,6 +246,7 @@ export function programLibrary(root, athlete, ui, call, clock, start, activeOnly
     } else add(root, "p", last.evaluationError || last.evaluation?.ok === false ?
       "We couldn’t evaluate these sets. Your previous targets stay in place." : "No new targets for this visit.");
     function decide(decision, accept = false) {
+      if (decision === "advance") checkVisit(ui.engine, athlete, last);
       if (accept) last.accepted = true;
       last.decision = decision;
       if (decision === "advance") last.resolvedAt = clock.now();
@@ -294,6 +340,7 @@ export function programLibrary(root, athlete, ui, call, clock, start, activeOnly
     const preview = add(body, "div");
     mode.parentElement.hidden = activeOnly || !position || position.complete;
     let shownKit;
+    let miss, follow;
     const current = () => mode.value === "resume" && !position?.complete ? position : null;
     function refresh() {
       preview.replaceChildren();
@@ -306,14 +353,17 @@ export function programLibrary(root, athlete, ui, call, clock, start, activeOnly
         step.reset(defaults?.step);
       }
       const state = current();
-      status.textContent = state ? "Next visit · " + (state.revision + 1) +
-        ". Changing the time limit or equipment keeps your place and compatible targets." :
+      const changed = state && prior.selection.equipment !== kit.value;
+      if (miss) miss.hidden = Boolean(changed) || mode.value === "restart";
+      if (follow) follow.hidden = Boolean(changed) || mode.value === "restart";
+      status.textContent = changed ? "Next visit · " + (state.revision + 1) +
+        " is saved with the previous kit. Choose Restart at visit 1 on Programs to change kits." : state ? "Next visit · " + (state.revision + 1) +
+        ". Changing the time limit keeps your place and compatible targets." :
         (position?.complete ? "Program complete. " : position ? "Restart replaces visit " + (position.revision + 1) +
           " and its saved targets for this program when you finish the workout, even as extra work. " : "") +
         "This workout starts at visit 1 with starting targets. History and other programs stay saved. Preview changes nothing.";
     }
     body.oninput = refresh;
-    refresh();
     function readSettings() {
       const budget = +minutes.value;
       if (!Number.isInteger(budget) || budget < 1 || budget > 240) throw new Error("Enter 1–240 minutes.");
@@ -321,10 +371,8 @@ export function programLibrary(root, athlete, ui, call, clock, start, activeOnly
         main: main.kilograms(), support: support.kilograms(), step: step.kilograms() };
     }
     if (!activeOnly) {
-      const follow = button(body, activeId === item.id ? "Save program settings" : "Follow built-in program",
+      follow = button(body, activeId === item.id ? "Save program settings" : "Follow built-in program",
         () => ui.followProgram(item.id, readSettings()));
-      // Restart only takes effect when a new visit is logged.
-      mode.onchange = () => follow.hidden = mode.value === "restart";
     }
     function visitOptions() {
       const state = current();
@@ -370,14 +418,13 @@ export function programLibrary(root, athlete, ui, call, clock, start, activeOnly
     }, "secondary");
     preview.before(action);
     if (activeId === item.id && !position?.complete) {
-      const miss = button(body, "Mark visit as missed", () => {
-        const { rotation } = resolveLibraryVisit(athlete, library, call, clock, { ...visitOptions(), missed: true });
+      miss = button(body, "Mark visit as missed", () => {
+        const { rotation } = resolveLibraryVisit(athlete, library, call, clock, { ...visitOptions(), missed: true, defaultMinutes: item.default_minutes });
         return ui.missProgramWorkout({ ...rotation, catalog: [], prescription: { exercises: [] } });
       }, "secondary");
-      // A miss can resolve the current visit, never start a replacement run.
-      mode.addEventListener("change", () => miss.hidden = mode.value === "restart");
       preview.before(miss);
     }
+    refresh();
   }
 }
 

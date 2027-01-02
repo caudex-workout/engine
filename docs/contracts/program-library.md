@@ -83,13 +83,29 @@ if (result != .session) return error.CompositionFailed;
    external loads of 20 kg for main work and 5 kg for assistance, with
    2.5 kg increments, demonstrate the protocol. Calibrate them to the
    athlete and actual equipment before use.
-4. Only after completion, compare the recorded occurrence and expected
-   revision with the saved state. Zig hosts can use
-   `programs.lifecycle.acceptAdvancement(saved.state, prepared.on_completion)`.
-   Portable hosts can store the matching proposal's `outcome.advance` as
-   the new state atomically. Preparation alone never advances the cursor.
-   Save exercise progress separately by lane. A partial or abandoned
-   session requires the host's lifecycle decision.
+4. After completion use [checked acceptance](declarative-programs.md#restore-and-resolve-a-visit)
+   with `source: { recipe: saved }`, `action: "accept"`, `disposition: "completed"`,
+   the original `as_of` and observations, and `proposal: prepared.on_completion`.
+   Save the checked state and occurrence atomically. Save exercise progress
+   separately by lane. A partial or abandoned session requires a host decision.
+
+## Recipe visits without a workout
+
+Supply a frozen snapshot as above or reconstruct it from the exact version,
+equipment, definition minutes, any accessory override, instance and athlete
+IDs and current state. Omit state only when starting a run. For example,
+the [executor fixture](../../fixtures/operations/program-visit-v1.json)
+proposes a first skip with `source.selection`. Scheduling needs no inventory,
+successful prescription or minimum history. A changed kit or budget cannot
+reuse an existing cursor. Start a new instance deliberately to change the pin.
+
+For rolling order, save and replay the original bounded history in the source,
+plus `as_of` and any observations in the request. This uses preparation's
+readiness ranking. Without `as_of`, visits use cursor order and reject
+observations. Missing history contributes no evidence. A true
+`future_observations_required` means readiness can change the next role.
+For validation alone omit the instant and observations. Never infer a
+readiness-selected occurrence from an old cursor alone.
 
 ## Overrides, readiness and replay
 

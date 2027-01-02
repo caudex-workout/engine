@@ -136,6 +136,14 @@ export declare function instantiateProgram(definition: ProgramDefinition, input:
   configuration?: JsonValue;
   strategyState?: ProgramStrategyState;
 }): { instance: ProgramInstance; state: ProgramState };
+export declare function validateProgramSnapshot(input: {
+  definition: ProgramDefinition;
+  instance: ProgramInstance;
+  state: ProgramState;
+}): ProgramValidationResult;
+export declare function acceptCheckedProgramAdvancement(
+  input: Parameters<typeof proposeProgramAdvancement>[0] & { proposal: ProgramStateProposal },
+): ProgramState;
 export declare function resolveNextSession(input: {
   definition: ProgramDefinition;
   instance: ProgramInstance;

@@ -388,6 +388,24 @@ export function instantiateProgram(
   });
 }
 
+/** Validate a persisted structural v1 run without selecting exercises or a next occurrence. */
+export function validateProgramSnapshot(input: {
+  definition: ProgramDefinition;
+  instance: ProgramInstance;
+  state: ProgramState;
+}): ProgramValidationResult {
+  try {
+    assertSnapshots(input.definition, input.instance, input.state);
+    return { valid: true, issues: [] };
+  } catch (error) {
+    if (error instanceof ProgramDefinitionError) return { valid: false, issues: error.issues };
+    const issues: ValidationIssue[] = [];
+    issue(issues, "program.snapshot_invalid", "$",
+      error instanceof TypeError ? error.message : "Invalid structural program snapshot.");
+    return { valid: false, issues };
+  }
+}
+
 export function resolveNextSession(input: {
   definition: ProgramDefinition;
   instance: ProgramInstance;
@@ -400,7 +418,7 @@ export function resolveNextSession(input: {
   if (input.state.completed) throw new TypeError("The program state is complete and has no next session.");
   const block = input.definition.blocks[input.state.blockIndex];
   if (!block) throw new TypeError("Program state references an unknown block.");
-  const scheduled = scheduleEntries(block.schedule, input.occurrence);
+  const scheduled = scheduleEntries(block.schedule);
   const scheduledEntry = scheduled[input.state.sessionCursor];
   const hybridOverride = block.schedule.kind === "hybrid"
     ? block.schedule.overrides.find((candidate) => candidate.occurrenceId === input.occurrence.id)
@@ -463,7 +481,8 @@ export function proposeProgramAdvancement(input: {
   if (input.state.completed || input.instance.lifecycle !== "active") {
     throw new TypeError("Advancement requires an active, unfinished program.");
   }
-  if (!input.intent.occurrenceId || (input.status !== "completed" && input.status !== "skipped")) {
+  if (input.intent.schemaVersion !== 1 || typeof input.intent.occurrenceId !== "string" ||
+      !input.intent.occurrenceId || (input.status !== "completed" && input.status !== "skipped")) {
     throw new TypeError("Advancement requires an occurrence and a completion or skip.");
   }
   if (input.intent.instanceId !== input.instance.id || input.intent.planningStateRevision !== input.state.revision) {
@@ -472,12 +491,13 @@ export function proposeProgramAdvancement(input: {
   if (!sameReference(input.intent.definition, input.state.definition)) throw new TypeError("Planned session intent references a different program definition.");
   const block = input.definition.blocks[input.state.blockIndex];
   if (!block || block.id !== input.intent.blockId) throw new TypeError("Planned session intent does not match the active block.");
-  const scheduledRole = scheduleEntries(block.schedule, { id: input.intent.occurrenceId })[input.state.sessionCursor]?.roleId;
+  const scheduled = scheduleEntries(block.schedule);
+  const scheduledRole = scheduled[input.state.sessionCursor]?.roleId;
   const overriddenRole = block.schedule.kind === "hybrid"
     ? block.schedule.overrides.find((candidate) => candidate.occurrenceId === input.intent.occurrenceId)?.roleId
     : undefined;
   if ((overriddenRole ?? scheduledRole) !== input.intent.roleId) throw new TypeError("Planned session intent does not match the active schedule position.");
-  const scheduleLength = scheduleEntries(block.schedule, { id: input.intent.occurrenceId }).length;
+  const scheduleLength = scheduled.length;
   let blockIndex = input.state.blockIndex;
   let microcycleIndex = input.state.microcycleIndex;
   let sessionCursor = input.state.sessionCursor + 1;
@@ -497,6 +517,7 @@ export function proposeProgramAdvancement(input: {
   }
   const revision = input.state.revision + 1;
   if (!Number.isSafeInteger(revision)) throw new RangeError("Program state revision exceeds the safe-integer range.");
+  assertStrategyState(input.nextStrategyState);
   const nextState: ProgramState = {
     ...clone(input.state),
     revision,
@@ -526,6 +547,17 @@ export function proposeProgramAdvancement(input: {
       afterRevision: revision,
     },
   });
+}
+
+/** Recompute the exact successor from trusted structural v1 inputs before acceptance. */
+export function acceptCheckedProgramAdvancement(
+  input: Parameters<typeof proposeProgramAdvancement>[0] & { proposal: ProgramStateProposal },
+): ProgramState {
+  const expected = proposeProgramAdvancement(input);
+  if (stableJson(input.proposal) !== stableJson(expected)) {
+    throw new TypeError("Program proposal does not match the expected occurrence and successor.");
+  }
+  return expected.nextState;
 }
 
 /** Accepts a proposal locally after an explicit optimistic-revision check. */
@@ -660,6 +692,13 @@ function definitionReference(definition: ProgramDefinition): ProgramDefinitionRe
   };
 }
 
+function assertStrategyState(strategy: ProgramStrategyState | undefined): void {
+  if (strategy !== undefined && (!strategy || !Number.isSafeInteger(strategy.schemaVersion) ||
+      strategy.schemaVersion < 1 || strategy.data === undefined)) {
+    throw new TypeError("Invalid program strategy state.");
+  }
+}
+
 function assertSnapshots(definition: ProgramDefinition, instance: ProgramInstance, state: ProgramState): void {
   const validation = validateProgram(definition);
   if (!validation.valid) throw new ProgramDefinitionError(validation.issues);
@@ -669,19 +708,47 @@ function assertSnapshots(definition: ProgramDefinition, instance: ProgramInstanc
   for (const [name, value] of [["revision", state.revision], ["blockIndex", state.blockIndex], ["microcycleIndex", state.microcycleIndex], ["sessionCursor", state.sessionCursor], ["completedOccurrenceCount", state.completedOccurrenceCount]] as const) {
     if (!Number.isSafeInteger(value) || value < 0) throw new TypeError(`Program state ${name} must be a non-negative safe integer.`);
   }
+  if (instance.schemaVersion !== 1 || state.schemaVersion !== 1 ||
+      typeof instance.id !== "string" || !instance.id ||
+      typeof instance.athleteId !== "string" || !instance.athleteId ||
+      instance.configuration === undefined ||
+      (instance.startedOn !== undefined && typeof instance.startedOn !== "string") ||
+      !["planned", "active", "paused", "completed", "abandoned"].includes(instance.lifecycle)) {
+    throw new TypeError("Invalid program instance or schema version.");
+  }
+  assertStrategyState(state.strategyState);
+  const block = definition.blocks[state.blockIndex];
+  if (!block || typeof state.completed !== "boolean" ||
+      state.completedOccurrenceCount > state.revision) {
+    throw new TypeError("Invalid program block, completion flag or occurrence count.");
+  }
+  // Structural v1 consumes exactly one turn per revision, including skips.
+  // The terminal cursor stays on the final block, one past its last microcycle.
+  let turns = 0;
+  for (const [index, candidate] of definition.blocks.entries()) {
+    const length = scheduleEntries(candidate.schedule).length;
+    if (!length) throw new TypeError("A program schedule must contain a turn.");
+    if (index < state.blockIndex) turns += candidate.microcycleCount * length;
+    if (index !== state.blockIndex) continue;
+    const validCursor = state.completed
+      ? index === definition.blocks.length - 1 && state.microcycleIndex === block.microcycleCount &&
+        state.sessionCursor === 0
+      : state.microcycleIndex < block.microcycleCount && state.sessionCursor < length;
+    if (!validCursor) throw new TypeError("Program cursor is outside its schedule.");
+    turns += state.microcycleIndex * length + state.sessionCursor;
+  }
+  if (turns !== state.revision) throw new TypeError("Program revision does not match its cursor.");
 }
 
 function sameReference(left: ProgramDefinitionReference, right: ProgramDefinitionReference): boolean {
   return left.id === right.id && left.version === right.version && left.configurationFingerprint === right.configurationFingerprint;
 }
 
-function scheduleEntries(schedule: ProgramSchedule, occurrence: ProgramOccurrence): Array<{ roleId: string; weekday?: ProgramWeekday; date?: string }> {
-  if (schedule.kind === "rolling") return schedule.roleIds.map((roleId) => ({ roleId }));
+function scheduleEntries(schedule: ProgramSchedule): Array<{ roleId: string; weekday?: ProgramWeekday; date?: string }> {
   if (schedule.kind === "fixed_weekdays" || schedule.kind === "explicit_dates") return schedule.sessions.map((session) => ({ ...session }));
   if (schedule.kind === "frequency_targeted") {
     return Array.from({ length: schedule.sessionsPerMicrocycle }, (_, index) => ({ roleId: schedule.roleIds[index % schedule.roleIds.length]! }));
   }
-  void occurrence;
   return schedule.roleIds.map((roleId) => ({ roleId }));
 }
 

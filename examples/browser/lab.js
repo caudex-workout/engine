@@ -1,6 +1,6 @@
 import { plateauRequests } from "./plateaus.js";
 import {
-  acceptProgramAdvancement, defineAthleteProfile, defineProgram, diffAthleteProfiles,
+  acceptCheckedProgramAdvancement, defineAthleteProfile, defineProgram, diffAthleteProfiles,
   instantiateProgram, programs, proposeProgramAdvancement, resolveNextSession,
   resolveTrainingContext, toAdaptiveGoals, validateProgram,
 } from "@caudex-workout/engine";
@@ -34,7 +34,7 @@ const helpers = {
   toAdaptiveGoals, defineProgram, validateProgram,
   instantiateStructuralProgram: ({ definition, options }) => instantiateProgram(definition, options),
   resolveNextSession, proposeProgramAdvancement,
-  acceptProgramAdvancement: ({ state, proposal }) => acceptProgramAdvancement(state, proposal),
+  acceptProgramAdvancement: acceptCheckedProgramAdvancement,
 };
 const operations = [...direct, ...Object.keys(helpers)];
 
@@ -145,7 +145,7 @@ function samples(engine, request, { compositionRequest, volumeDemoRequest }) {
     toAdaptiveGoals: resolveTrainingContext(profile, request.trainingContext),
     defineProgram: blueprint, validateProgram: definition, instantiateStructuralProgram: { definition, options },
     resolveNextSession: planning, proposeProgramAdvancement: advancement,
-    acceptProgramAdvancement: { state: planning.state, proposal: proposeProgramAdvancement(advancement) },
+    acceptProgramAdvancement: { ...advancement, proposal: proposeProgramAdvancement(advancement) },
   };
 }
 
