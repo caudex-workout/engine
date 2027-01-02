@@ -938,6 +938,13 @@ export interface AdaptiveSessionComposerSetBudget {
   minutes_per_set: number;
 }
 
+export interface AdaptiveSessionComposerDosePolicyV1 {
+  version?: 1;
+  window_step: number;
+  session_step?: number | null;
+  cost_per_set: number;
+}
+
 export type AdaptiveAthleteProfileEquipmentMode = "unrestricted" | "bodyweight_only" | "limited_equipment";
 
 export type AdaptiveAthleteProfileGoalRequirementKind = "priority" | "maintenance" | "practice";
@@ -1017,6 +1024,7 @@ export interface AdaptiveComposeRequest {
   priorities?: Array<AdaptiveProgramsHypertrophyMusclePriority>;
   readiness_policy?: AdaptiveSessionComposerRecoveryCompositionPolicy;
   budget?: AdaptiveSessionComposerSetBudget | null;
+  dose_policy?: AdaptiveSessionComposerDosePolicyV1 | null;
   goals?: AdaptiveAthleteProfileGoalSet | null;
   goal_sources?: AdaptiveAthleteProfileGoalSources | null;
   goal_managed_slots?: Array<AdaptivePrimitivesId>;
@@ -2094,7 +2102,7 @@ export interface AdaptiveCanonicalExplanation {
   severity: AdaptiveCanonicalSeverity;
 }
 
-export type AdaptiveSessionComposerBinding = "exact" | "hard_cap" | "time_limit" | "recovery_limit" | "slot_omitted" | "minimum_work" | "maximum_sets" | "credit_granularity" | "search_limit";
+export type AdaptiveSessionComposerBinding = "exact" | "hard_cap" | "time_limit" | "recovery_limit" | "slot_omitted" | "minimum_work" | "maximum_sets" | "credit_granularity" | "marginal_utility" | "search_limit";
 
 export interface AdaptiveVolumeCapConflict {
   muscle_id: AdaptivePrimitivesId;
@@ -2123,6 +2131,20 @@ export interface AdaptiveSessionComposerRealization {
   impact: Array<AdaptiveVolumeImpact>;
 }
 
+export interface AdaptiveSessionComposerDoseDecision {
+  scored_credit: number;
+  closest_achieved_credit: number;
+  closest_net: number;
+  search_exhausted: boolean;
+  policy: AdaptiveSessionComposerDosePolicyV1 & { version: 1 };
+  completed_credit: number;
+  first_break: number;
+  second_break: number;
+  benefit: number;
+  cost: number;
+  net: number;
+}
+
 export interface AdaptiveSession {
   bounds?: AdaptiveBoundsReport | null;
   goal_intent?: AdaptiveProgramsGoalsIntent | null;
@@ -2131,6 +2153,7 @@ export interface AdaptiveSession {
   prescription: AdaptiveCanonicalSessionRecommendation;
   explanations: Array<AdaptiveCanonicalExplanation>;
   realization: AdaptiveSessionComposerRealization | null;
+  dose?: AdaptiveSessionComposerDoseDecision | null;
   volume: AdaptiveVolumeState;
   recovery: AdaptiveRecoveryState;
 }
@@ -2324,6 +2347,7 @@ export interface AdaptiveScenariosEvidence {
   plan: AdaptivePlanningProblemResolvedSessionPlan;
   goal_intent: AdaptiveProgramsGoalsIntent | null;
   realization: AdaptiveSessionComposerRealization | null;
+  dose?: AdaptiveSessionComposerDoseDecision | null;
   explanations: Array<AdaptiveCanonicalExplanation>;
 }
 

@@ -45,7 +45,9 @@ function describe(key, path) {
     const [schema, type] = describe(childType, name + title(field));
     const version = field === "version" && [
       "AdaptiveScenariosRequest", "AdaptiveTraceGraph", "AdaptiveRequest", "AdaptiveResponse", "AdaptiveCapabilityRequest", "AdaptiveCapabilityEstimate",
+      "AdaptiveSessionComposerDosePolicyV1",
     ].includes(name);
+    const resolvedDose = name === "AdaptiveSessionComposerDoseDecision" && field === "policy";
     const optionalEnvelope = (name === "AdaptiveRequest" && field === "detail") ||
       (name === "AdaptiveResponse" && field === "trace");
     const defaultedInput = +optional && (optionalEnvelope || ![
@@ -55,10 +57,12 @@ function describe(key, path) {
       "AdaptiveBoundsDiagnostic", "AdaptiveBoundsReport", "AdaptiveProgramsPlateausFinding",
       "AdaptiveProgramsCatalogEntry", "AdaptiveProgramsLibraryMissing",
       "AdaptiveProgramsLifecycleProgramStateProposal",
+      "AdaptiveSessionComposerDoseDecision",
     ].includes(name));
     properties[field] = version ? { const: 1 } : schema;
     if (!defaultedInput) required.push(field);
-    fields.push(`${field}${defaultedInput ? "?" : ""}: ${version ? "1" : type}`);
+    const fieldType = resolvedDose ? `${type} & { version: 1 }` : version ? "1" : type;
+    fields.push(`${field}${defaultedInput ? "?" : ""}: ${fieldType}`);
   }
   if (kind === "union") {
     defs[name] = {type: "object", properties, minProperties: 1, maxProperties: 1, additionalProperties: false};
@@ -70,6 +74,16 @@ function describe(key, path) {
   return reference;
 }
 const oneOf = ["Request", "Response"].map(key => describe("adaptive_workflow." + key)[0]);
+const dose = defs.AdaptiveSessionComposerDosePolicyV1.properties;
+// volume.max_state_credit and the maximum marginal value of one physical set.
+for (const field of [dose.window_step, dose.session_step.anyOf[0]])
+  Object.assign(field, { minimum: 1, maximum: 3_276_800_000_000 });
+dose.cost_per_set.maximum = 4_000_000;
+defs.AdaptiveSessionComposerDoseDecision.properties.policy.required = ["version"];
+Object.assign(defs.AdaptiveComposeRequest, {
+  if: { required: ["dose_policy"], properties: { dose_policy: { type: "object" } } },
+  then: { required: ["budget"], properties: { budget: { type: "object" } } },
+});
 const loadVisit = defs.AdaptiveLoadPlanRequest.properties;
 loadVisit.available.maxItems = 128;
 loadVisit.grids.maxItems = 64;

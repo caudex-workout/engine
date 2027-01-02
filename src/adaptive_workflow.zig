@@ -73,8 +73,13 @@ pub const Session = struct {
     prescription: canonical.SessionRecommendation,
     explanations: []const canonical.Explanation,
     realization: ?composer.Realization,
+    dose: ?composer.DoseDecision = null,
     volume: volume.State,
     recovery: recovery.State,
+
+    pub fn jsonStringify(self: Session, writer: *std.json.Stringify) !void {
+        try session_inputs.stringifyExtension(self, writer, "dose");
+    }
 };
 // Only the ranked prefix of the policy's fixed option buffer is initialized.
 pub const PlateauReview = struct {
@@ -326,6 +331,7 @@ fn composeTraced(arena: std.mem.Allocator, request: ComposeRequest, builder: ?*t
         .readiness = facts.recovery,
         .recovery_policy = input.readiness_policy,
         .budget = input.budget,
+        .dose_policy = input.dose_policy,
     });
     return switch (output) {
         .volume_conflict => |v| .{ .volume_conflict = v },
@@ -347,6 +353,7 @@ fn composeTraced(arena: std.mem.Allocator, request: ComposeRequest, builder: ?*t
                     .prescription = s.prescription.recommendation,
                     .explanations = s.prescription.explanations,
                     .realization = s.realization,
+                    .dose = s.dose,
                     .volume = facts.volume,
                     .recovery = facts.recovery,
                 } };

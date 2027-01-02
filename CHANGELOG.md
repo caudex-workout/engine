@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Added [experimental hypertrophy dose scoring](docs/research/hypertrophy-v1.md)
+  through Zig and [adaptive v1](docs/contracts/adaptive-volume.md#experimental-dose-scoring)
+  for C, WASM and npm. Zig also exposes credit provenance.
+  Exhaustive switches over composer bindings
+  must handle `marginal_utility`. Existing budgets keep their default ranking.
+  Volume replay now rejects repeated contributing set IDs within a workout
+  phase and estimation rejects duplicate muscle rows. Deduplicate inputs
+  as described in the [volume contract](docs/contracts/muscle-volume.md).
+
 - Added [visit load planning](docs/contracts/adaptive-volume.md#visit-load-planning)
   through Zig and adaptive v1 `plan_loads` for C, WASM and initialized npm
   consumers. The reference PWA now keeps setup and load decisions with new

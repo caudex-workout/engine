@@ -81,6 +81,58 @@ The payload and result are limited to 1 MiB each. Use safe integers, up to
 exposure. Standard accounting and planner limits also apply. Regenerate
 declarations and schema with `node tools/dev/generate-adaptation.mjs`.
 
+## Experimental dose scoring
+
+A budgeted `compose` request can opt into `dose_policy` on Zig, C, WASM
+and initialized npm runtimes. The same field applies to a `compare`
+baseline. Omit it or use null for existing closest-credit behavior. Current
+runtimes omit `session.dose` in that case. Older runtimes may reject the
+new input field. Upgrade before sending it and add `marginal_utility` to
+exhaustive handling of realization bindings.
+
+With the unmodified `compose` object from the [shared example](../../examples/browser/adaptive.json),
+try this comparison before accepting any target overlay.
+
+```js
+const dose_policy = {
+  version: 1, window_step: 10_000_000, session_step: 5_000_000,
+  cost_per_set: 3_000_000,
+};
+const { result, trace } = caudex.adaptVolume({
+  version: 1, detail: "concise",
+  operation: { compose: { ...compose, dose_policy } },
+});
+if ("session" in result) {
+  const { realization, dose } = result.session;
+  console.log(realization.binding, dose.net, dose.closest_net);
+}
+```
+
+Three fixed press sets and two fly sets yield 5,000,000 chest credit.
+The closest feasible trial has three fly sets and meets the 6,000,000
+request. With these experimental weights, the extra set adds 2,000,000
+utility and costs 3,000,000. The chosen net is 14,000,000 versus 13,000,000.
+No target or history changes. This comparison illustrates an engineering
+trade-off, without predicting muscle growth.
+
+The policy version defaults to 1. Supply `window_step` in millionths of a
+set-equivalent and `cost_per_set` in utility units per adjustable set.
+Optional `session_step` uses the same units as the window step. Null
+disables session discounting. Each step must be 1–3,276,800,000,000 and
+cost 0–4,000,000. Unsupported versions, out-of-range decoded values or
+missing budgets yield `invalid: "InvalidDosePolicy"`. Wrong wire types or
+unrepresentable integers can fail earlier at decoding.
+
+`scored_credit` is the achieved credit up to the request. `first_break`
+and `second_break` locate the marginal changes in additional credit.
+`closest_achieved_credit` is uncapped and comes from the smallest budget
+with minimum absolute residual among feasible trials. It can equal the
+chosen trial. `closest_net` and `net` are signed. If `search_exhausted`
+is true, at least one trial exhausted search and comparisons cover only
+known feasible trials. Keep each scenario's evidence when sharing plans.
+See the [policy rationale](../research/hypertrophy-v1.md) for equations,
+scope and calibration limits.
+
 ## Evidence and provenance
 
 Use a stable, positive, increasing sequence per instance and muscle across

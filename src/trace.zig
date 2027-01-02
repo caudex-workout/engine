@@ -302,7 +302,23 @@ pub fn session(
     }
     if (s.realization) |r| {
         for (facts.volume.muscles, 0..) |row, i| {
-            if (row.muscle_id.eql(r.muscle_id)) realization(b, r, targets[i]);
+            if (!row.muscle_id.eql(r.muscle_id)) continue;
+            var parent = targets[i];
+            if (s.dose) |dose| {
+                parent = b.add(.{
+                    .stage = .inference,
+                    .code = "volume.dose_net",
+                    .reason = if (dose.search_exhausted) "search_limit" else @tagName(r.binding),
+                    .policy = policy("caudex.session.dose", dose.policy.version),
+                    .muscle_id = r.muscle_id.bytes,
+                    .slot_id = r.slot_id.bytes,
+                    .parent = parent,
+                    .before = b.number(dose.closest_net),
+                    .after = b.number(dose.net),
+                    .unit = "utility",
+                });
+            }
+            realization(b, r, parent);
         }
     }
     for (s.plan.slots, s.prescription.recommendation.exercises) |slot, exercise| {

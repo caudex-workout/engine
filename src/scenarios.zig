@@ -53,6 +53,7 @@ pub const Comparison = struct {
                 selected.plan = evidence.plan;
                 selected.goal_intent = evidence.goal_intent;
                 selected.realization = evidence.realization;
+                selected.dose = evidence.dose;
                 selected.explanations = evidence.explanations;
             }
             return selected;
@@ -73,7 +74,12 @@ pub const Evidence = struct {
     plan: model.ResolvedSessionPlan,
     goal_intent: ?@import("programs/goals.zig").Intent,
     realization: ?@import("session_composer.zig").Realization,
+    dose: ?@import("session_composer.zig").DoseDecision = null,
     explanations: []const @import("canonical.zig").Explanation,
+
+    pub fn jsonStringify(self: Evidence, writer: *std.json.Stringify) !void {
+        try inputs.stringifyExtension(self, writer, "dose");
+    }
 };
 pub const Outcome = union(enum) {
     plan: u8,
@@ -293,6 +299,7 @@ pub fn compare(a: Allocator, request: Request, builder: ?*trace.Builder, comptim
                         .plan = session.plan,
                         .goal_intent = session.goal_intent,
                         .realization = session.realization,
+                        .dose = session.dose,
                         .explanations = session.explanations,
                     };
                     break :blk .{ .plan = @intCast(i) };

@@ -67,6 +67,11 @@ function explainLoad(caudex, compose, slot, detail = "concise") {
   plus method version. Amounts are exact decimal strings. One set equals
   1,000,000 set credits under full credit. Readiness uses millionths and
   carries qualitative confidence. Metric units come from the prescription.
+- With [dose scoring](adaptive-volume.md#experimental-dose-scoring),
+  `volume.dose_net` links the target to the realized credit. Its signed
+  `before` and `after` values compare closest-credit and selected utility
+  under `caudex.session.dose` v1. A `search_limit` reason indicates an
+  incomplete comparison. Read `session.dose` for the inputs and costs.
 - `volume.target` compares completed credit with the preferred minimum,
   then preferred maximum, then minimum if available. A hard cap alone
   supplies no goal. `volume.realized` compares requested and achieved

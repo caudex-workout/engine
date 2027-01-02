@@ -189,6 +189,8 @@ pub fn calculate(backing_allocator: std.mem.Allocator, inputs: Inputs) Calculate
     for (inputs.prescribed_workouts) |workout| {
         _ = primitives.Timestamp.parse(workout.scheduled_at.bytes) catch return error.InvalidScope;
         if (!includes(inputs.scope, workout.scheduled_at)) continue;
+        var set_ids: std.StringHashMapUnmanaged(void) = .empty;
+        defer set_ids.deinit(backing_allocator);
         var exposed = [_]bool{false} ** max_muscles;
         const first = contributions.items.len;
         for (workout.exercises) |exercise_work| {
@@ -196,6 +198,7 @@ pub fn calculate(backing_allocator: std.mem.Allocator, inputs: Inputs) Calculate
                 return error.MissingExercise;
             for (exercise_work.sets) |set| {
                 if (!qualifiesKind(inputs.policy, set.kind)) continue;
+                try registerSet(backing_allocator, &set_ids, exercise.*, set.id);
                 try creditSet(allocator, &muscles, &contributions, &exposed, inputs.policy, exercise.*, .{
                     .phase = .prescribed,
                     .workout_id = workout.id,
@@ -211,6 +214,8 @@ pub fn calculate(backing_allocator: std.mem.Allocator, inputs: Inputs) Calculate
     for (inputs.history.workouts) |workout| {
         _ = primitives.Timestamp.parse(workout.completed_at.bytes) catch return error.InvalidScope;
         if (!includes(inputs.scope, workout.completed_at)) continue;
+        var set_ids: std.StringHashMapUnmanaged(void) = .empty;
+        defer set_ids.deinit(backing_allocator);
         var exposed = [_]bool{false} ** max_muscles;
         const first = contributions.items.len;
         // Count every raw set, including excluded kinds and repeated exercises.
@@ -223,6 +228,7 @@ pub fn calculate(backing_allocator: std.mem.Allocator, inputs: Inputs) Calculate
                 raw_index = std.math.add(u32, raw_index, 1) catch return error.TooManyContributions;
                 if (!qualifiesCompleted(inputs.policy, set)) continue;
                 if (set.completed_at) |at| _ = primitives.Timestamp.parse(at.bytes) catch return error.InvalidScope;
+                try registerSet(backing_allocator, &set_ids, exercise.*, set.id);
                 try creditSet(allocator, &muscles, &contributions, &exposed, inputs.policy, exercise.*, .{
                     .phase = .completed,
                     .workout_id = workout.id,
@@ -281,6 +287,7 @@ pub fn estimate(
     for (work) |item| {
         if (!qualifiesKind(policy, item.kind)) continue;
         const exercise = catalog.find(item.exercise_id) orelse return error.MissingExercise;
+        try validateMuscles(exercise.*);
         for (exercise.muscle_contributions) |muscle| {
             contribution_count = std.math.add(usize, contribution_count, item.set_count) catch
                 return error.TooManyContributions;
@@ -353,6 +360,17 @@ const SetContext = struct {
     at: primitives.Timestamp,
 };
 
+fn registerSet(
+    allocator: std.mem.Allocator,
+    seen: *std.StringHashMapUnmanaged(void),
+    exercise: training.Exercise,
+    set_id: ?primitives.Id,
+) CalculateError!void {
+    const id = set_id orelse return;
+    if (exercise.muscle_contributions.len == 0) return;
+    if ((try seen.getOrPut(allocator, id.bytes)).found_existing) return error.InvalidContribution;
+}
+
 fn creditSet(
     allocator: std.mem.Allocator,
     muscles: *std.ArrayList(Observation),
@@ -398,17 +416,32 @@ fn creditSet(
     }
 }
 
+pub const CreditEstimate = struct {
+    credit: u64,
+    source: enum { role, direct_only, catalog, role_fallback },
+};
+
+/// Resolve one catalog row with provenance. Missing rows remain unknown.
+pub fn explainCredit(policy: CreditPolicy, contribution: training.MuscleContribution) CalculateError!CreditEstimate {
+    try validatePolicy(policy);
+    return resolveCredit(policy, contribution);
+}
+
 fn contributionCredit(policy: CreditPolicy, contribution: training.MuscleContribution) CalculateError!u64 {
-    const credit = switch (policy.mode) {
-        .direct_only => if (contribution.role == .primary) policy.primary_credit else 0,
-        .role_credit => roleCredit(policy, contribution.role),
+    return (try resolveCredit(policy, contribution)).credit;
+}
+
+fn resolveCredit(policy: CreditPolicy, contribution: training.MuscleContribution) CalculateError!CreditEstimate {
+    const result: CreditEstimate = switch (policy.mode) {
+        .direct_only => .{ .credit = if (contribution.role == .primary) policy.primary_credit else 0, .source = .direct_only },
+        .role_credit => .{ .credit = roleCredit(policy, contribution.role), .source = .role },
         .catalog_weight => if (contribution.weight) |weight|
-            try decimalToUnits(weight)
+            .{ .credit = try decimalToUnits(weight), .source = .catalog }
         else
-            roleCredit(policy, contribution.role),
+            .{ .credit = roleCredit(policy, contribution.role), .source = .role_fallback },
     };
-    if (credit > policy.maximum_credit_per_muscle_per_set) return error.InvalidContribution;
-    return credit;
+    if (result.credit > policy.maximum_credit_per_muscle_per_set) return error.InvalidContribution;
+    return result;
 }
 
 fn decimalToUnits(value: primitives.Decimal) CalculateError!u64 {
@@ -433,6 +466,15 @@ fn roleCredit(policy: CreditPolicy, role: training.MuscleRole) u64 {
     };
 }
 
+fn validateMuscles(exercise: training.Exercise) CalculateError!void {
+    if (exercise.muscle_contributions.len > max_muscles) return error.TooManyMuscles;
+    for (exercise.muscle_contributions, 0..) |item, index| {
+        for (exercise.muscle_contributions[0..index]) |prior| {
+            if (prior.muscle_id.eql(item.muscle_id)) return error.InvalidContribution;
+        }
+    }
+}
+
 fn validateInputs(inputs: Inputs) CalculateError!void {
     try validatePolicy(inputs.policy);
     switch (inputs.scope) {
@@ -444,14 +486,8 @@ fn validateInputs(inputs: Inputs) CalculateError!void {
         .all_history, .program_window => {},
     }
     for (inputs.catalog.exercises) |exercise| {
-        if (exercise.muscle_contributions.len > max_muscles) return error.TooManyMuscles;
-        for (exercise.muscle_contributions, 0..) |contribution, index| {
-            _ = try contributionCredit(inputs.policy, contribution);
-            for (exercise.muscle_contributions[0..index]) |prior| {
-                if (prior.muscle_id.eql(contribution.muscle_id))
-                    return error.InvalidContribution;
-            }
-        }
+        try validateMuscles(exercise);
+        for (exercise.muscle_contributions) |contribution| _ = try contributionCredit(inputs.policy, contribution);
     }
     if (inputs.targets.len > max_muscles) return error.TooManyMuscles;
     for (inputs.targets, 0..) |target, index| {
@@ -584,6 +620,15 @@ test "first-party policy separates prescribed completed direct and indirect volu
     defer owned.deinit();
     try std.testing.expectError(error.InvalidContribution, calculate(std.testing.allocator, .{ .catalog = .{ .exercises = &.{exercise} }, .history = .{ .workouts = &.{ workouts[0], workouts[0] } } }));
     try std.testing.expectError(error.InvalidContribution, calculate(std.testing.allocator, .{ .catalog = .{ .exercises = &.{exercise} }, .prescribed_workouts = &.{ prescribed[0], prescribed[0] } }));
+    var repeated = workouts[0];
+    repeated.exercises = &.{ completed_exercises[0], completed_exercises[0] };
+    try std.testing.expectError(error.InvalidContribution, calculate(std.testing.allocator, .{ .catalog = .{ .exercises = &.{exercise} }, .history = .{ .workouts = &.{repeated} } }));
+    var repeated_plan = prescribed[0];
+    repeated_plan.exercises = &.{ prescribed_exercises[0], prescribed_exercises[0] };
+    try std.testing.expectError(error.InvalidContribution, calculate(std.testing.allocator, .{ .catalog = .{ .exercises = &.{exercise} }, .prescribed_workouts = &.{repeated_plan} }));
+    var ambiguous = exercise;
+    ambiguous.muscle_contributions = &.{ exercise.muscle_contributions[0], exercise.muscle_contributions[0] };
+    try std.testing.expectError(error.InvalidContribution, estimate(std.testing.allocator, .{ .exercises = &.{ambiguous} }, &.{.{ .exercise_id = exercise.id, .set_count = 1 }}, .firstParty()));
     const chest_volume = owned.state.find(chest) orelse return error.TestExpectedNonNull;
     try std.testing.expectEqual(@as(u32, 2), chest_volume.prescribed_raw_sets);
     try std.testing.expectEqual(@as(u32, 1), chest_volume.completed_raw_sets);
@@ -756,4 +801,19 @@ test "compound exposure totals are invariant to history order and equivalent off
             std.mem.swap(training.CompletedWorkout, &workouts[0], &workouts[1]);
         }
     }
+}
+
+test "catalog source distinguishes explicit zero from an uncalibrated synergist" {
+    var policy = CreditPolicy.firstParty();
+    policy.mode = .catalog_weight;
+    var row = training.MuscleContribution{ .muscle_id = try .parse("triceps"), .role = .secondary };
+    const fallback = try explainCredit(policy, row);
+    try std.testing.expectEqual(.role_fallback, fallback.source);
+    try std.testing.expectEqual(units_per_set / 2, fallback.credit);
+    row.weight = try .parse("0");
+    const zero = try explainCredit(policy, row);
+    try std.testing.expectEqual(.catalog, zero.source);
+    try std.testing.expectEqual(0, zero.credit);
+    row.weight = try .parse("0.25");
+    try std.testing.expectEqual(units_per_set / 4, (try explainCredit(policy, row)).credit);
 }

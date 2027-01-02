@@ -276,6 +276,55 @@ if (!adaptiveSchema.$defs.AdaptiveRequestOperation.properties.program_library ||
   throw new Error("npm clean-consumer packaging: first-party programs missing from schema or runtime");
 }
 const { evaluate, compose } = JSON.parse(await readFile(new URL("./adaptive.json", import.meta.url)));
+assert.ok(adaptiveSchema.$defs.AdaptiveComposeRequest.properties.dose_policy);
+const legacy = caudex.adaptVolume({ version: 1, operation: { compose } }).result.session;
+assert.equal(legacy.realization.achieved_credit, 6000000);
+assert.equal("dose" in legacy, false);
+const dosePolicy = { version: 1, window_step: 10000000, session_step: 5000000, cost_per_set: 3000000 };
+const doseRequest = { version: 1, operation: { compose: { ...compose, dose_policy: dosePolicy } } };
+const scored = caudex.adaptVolume(doseRequest);
+assert.equal("trace" in scored, false);
+const selected = scored.result.session;
+assert.equal(selected.realization.binding, "marginal_utility");
+assert.equal(selected.realization.achieved_credit, 5000000);
+assert.equal(selected.realization.actual_sets, 2);
+assert.deepEqual(selected.dose, {
+  policy: dosePolicy, completed_credit: 0, first_break: 5000000, second_break: 10000000,
+  scored_credit: 5000000, benefit: 20000000, cost: 6000000, net: 14000000,
+  closest_achieved_credit: 6000000, closest_net: 13000000, search_exhausted: false,
+});
+for (const detail of ["concise", "detailed"]) {
+  const traced = caudex.adaptVolume({ ...doseRequest, detail });
+  assert.deepEqual(traced.result, scored.result);
+  const inference = traced.trace.nodes.findIndex(node => node.code === "volume.dose_net" &&
+    node.policy.id === "caudex.session.dose" && node.policy.version === 1 &&
+    node.before === "13000000" && node.after === "14000000" && node.unit === "utility");
+  assert.ok(inference >= 0);
+  assert.ok(traced.trace.nodes.some(node => node.code === "volume.realized" && node.parent === inference &&
+    node.reason === "marginal_utility" && node.before === "6000000" && node.after === "5000000"));
+}
+const shared = caudex.adaptVolume({ version: 1, operation: { compare: {
+  version: 1, baseline: doseRequest.operation.compose,
+  scenarios: [{ id: { bytes: "same-time" }, delta: { budget_minutes: 45 } }],
+} } }).result.comparison;
+assert.equal(shared.scenarios[0].outcome.plan, 0);
+assert.deepEqual(shared.scenarios[0].evidence.dose, selected.dose);
+const maxCredit = 3276800000000;
+const maxSteps = { window_step: maxCredit, session_step: maxCredit, cost_per_set: 0 };
+const atLimit = caudex.adaptVolume({ version: 1, operation: { compose: { ...compose, dose_policy: maxSteps } } });
+assert.equal(atLimit.result.session.dose.net, 24000000);
+for (const patch of [{ version: 2 }, { window_step: 0 }, { session_step: 0 }, { cost_per_set: 4000001 },
+  { window_step: maxCredit + 1 }, { session_step: maxCredit + 1 }]) {
+  const operation = { compose: { ...compose, dose_policy: { ...dosePolicy, ...patch } } };
+  assert.equal(caudex.adaptVolume({ version: 1, operation }).result.invalid, "InvalidDosePolicy");
+}
+const unbudgeted = { compose: { ...compose, budget: null, dose_policy: dosePolicy } };
+assert.equal(caudex.adaptVolume({ version: 1, operation: unbudgeted }).result.invalid, "InvalidDosePolicy");
+const weeklyOnly = { compose: { ...compose, dose_policy: { window_step: 1, cost_per_set: 4000000 } } };
+const negative = caudex.adaptVolume({ version: 1, operation: weeklyOnly }).result.session.dose;
+assert.equal(negative.policy.version, 1);
+assert.equal(negative.net, -2999996);
+assert.deepEqual(caudex.adaptVolume({ version: 1, operation: { compose } }).result.session, legacy);
 const checked = caudex.adaptVolume({ version: 1, operation: { check_bounds: {
   policy: { max_repetitions: 8 },
   exercises: [{ exercise_id: "row", sets: [{
@@ -397,6 +446,16 @@ function evaluateAdaptive(runtime: RuntimeFacade, request: AdaptiveRequest): Ada
   return runtime.adaptVolume(request);
 }
 void evaluateAdaptive;
+function scoreDose(runtime: RuntimeFacade, compose: import("@caudex-workout/engine").AdaptiveComposeRequest) {
+  const result = runtime.adaptVolume({ version: 1, operation: { compose: {
+    ...compose, dose_policy: { version: 1, window_step: 10000000, session_step: 5000000, cost_per_set: 3000000 },
+  } } }).result;
+  if ("session" in result && result.session.dose) {
+    const net: number = result.session.dose.net;
+    return [net, result.session.dose.closest_net, result.session.realization?.binding === "marginal_utility"];
+  }
+}
+void scoreDose;
 function restoreClassic(
   runtime: RuntimeFacade,
   request: import("@caudex-workout/engine").AdaptiveCanonicalProgramInstantiationRequest,

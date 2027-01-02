@@ -157,6 +157,7 @@ test "adaptive volume agrees byte for byte across direct execution and C ABI" {
         try compose.object.put(allocator, "accepted", .{ .array = states });
         const result = try compareAdaptive(handle, allocator, .{ .compose = compose });
         const session = (try field(result.object, "session")).object;
+        try std.testing.expect(!session.contains("dose"));
         const realization = (try field(session, "realization")).object;
         try std.testing.expectEqual((expected + 3) * 1_000_000, (try field(realization, "achieved_credit")).integer);
         const prescription = (try field(session, "prescription")).object;
@@ -167,6 +168,18 @@ test "adaptive volume agrees byte for byte across direct execution and C ABI" {
             break;
         } else return error.MissingAccessory;
     }
+    _ = compose.object.orderedRemove("accepted");
+    const policy = try std.json.parseFromSliceLeaky(std.json.Value, allocator,
+        \\{"version":1,"window_step":10000000,"session_step":5000000,"cost_per_set":3000000}
+    , .{});
+    try compose.object.put(allocator, "dose_policy", policy);
+    const scored = try compareAdaptive(handle, allocator, .{ .compose = compose });
+    const session = (try field(scored.object, "session")).object;
+    const dose = (try field(session, "dose")).object;
+    try std.testing.expectEqual(14_000_000, (try field(dose, "net")).integer);
+    try std.testing.expectEqual(13_000_000, (try field(dose, "closest_net")).integer);
+    try std.testing.expectEqual(5_000_000, (try field(dose, "scored_credit")).integer);
+    try std.testing.expectEqual(6_000_000, (try field(dose, "closest_achieved_credit")).integer);
 }
 
 test "adaptive volume rejects malformed requests before producing caller output" {

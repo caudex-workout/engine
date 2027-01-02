@@ -37,10 +37,15 @@ pub const ComposeRequest = struct {
     priorities: []const hypertrophy.MusclePriority = &.{},
     readiness_policy: composer.RecoveryCompositionPolicy = .{},
     budget: ?composer.SetBudget = null,
+    dose_policy: ?composer.DosePolicyV1 = null,
     goals: ?profile.GoalSet = null,
     goal_sources: ?profile.GoalSources = null,
     goal_managed_slots: []const planning.Id = &.{},
     options: planning.SolveOptions = .{},
+
+    pub fn jsonStringify(self: ComposeRequest, writer: *std.json.Stringify) !void {
+        try stringifyExtension(self, writer, "dose_policy");
+    }
 };
 
 /// The returned accounting and recovery snapshots borrow the input and arena.
@@ -101,4 +106,21 @@ pub fn validate(value: anytype) error{InvalidInput}!void {
         .int => if (value > 9007199254740991 or value < -9007199254740991) return error.InvalidInput,
         else => {},
     }
+}
+
+// The adaptive contract emits explicit nulls for legacy fields. Omit only
+// the opt-in extension so existing compose and comparison bytes stay stable.
+pub fn stringifyExtension(value: anytype, writer: *std.json.Stringify, comptime extension: []const u8) !void {
+    try writer.beginObject();
+    inline for (std.meta.fields(@TypeOf(value))) |field| {
+        const item = @field(value, field.name);
+        const omit_null = comptime std.mem.eql(u8, field.name, extension);
+        if (@typeInfo(field.type) != .optional or item != null or
+            (!omit_null and writer.options.emit_null_optional_fields))
+        {
+            try writer.objectField(field.name);
+            try writer.write(item);
+        }
+    }
+    try writer.endObject();
 }

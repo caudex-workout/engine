@@ -33,6 +33,7 @@ pub const OwnedSession = struct {
     prescription: programming.OwnedRecommendation,
     impact: []const volume.Impact = &.{},
     realization: ?Realization = null,
+    dose: ?DoseDecision = null,
     rejections: []const planning.solver.Rejection = &.{},
     rejections_truncated: bool = false,
     hard_maximum_minutes: ?u16 = null,
@@ -343,7 +344,64 @@ pub const SetBudget = struct {
     }
 };
 
+/// Experimental allocation weights, independent of physiological units.
+/// All breakpoints and costs are host choices. See docs/research/hypertrophy-v1.md.
+pub const DosePolicyV1 = struct {
+    version: u32 = 1,
+    window_step: u64,
+    session_step: ?u64 = null,
+    cost_per_set: u64,
+
+    fn valid(self: DosePolicyV1) bool {
+        const session = self.session_step orelse self.window_step;
+        return self.version == 1 and self.window_step > 0 and self.window_step <= volume.max_state_credit and
+            session > 0 and session <= volume.max_state_credit and
+            self.cost_per_set <= 4 * volume.units_per_set;
+    }
+
+    /// Integral of the lower of two marginal schedules. Using the earlier
+    /// crossing for each tier avoids discounting the same credit twice.
+    pub fn evaluate(self: DosePolicyV1, completed: u64, proposed: u64, sets: u8) error{InvalidDosePolicy}!DoseDecision {
+        if (!self.valid() or completed > volume.max_state_credit or proposed > volume.max_state_credit)
+            return error.InvalidDosePolicy;
+        const session = self.session_step orelse volume.max_state_credit;
+        const first = @min(self.window_step -| completed, session);
+        const second = @min(2 * self.window_step -| completed, 2 * session);
+        // Bounds above keep benefit <= 4 * max_state_credit and cost <= 255 * 4 sets.
+        const benefit = proposed + @min(proposed, second) + 2 * @min(proposed, first);
+        const cost = self.cost_per_set * sets;
+        const net = @as(i64, @intCast(benefit)) - @as(i64, @intCast(cost));
+        return .{
+            .policy = self,
+            .scored_credit = proposed,
+            .closest_achieved_credit = proposed,
+            .closest_net = net,
+            .completed_credit = completed,
+            .first_break = first,
+            .second_break = second,
+            .benefit = benefit,
+            .cost = cost,
+            .net = net,
+        };
+    }
+};
+
+pub const DoseDecision = struct {
+    scored_credit: u64,
+    closest_achieved_credit: u64,
+    closest_net: i64,
+    search_exhausted: bool = false,
+    policy: DosePolicyV1,
+    completed_credit: u64,
+    first_break: u64,
+    second_break: u64,
+    benefit: u64,
+    cost: u64,
+    net: i64,
+};
+
 pub const CompositionEvidence = struct {
+    dose_policy: ?DosePolicyV1 = null,
     current_volume: volume.State,
     readiness: ?recovery.State = null,
     recovery_policy: RecoveryCompositionPolicy = .{},
@@ -484,6 +542,7 @@ pub const Binding = enum {
     minimum_work,
     maximum_sets,
     credit_granularity,
+    marginal_utility,
     search_limit,
 };
 
@@ -610,6 +669,9 @@ fn validateEvidence(
     evidence: CompositionEvidence,
 ) ?VolumeAwareResult {
     validateLanes(intent.slots) catch |err| return invalid(@errorName(err));
+    if (evidence.dose_policy) |dose| {
+        if (evidence.budget == null or !dose.valid()) return invalid("InvalidDosePolicy");
+    }
     const current = evidence.current_volume;
     if (current.muscles.len > volume.max_muscles or
         policy.volume_targets.len > volume.max_muscles) return invalid("TooManyMuscles");
@@ -674,7 +736,11 @@ pub fn composeWithEvidence(
     const maximum = if (limited) budget.minimum_sets else trials.maximum;
     var best: ?VolumeAwareResult = null;
     defer if (best) |*result| result.deinit();
+    var best_net: i64 = std.math.minInt(i64);
     var best_gap: u64 = std.math.maxInt(u64);
+    var closest_credit: u64 = 0;
+    var closest_net: i64 = 0;
+    var closest_gap: u64 = std.math.maxInt(u64);
     var exhausted = false;
     var count = budget.minimum_sets;
     while (count <= maximum) : (count += 1) {
@@ -691,12 +757,27 @@ pub fn composeWithEvidence(
         const gap = @abs(realization.residual_credit);
         // Ties retain the smaller set budget. This also avoids adding sets for
         // a substitution that does not contribute any credit to this muscle.
-        if (gap < best_gap) {
+        // Saturate benefit at the scheduled share. Only the adjustable
+        // lane pays incremental cost. Other slots contribute to session dose.
+        if (evidence.dose_policy) |dose| {
+            session.dose = dose.evaluate(observation.completed_credit, @min(requested, realization.achieved_credit), realization.actual_sets) catch {
+                trial.deinit();
+                return invalid("InvalidDosePolicy");
+            };
+        }
+        const net = if (session.dose) |decision| decision.net else 0;
+        if (gap < closest_gap) {
+            closest_gap = gap;
+            closest_credit = realization.achieved_credit;
+            closest_net = net;
+        }
+        if (net > best_net or (net == best_net and gap < best_gap)) {
+            best_net = net;
             session.realization = realization;
             if (best) |*old| old.deinit();
             best = trial;
             best_gap = gap;
-            if (gap == 0) break;
+            if (gap == 0 and evidence.dose_policy == null) break;
         } else trial.deinit();
     }
     const chosen = if (best) |*value| value else return invalid("InvalidVolumeGoal");
@@ -705,7 +786,14 @@ pub fn composeWithEvidence(
         var effective_budget = budget;
         effective_budget.maximum_sets = trials.maximum;
         effective.budget = effective_budget;
-        explainLimit(allocator, session, adjusted, policy, effective, limited, exhausted) catch |err| {
+        if (session.dose) |*dose| {
+            dose.closest_achieved_credit = closest_credit;
+            dose.closest_net = closest_net;
+            dose.search_exhausted = exhausted;
+        }
+        if (best_gap > closest_gap) {
+            session.realization.?.binding = .marginal_utility;
+        } else explainLimit(allocator, session, adjusted, policy, effective, limited, exhausted) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
             return invalid(@errorName(err));
         };
@@ -1184,6 +1272,7 @@ test "composer realizes mixed prescriptions under time, indirect caps and tempor
     const budget = SetBudget{ .muscle_id = chest, .slot_id = slots[1].id, .minimum_sets = 2, .maximum_sets = 5, .minutes_per_set = 3 };
     const Case = struct {
         goal: u64 = 6,
+        dose: ?DosePolicyV1 = null,
         cap: u64 = 4_000_000,
         minutes: u16 = 45,
         sets: u8,
@@ -1194,6 +1283,8 @@ test "composer realizes mixed prescriptions under time, indirect caps and tempor
     };
     for ([_]Case{
         .{ .sets = 4, .binding = .exact },
+        .{ .sets = 3, .binding = .marginal_utility, .goal = 12, .exposures = 2, .dose = .{ .window_step = 10_000_000, .session_step = 5_000_000, .cost_per_set = 3_000_000 } },
+        .{ .sets = 4, .binding = .exact, .dose = .{ .window_step = 10_000_000, .cost_per_set = 3_000_000 } },
         .{ .sets = 2, .goal = 4, .binding = .exact },
         .{ .sets = 2, .goal = 2, .binding = .minimum_work },
         .{ .sets = 5, .goal = 8, .binding = .maximum_sets },
@@ -1244,12 +1335,17 @@ test "composer realizes mixed prescriptions under time, indirect caps and tempor
         var result = try composeWithEvidence(allocator, intent, context, policy, .{}, .{}, .{
             .current_volume = current.state,
             .readiness = readiness.state,
+            .dose_policy = case.dose,
             .budget = budget,
         });
         defer result.deinit();
         const session = sessionOf(&result) orelse return error.TestUnexpectedResult;
         const realized = session.realization orelse return error.TestExpectedNonNull;
         try std.testing.expectEqual(case.binding, realized.binding);
+        if (case.dose != null) {
+            try std.testing.expectEqual(4 * realized.achieved_credit, session.dose.?.benefit);
+            try std.testing.expectEqual(@as(u64, case.sets) * 3_000_000, session.dose.?.cost);
+        }
         if (case.binding == .time_limit) {
             const trace = @import("trace.zig");
             var arena = std.heap.ArenaAllocator.init(allocator);
@@ -1531,4 +1627,29 @@ test "continuation respects travel inventory, lost equipment, and a shortened fi
     var stale = try composeContinuation(allocator, intent, request);
     defer stale.deinit();
     try std.testing.expectEqualStrings("RecoveryContextMismatch", stale.composition.invalid.code);
+}
+
+test "experimental dose has decreasing marginal tiers and no frequency multiplier" {
+    const unit = volume.units_per_set;
+    const weekly = DosePolicyV1{ .window_step = 4 * unit, .cost_per_set = unit };
+    const whole = try weekly.evaluate(0, 12 * unit, 12);
+    try std.testing.expectEqual(28 * unit, whole.benefit);
+    for (2..7) |visits| {
+        var completed: u64 = 0;
+        var benefit: u64 = 0;
+        for (0..visits) |i| {
+            const next = 12 * unit * (i + 1) / visits;
+            benefit += (try weekly.evaluate(completed, next - completed, 0)).benefit;
+            completed = next;
+        }
+        try std.testing.expectEqual(whole.benefit, benefit);
+    }
+    var combined = weekly;
+    combined.session_step = weekly.window_step;
+    try std.testing.expectEqual(whole.benefit, (try combined.evaluate(0, 12 * unit, 12)).benefit);
+    try std.testing.expectEqual(3 * unit, (try weekly.evaluate(3 * unit + unit / 2, unit, 1)).benefit);
+    try std.testing.expectEqual(unit, (try weekly.evaluate(volume.max_state_credit, unit, 1)).benefit);
+    try std.testing.expectError(error.InvalidDosePolicy, weekly.evaluate(0, volume.max_state_credit + 1, 1));
+    combined.session_step = 0;
+    try std.testing.expectError(error.InvalidDosePolicy, combined.evaluate(0, unit, 1));
 }

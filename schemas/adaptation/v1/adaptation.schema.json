@@ -4393,6 +4393,41 @@
       ],
       "additionalProperties": false
     },
+    "AdaptiveSessionComposerDosePolicyV1": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "window_step": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3276800000000
+        },
+        "session_step": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3276800000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cost_per_set": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4000000
+        }
+      },
+      "required": [
+        "window_step",
+        "cost_per_set"
+      ],
+      "additionalProperties": false
+    },
     "AdaptiveAthleteProfileEquipmentMode": {
       "enum": [
         "unrestricted",
@@ -4774,6 +4809,16 @@
             }
           ]
         },
+        "dose_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveSessionComposerDosePolicyV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "goals": {
           "anyOf": [
             {
@@ -4811,7 +4856,27 @@
         "slots",
         "snapshot"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "required": [
+          "dose_policy"
+        ],
+        "properties": {
+          "dose_policy": {
+            "type": "object"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "budget"
+        ],
+        "properties": {
+          "budget": {
+            "type": "object"
+          }
+        }
+      }
     },
     "AdaptiveAthleteProfileCapabilityKind": {
       "enum": [
@@ -10090,6 +10155,7 @@
         "minimum_work",
         "maximum_sets",
         "credit_granularity",
+        "marginal_utility",
         "search_limit"
       ]
     },
@@ -10219,6 +10285,79 @@
       ],
       "additionalProperties": false
     },
+    "AdaptiveSessionComposerDoseDecision": {
+      "type": "object",
+      "properties": {
+        "scored_credit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "closest_achieved_credit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "closest_net": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "search_exhausted": {
+          "type": "boolean"
+        },
+        "policy": {
+          "$ref": "#/$defs/AdaptiveSessionComposerDosePolicyV1",
+          "required": [
+            "version"
+          ]
+        },
+        "completed_credit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "first_break": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "second_break": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "benefit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "cost": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "net": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "scored_credit",
+        "closest_achieved_credit",
+        "closest_net",
+        "search_exhausted",
+        "policy",
+        "completed_credit",
+        "first_break",
+        "second_break",
+        "benefit",
+        "cost",
+        "net"
+      ],
+      "additionalProperties": false
+    },
     "AdaptiveSession": {
       "type": "object",
       "properties": {
@@ -10262,6 +10401,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/AdaptiveSessionComposerRealization"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dose": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveSessionComposerDoseDecision"
             },
             {
               "type": "null"
@@ -11251,6 +11400,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/AdaptiveSessionComposerRealization"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dose": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveSessionComposerDoseDecision"
             },
             {
               "type": "null"

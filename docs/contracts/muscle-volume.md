@@ -78,3 +78,15 @@ count and last exposure are reported separately from volume.
 returns a structured conflict if direct or indirect compound credit would
 exceed a resolved hard cap. The composer owns allocation; the volume module
 owns credit and target relationships.
+
+## Accounting validation and experimental allocation
+
+Within each phase and workout, each qualifying set with muscle rows must
+have a distinct ID if identified, including across repeated exercise entries.
+Replace duplicate records with the accepted event before replay. Anonymous
+events remain positional. Prospective estimates reject repeated muscle rows
+for the same exercise just as historical calculation does.
+
+Zig callers can inspect the source of a row's credit with
+`volume.explainCredit`. See the [hypertrophy policy reference](../research/hypertrophy-v1.md)
+for the experimental Zig set-budget objective and its limits.

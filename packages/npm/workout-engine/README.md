@@ -135,6 +135,11 @@ In builds with adaptive-volume support, `caudex.adaptVolume(request)` uses the s
 at `@caudex-workout/engine/schema/adaptation`. Use version 1 and a single
 operation per request. Numeric values must be safe integers.
 
+For a budgeted `compose`, optional `dose_policy` enables experimental
+[diminishing returns](https://github.com/caudex-workout/engine/blob/main/docs/contracts/adaptive-volume.md#experimental-dose-scoring).
+Compare `session.dose.net` with `session.dose.closest_net` to inspect the
+trade-off. Omit the policy to preserve closest-credit selection.
+
 Use `check_bounds` to review the proposed work before accepting it. For example,
 this set exceeds the advisory threshold and meets the hard limit.
 
