@@ -19,7 +19,13 @@ button, select, textarea { font: inherit; }
 .site-header { border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: .75rem; color: var(--ink); font-weight: 720; text-decoration: none; letter-spacing: -.02em; }
 .brand small { display: block; color: var(--muted); font-size: .58rem; letter-spacing: .13em; text-transform: uppercase; }
-.brand-mark { display: grid; width: 2.25rem; height: 2.25rem; place-items: center; border: 1px solid var(--acid); border-radius: 50%; color: var(--acid); font-family: Georgia, serif; }
+.brand-mark {
+  flex: none;
+  width: 2.25rem;
+  height: 2.25rem;
+  background: var(--acid);
+  mask: url("./mark.svg") center / contain no-repeat;
+}
 .local-badge, .result-status, .count { padding: .35rem .65rem; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: .7rem; letter-spacing: .06em; text-transform: uppercase; }
 main { width: min(1440px,100%); margin: auto; padding: clamp(3rem,8vw,7rem) clamp(1rem,4vw,4rem); }
 .hero { max-width: 850px; margin-bottom: clamp(3rem,6vw,5rem); }

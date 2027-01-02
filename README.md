@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/on-dark.svg">
+  <img src="brand/on-light.svg" width="240" alt="Caudex">
+</picture>
+
 # Caudex Workout Engine
 
 [![Required CI](https://github.com/caudex-workout/engine/actions/workflows/ci.yml/badge.svg)](https://github.com/caudex-workout/engine/actions/workflows/ci.yml)
@@ -27,6 +32,7 @@ and whether a proposal is accepted or stored.
 - [C integration and release artifacts](docs/release/c.md)
 - [CLI and TUI reference client](apps/caudex-cli/README.md)
 - [Workout app](https://caudex-workout.github.io/engine/) · [Developer playground](https://caudex-workout.github.io/engine/#developer) (unreleased main builds) · [Example guide](examples/browser/README.md)
+- [Logo files and visual identity guide](brand/README.md)
 - [Program planning](docs/programs.md)
 - [Declarative custom programs](docs/contracts/declarative-programs.md) (unreleased)
 - [First-party program library](docs/contracts/program-library.md) (unreleased)

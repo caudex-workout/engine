@@ -42,7 +42,7 @@ if (profile === "post") {
 } else {
   provenance = await prepare(reuse, candidate);
   const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css",
-    ".json": "application/json", ".wasm": "application/wasm", ".png": "image/png",
+    ".json": "application/json", ".wasm": "application/wasm", ".png": "image/png", ".svg": "image/svg+xml",
     ".webmanifest": "application/manifest+json" };
   // Serve only verified bytes. A concurrent build cannot change a running test.
   const files = new Map();

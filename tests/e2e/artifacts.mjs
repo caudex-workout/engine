@@ -11,7 +11,8 @@ const engine = "packages/npm/workout-engine";
 const archive = join(root, "engine.tgz");
 const metadata = join(root, "provenance.json");
 export const assets = ["index.html", "styles.css", "training.css", "install.js",
-  "manifest.webmanifest", "icon-192.png", "icon-512.png", "adaptive.json", "upper-lower.json", "dist/app.js",
+  "manifest.webmanifest", "mark.svg", "favicon.svg", "favicon-32.png", "apple-touch-icon.png",
+  "icon-192.png", "icon-512.png", "maskable-512.png", "adaptive.json", "upper-lower.json", "dist/app.js",
   "dist/indexeddb-workout.js", "wasm/caudex.wasm"];
 const digest = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 const read = path => JSON.parse(readFileSync(path, "utf8"));

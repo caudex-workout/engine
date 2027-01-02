@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/caudex-workout/engine/main/examples/browser/icon-192.png" width="80" alt="Caudex">
+
 # Caudex Workout Engine
 
 `@caudex-workout/engine` v0.1.0 is published to npm. Install the ESM package

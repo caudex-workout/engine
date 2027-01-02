@@ -17,11 +17,29 @@ test("installed shell reopens the laboratory and its fixtures without a network"
     });
     expect(new URL(manifest.start_url, baseURL).href).toBe(baseURL);
     expect(manifest.display).toBe("standalone");
-    expect(manifest.icons).toContainEqual(expect.objectContaining({ purpose: "maskable" }));
+    expect(manifest.icons).toContainEqual(expect.objectContaining({
+      purpose: "maskable", src: "./maskable-512.png", sizes: "512x512",
+    }));
     await context.setOffline(true);
     const next = await context.newPage();
     const navigation = await next.goto("./#developer");
     expect(navigation.fromServiceWorker()).toBe(true);
+    await expect(next.locator(".brand-mark")).toHaveCSS("mask-image", /mark\.svg/);
+    const icons = await next.evaluate(async entries => {
+      const links = document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]');
+      const sources = [...links].map(link => link.href).concat(entries.map(icon => icon.src), "./mark.svg");
+      return Promise.all(sources.map(async src => {
+        const image = new Image();
+        image.src = src;
+        await image.decode();
+        return [new URL(src, document.baseURI).pathname.split("/").pop(), image.naturalWidth, image.naturalHeight];
+      }));
+    }, manifest.icons);
+    expect(icons).toEqual(expect.arrayContaining([
+      ["favicon-32.png", 32, 32], ["apple-touch-icon.png", 180, 180],
+      ["icon-192.png", 192, 192], ["icon-512.png", 512, 512], ["maskable-512.png", 512, 512],
+      ["favicon.svg", expect.any(Number), expect.any(Number)],
+    ]));
     await expect(next.locator("#result-status")).toHaveText("Recommended");
     await next.locator("#adapt-run").click();
     await expect(next.locator("#adapt-summary")).toContainText("→ 4 fly sets");

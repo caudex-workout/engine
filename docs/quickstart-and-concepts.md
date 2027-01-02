@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../brand/on-dark.svg">
+  <img src="../brand/on-light.svg" width="240" alt="Caudex">
+</picture>
+
 # npm quickstart and concepts
 
 Caudex turns a complete workout snapshot into a deterministic recommendation.
