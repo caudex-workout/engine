@@ -34,6 +34,12 @@ test("preferences reach the engine, survive direct routes and stay isolated from
   await expect(root).toContainText("kg");
   const [athlete] = await stored(page);
   const request = athlete.log.findLast(event => event.operation === "recommendProgram").input;
+  const { resolved } = athlete.log.findLast(event => event.operation === "resolveTrainingContext").output;
+  const composition = athlete.log.findLast(event => event.operation === "composeSession").input;
+  expect(composition.constraints.availableEquipmentIds).toEqual(resolved.availableEquipmentIds);
+  expect(composition.constraints.hardMaximumMinutes).toBe(resolved.hardMaximumMinutes);
+  expect(composition.constraints.excludedExerciseIds).toEqual(["fly"]);
+  expect(composition.preferences).toEqual(resolved.preferences.map(item => item.value));
   expect(request.athleteProfile.experience.resistanceTraining).toBe("novice");
   expect(request.athleteProfile.schedule.preferredDays).toEqual(["monday"]);
   expect(request.program.exercises.map(e => e.exerciseId).sort()).toEqual(["bench", "db-fly"]);

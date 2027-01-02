@@ -138,6 +138,7 @@ fn executeDispatch(runtime: *Runtime, input: []const u8, out: *OwnedBuffer) Exec
     var writer: std.Io.Writer = .fixed(payload);
     std.json.Stringify.value(document.value.payload, .{}, &writer) catch return error.PayloadTooLarge;
     return switch (document.value.operation) {
+        .resolveTrainingContext => executeContextResolution(runtime, writer.buffered(), out),
         .recommend => executeRecommendation(runtime, writer.buffered(), out, document.value.diagnostics),
         .evaluate => executeEvaluation(runtime, writer.buffered(), out, document.value.diagnostics),
         .recommendProgram => executeProgramRecommendation(runtime, writer.buffered(), out, document.value.diagnostics),
@@ -1944,11 +1945,34 @@ fn recommendationRejection(allocator: std.mem.Allocator, source: anytype, failur
     return null;
 }
 
-fn resolveRecommendationContext(
+fn executeContextResolution(runtime: *Runtime, input: []const u8, out: *OwnedBuffer) ExecuteError!void {
+    const document = try canonical_json.decodeValue(canonical.ContextResolutionRequest, runtime.allocator(), input, .{});
+    defer document.deinit();
+    const value = document.value;
+    if (value.schemaVersion != 1) return error.UnsupportedVersion;
+    var arena = std.heap.ArenaAllocator.init(runtime.allocator());
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    var issue: ?athlete_profile.Issue = null;
+    var resolved = resolveContext(allocator, value.profile, value.program, value.session, value.request, &issue) catch |err| {
+        const failure = issue orelse return err;
+        return encodeOwned(runtime, canonical.ContextResolutionResult{
+            .issues = &.{.{ .code = failure.code, .path = failure.path, .message = failure.message, .exerciseId = failure.exercise_id }},
+        }, out);
+    };
+    defer resolved.deinit();
+    return encodeOwned(runtime, canonical.ContextResolutionResult{
+        .resolved = try resolvedToCanonical(allocator, resolved.value, .query),
+        .issues = &.{},
+    }, out);
+}
+
+fn resolveContext(
     allocator: std.mem.Allocator,
     profile: ?canonical.AthleteProfile,
     program: canonical.ProgramTrainingContext,
-    session: canonical.TrainingContext,
+    session: anytype,
+    request: canonical.ContextLayer,
     issue: *?athlete_profile.Issue,
 ) ExecuteError!athlete_profile.OwnedResolved {
     // Session constraints apply even without a persistent profile. Keep the
@@ -1958,7 +1982,7 @@ fn resolveRecommendationContext(
         if (profile) |value| try translateAthleteProfile(allocator, value) else .{ .id = "anonymous" },
         try translateProgramContext(allocator, program),
         try translateTrainingContext(allocator, session),
-        .{},
+        try translateTrainingContext(allocator, request),
         issue,
     ) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,
@@ -1991,7 +2015,7 @@ fn executeRecommendation(runtime: *Runtime, input: []const u8, out: *OwnedBuffer
         );
     }
     var context_issue: ?athlete_profile.Issue = null;
-    var resolved = resolveRecommendationContext(arena.allocator(), document.value.athleteProfile, .{}, document.value.trainingContext, &context_issue) catch |err| {
+    var resolved = resolveContext(arena.allocator(), document.value.athleteProfile, .{}, document.value.trainingContext, .{}, &context_issue) catch |err| {
         if (diagnose) if (context_issue) |issue| return reject(runtime, out, document.value, try contextRejection(arena.allocator(), issue));
         return err;
     };
@@ -2007,7 +2031,7 @@ fn executeRecommendation(runtime: *Runtime, input: []const u8, out: *OwnedBuffer
     };
     if (document.value.athleteProfile != null) {
         if (result.recommendation) |*recommendation| {
-            recommendation.resolvedTrainingContext = try resolvedToCanonical(arena.allocator(), resolved.value);
+            recommendation.resolvedTrainingContext = try resolvedToCanonical(arena.allocator(), resolved.value, .recommendation);
         }
     }
     var input_fingerprint: [64]u8 = undefined;
@@ -2047,7 +2071,7 @@ fn executeRpeRecommendation(
     out: *OwnedBuffer,
 ) ExecuteError!void {
     var context_issue: ?athlete_profile.Issue = null;
-    var resolved = resolveRecommendationContext(allocator, source.athleteProfile, .{}, source.trainingContext, &context_issue) catch |err| {
+    var resolved = resolveContext(allocator, source.athleteProfile, .{}, source.trainingContext, .{}, &context_issue) catch |err| {
         if (diagnose) if (context_issue) |issue| return reject(runtime, out, source, try contextRejection(allocator, issue));
         return err;
     };
@@ -2159,7 +2183,7 @@ fn executeRpeRecommendation(
     result_hash.update(backoff.explanation.code);
     finishHex(&result_hash, &result_fingerprint);
     const wire = RpeWireResult{
-        .recommendation = .{ .exercises = &exercises, .resolvedTrainingContext = if (source.athleteProfile != null) try resolvedToCanonical(allocator, resolved.value) else null },
+        .recommendation = .{ .exercises = &exercises, .resolvedTrainingContext = if (source.athleteProfile != null) try resolvedToCanonical(allocator, resolved.value, .recommendation) else null },
         .explanations = &explanations,
         .warnings = warnings,
         .metadata = .{
@@ -2212,7 +2236,7 @@ fn executeProgramRecommendation(runtime: *Runtime, input: []const u8, out: *Owne
     defer arena.deinit();
     const allocator = arena.allocator();
     var context_issue: ?athlete_profile.Issue = null;
-    var resolved = resolveRecommendationContext(allocator, source.athleteProfile, source.program.trainingContext, source.trainingContext, &context_issue) catch |err| {
+    var resolved = resolveContext(allocator, source.athleteProfile, source.program.trainingContext, source.trainingContext, .{}, &context_issue) catch |err| {
         if (diagnose) if (context_issue) |issue| return reject(runtime, out, source, try contextRejection(allocator, issue));
         return err;
     };
@@ -2249,7 +2273,7 @@ fn executeProgramRecommendation(runtime: *Runtime, input: []const u8, out: *Owne
     };
     defer recommendation.deinit();
     if (source.athleteProfile != null) {
-        const resolved_wire = try resolvedToCanonical(allocator, resolved.value);
+        const resolved_wire = try resolvedToCanonical(allocator, resolved.value, .recommendation);
         if (recommendation.recommendation.programming) |*programming_metadata| {
             programming_metadata.resolvedTrainingContext = resolved_wire;
         }
@@ -2846,7 +2870,7 @@ fn translateProgramContext(allocator: std.mem.Allocator, value: canonical.Progra
     };
 }
 
-fn translateTrainingContext(allocator: std.mem.Allocator, value: canonical.TrainingContext) ExecuteError!athlete_profile.Context {
+fn translateTrainingContext(allocator: std.mem.Allocator, value: anytype) ExecuteError!athlete_profile.Context {
     const readiness = allocator.alloc(athlete_profile.ReadinessObservation, value.readiness.len) catch return error.OutOfMemory;
     for (value.readiness, readiness) |source, *target| target.* = .{
         .id = source.id,
@@ -2867,11 +2891,12 @@ fn translateTrainingContext(allocator: std.mem.Allocator, value: canonical.Train
         .restrictions = try translateRestrictions(allocator, value.restrictions),
         .required_exercise_ids = value.requiredExerciseIds,
         .excluded_exercise_ids = value.excludedExerciseIds,
+        .clear_readiness = if (@TypeOf(value) == canonical.ContextLayer) value.clearReadiness else false,
         .readiness = readiness,
     };
 }
 
-fn resolvedToCanonical(allocator: std.mem.Allocator, value: athlete_profile.Resolved) ExecuteError!canonical.ResolvedTrainingContext {
+fn resolvedToCanonical(allocator: std.mem.Allocator, value: athlete_profile.Resolved, route: enum { query, recommendation }) ExecuteError!canonical.ResolvedTrainingContext {
     const equipment = try allocator.dupe([]const u8, value.available_equipment_ids);
     const preferences = allocator.alloc(canonical.ResolvedPreference, value.preferences.len) catch return error.OutOfMemory;
     for (value.preferences, preferences) |source, *target| target.* = .{ .value = .{ .targetKind = @enumFromInt(@intFromEnum(source.value.target_kind)), .targetId = source.value.target_id, .level = @enumFromInt(@intFromEnum(source.value.level)) }, .source = @enumFromInt(@intFromEnum(source.source)) };
@@ -2917,7 +2942,8 @@ fn resolvedToCanonical(allocator: std.mem.Allocator, value: athlete_profile.Reso
             .requirements = if (requirements.len > 0) requirements else null,
         },
         // Preserve v1 serialized recommendations and their fingerprints for legacy goal sets.
-        .goalSources = if (requirements.len > 0 or value.goals.equipment_mode != null or value.goals.target_minutes != null) .{
+        .readinessSource = if (route == .query) @enumFromInt(@intFromEnum(value.readiness_source)) else null,
+        .goalSources = if (route == .query or requirements.len > 0 or value.goals.equipment_mode != null or value.goals.target_minutes != null) .{
             .primary = @enumFromInt(@intFromEnum(value.goal_sources.primary)),
             .secondary = @enumFromInt(@intFromEnum(value.goal_sources.secondary)),
             .bodyCompositionObjective = @enumFromInt(@intFromEnum(value.goal_sources.body_composition_objective)),
@@ -2944,16 +2970,7 @@ fn resolvedToCanonical(allocator: std.mem.Allocator, value: athlete_profile.Reso
 }
 
 fn goalToCanonical(value: athlete_profile.Goal) canonical.Goal {
-    return .{ .id = switch (value.family) {
-        .hypertrophy => "hypertrophy",
-        .strength => "strength",
-        .general_fitness => "general-fitness",
-        .muscular_endurance => "muscular-endurance",
-        .powerlifting_practice => "powerlifting-practice",
-        .limited_equipment => "limited-equipment",
-        .maintenance => "maintenance",
-        .custom => |id| id,
-    }, .weight = value.weight };
+    return .{ .id = value.family.id(), .weight = value.weight };
 }
 
 fn resolvedVersion(requirement: ?[]const u8) ExecuteError!methodology.Version {

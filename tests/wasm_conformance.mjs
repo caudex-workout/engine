@@ -392,6 +392,29 @@ async function verifyDiagnostics() {
   assert.deepEqual(executeDocument(adaptive).result, { invalid: "InvalidInput" });
 }
 
+async function verifyContextResolution() {
+  const fixture = async suffix => JSON.parse(await readFile(new URL(
+    "../fixtures/operations/resolve-training-context" + suffix + "-v1.json", import.meta.url,
+  )));
+  const query = await fixture("");
+  const inherited = executeDocument(query);
+  assert.deepEqual(inherited, await fixture("-result"));
+  assert.deepEqual(executeDocument(await fixture("-conflict")), await fixture("-conflict-result"));
+  const { request, session } = query.payload;
+  delete request.readiness;
+  assert.deepEqual(executeDocument(query), inherited);
+  request.clearReadiness = true;
+  assert.deepEqual(executeDocument(query).resolved, {
+    ...inherited.resolved, readiness: [], readinessSource: "explicit_request",
+  });
+  request.readiness = session.readiness;
+  assert.equal(executeDocument(query).issues[0].path, "/request/readiness");
+  delete request.clearReadiness;
+  assert.equal(executeDocument(query).resolved.readinessSource, "explicit_request");
+  request.equipment = { additions: ["bar"], removals: ["bar"] };
+  assert.equal(executeDocument(query).issues[0].path, "/request/equipment");
+}
+
 async function verifyOperationIndex() {
   const index = new URL("../docs/contracts/operation-index.md", import.meta.url);
   const markdown = await readFile(index, "utf8");
@@ -492,6 +515,7 @@ async function verifyPortableLimits() {
 
 try {
   await verifyOperationIndex();
+  await verifyContextResolution();
   await verifyDiagnostics();
   await verifyPortableLimits();
   const first = execute();

@@ -2006,6 +2006,7 @@ export interface AdaptiveCanonicalResolvedTrainingContext {
   musclePriorities: Array<AdaptiveCanonicalResolvedMusclePriority>;
   requiredExercises: Array<AdaptiveCanonicalResolvedExerciseConstraint>;
   excludedExercises: Array<AdaptiveCanonicalResolvedExerciseConstraint>;
+  readinessSource?: AdaptiveCanonicalResolvedSource | null;
   readiness: Array<AdaptiveCanonicalReadinessObservation>;
   capabilityObservations: Array<AdaptiveCanonicalCapabilityObservation>;
 }
@@ -2846,4 +2847,75 @@ export interface AdaptiveProgramsVisitResponse {
   occurrence?: AdaptiveProgramsLifecycleOccurrence | null;
   proposal?: AdaptiveProgramsLifecycleProgramStateProposal | null;
   future_observations_required: boolean;
+}
+
+export interface AdaptiveCanonicalEquipmentItem {
+  equipmentId: string;
+  minimumLoadIncrement?: AdaptiveCanonicalMeasurement | null;
+}
+
+export interface AdaptiveCanonicalTrainingLocation {
+  id: string;
+  name?: string | null;
+  equipment?: Array<AdaptiveCanonicalEquipmentItem>;
+  metadata?: unknown | null;
+}
+
+export interface AdaptiveCanonicalAthleteProfile {
+  schemaVersion?: number;
+  id: string;
+  revision?: number;
+  displayName?: string | null;
+  goals?: AdaptiveCanonicalGoalSet;
+  experience?: AdaptiveCanonicalExperience;
+  schedule?: AdaptiveCanonicalSchedulePreference;
+  duration?: AdaptiveCanonicalDurationPreference;
+  units?: AdaptiveCanonicalUnitPreferences;
+  exercisePreferences?: Array<AdaptiveCanonicalPreference>;
+  musclePriorities?: Array<AdaptiveCanonicalMusclePriority>;
+  restrictions?: Array<AdaptiveCanonicalRestriction>;
+  locations?: Array<AdaptiveCanonicalTrainingLocation>;
+  capabilityObservations?: Array<AdaptiveCanonicalCapabilityObservation>;
+  metadata?: unknown | null;
+}
+
+export interface AdaptiveCanonicalEquipmentDelta {
+  override?: Array<string> | null;
+  additions?: Array<string>;
+  removals?: Array<string>;
+}
+
+export interface AdaptiveCanonicalContextLayer {
+  locationId?: string | null;
+  equipment?: AdaptiveCanonicalEquipmentDelta;
+  availableMinutes?: number | null;
+  hardMaximumMinutes?: number | null;
+  goals?: AdaptiveCanonicalGoalSet;
+  preferences?: Array<AdaptiveCanonicalPreference>;
+  restrictions?: Array<AdaptiveCanonicalRestriction>;
+  excludedExerciseIds?: Array<string>;
+  requiredExerciseIds?: Array<string>;
+  clearReadiness?: boolean;
+  readiness?: Array<AdaptiveCanonicalReadinessObservation>;
+}
+
+export interface AdaptiveCanonicalContextResolutionRequest {
+  schemaVersion: number;
+  profile: AdaptiveCanonicalAthleteProfile;
+  program?: AdaptiveCanonicalProgramTrainingContext;
+  session?: AdaptiveCanonicalContextLayer;
+  request?: AdaptiveCanonicalContextLayer;
+}
+
+export interface AdaptiveCanonicalContextResolutionResultIssues {
+  code: string;
+  path: string;
+  message: string;
+  exerciseId?: string | null;
+}
+
+export interface AdaptiveCanonicalContextResolutionResult {
+  schemaVersion?: number;
+  resolved?: AdaptiveCanonicalResolvedTrainingContext | null;
+  issues: Array<AdaptiveCanonicalContextResolutionResultIssues>;
 }

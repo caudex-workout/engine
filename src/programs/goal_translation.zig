@@ -4,23 +4,7 @@ const canonical = @import("../canonical.zig");
 const athlete_profile = @import("../athlete_profile.zig");
 
 fn translateGoal(value: canonical.Goal) athlete_profile.Goal {
-    const family: athlete_profile.GoalFamily = if (std.mem.eql(u8, value.id, "hypertrophy"))
-        .hypertrophy
-    else if (std.mem.eql(u8, value.id, "strength"))
-        .strength
-    else if (std.mem.eql(u8, value.id, "general-fitness"))
-        .general_fitness
-    else if (std.mem.eql(u8, value.id, "muscular-endurance"))
-        .muscular_endurance
-    else if (std.mem.eql(u8, value.id, "powerlifting-practice"))
-        .powerlifting_practice
-    else if (std.mem.eql(u8, value.id, "limited-equipment"))
-        .limited_equipment
-    else if (std.mem.eql(u8, value.id, "maintenance"))
-        .maintenance
-    else
-        .{ .custom = value.id };
-    return .{ .family = family, .weight = value.weight };
+    return .{ .family = athlete_profile.GoalFamily.fromId(value.id), .weight = value.weight };
 }
 
 /// The output arrays live in the caller's arena and borrow all input strings.

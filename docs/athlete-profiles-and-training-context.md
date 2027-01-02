@@ -28,7 +28,8 @@ capability estimates are future derived state, not profile fields.
 ```ts
 import {
   defineAthleteProfile,
-  resolveTrainingContext,
+  createCaudex,
+  type TrainingContextLayer,
 } from "@caudex-workout/engine";
 
 const profile = defineAthleteProfile({
@@ -80,7 +81,7 @@ const profile = defineAthleteProfile({
   ],
 });
 
-const resolved = resolveTrainingContext(profile, {
+const session: TrainingContextLayer = {
   locationId: "home",
   availableMinutes: 35,
   equipment: { removals: ["pull-up-bar"] },
@@ -89,7 +90,11 @@ const resolved = resolveTrainingContext(profile, {
     targetKind: "movement_pattern",
     targetId: "overhead-push",
   }],
-});
+};
+const engine = await createCaudex();
+const { resolved, issues } = engine.resolveTrainingContext({ profile, session });
+engine.dispose();
+if (!resolved) throw new Error(issues[0]?.message);
 ```
 
 `resolved` preserves the normal 60-minute preference and exposes 35 minutes as
@@ -99,6 +104,30 @@ persistent chest priority, and profile revision/fingerprint. Supply the same
 profile and context in `athleteProfile` and `trainingContext` on a canonical
 recommendation/program request. Recommendation provenance captures the
 resolved training context needed for explanation and replay.
+
+## Query contract and migration
+
+Use the [v1 executor operation](contracts/operation-index.md) or the initialized
+npm method for the same rules as recommendations. Supply a profile and optional
+program, session and final request layers. A successful query returns an empty
+`issues` array and a `resolved` snapshot with `goalSources` and `readinessSource`. A rejected query omits the snapshot and
+returns the first domain issue with its code, path and message. A merged
+required/excluded conflict includes the exercise ID. Malformed wire data
+and resource failures remain executor errors.
+
+Omitted and empty readiness lists inherit. A nonempty list replaces earlier
+observations. Set `clearReadiness: true` to discard them. Combining a clear
+with nonempty observations in one layer is invalid. The standalone synchronous
+npm helper retains its original behavior, including clearing with an empty
+array and preserving duplicate override IDs. When migrating, make clears
+explicit and expect equipment overrides to retain only the first occurrence
+of each ID. An absent equipment override inherits, while `override: []`
+removes all prior equipment before applying that layer’s deltas.
+
+The Zig entry points are `athlete_profile.resolve` and `resolveWithIssue`.
+Keep input slices alive while using the snapshot and call `deinit` once on
+the owned result. The profile fingerprint identifies an ID and revision.
+Different content can share both. Preserve the actual snapshot for replay.
 
 ## Combining goals in adaptive planning
 
@@ -125,10 +154,11 @@ default to one. The resolver preserves conflicting requirements so the planner
 can report which slot is infeasible.
 
 ```ts
-import { resolveTrainingContext, toAdaptiveGoals } from "@caudex-workout/engine";
+import { createCaudex, toAdaptiveGoals } from "@caudex-workout/engine";
 
-const context = resolveTrainingContext(
-  {
+const engine = await createCaudex();
+const { resolved, issues } = engine.resolveTrainingContext({
+  profile: {
     id: "athlete-1",
     goals: {
       primary: { id: "powerlifting-practice" },
@@ -136,12 +166,14 @@ const context = resolveTrainingContext(
       requirements: [{ slotId: "arms", kind: "maintenance", minimumSets: 2 }],
     },
   },
-  { goals: { targetMinutes: 30 } },
-  { goals: { requirements: [
+  session: { goals: { targetMinutes: 30 } },
+  program: { goals: { requirements: [
     { slotId: "squat", kind: "practice", exerciseId: "back-squat" },
   ] } },
-);
-const intent = toAdaptiveGoals(context);
+});
+engine.dispose();
+if (!resolved) throw new Error(issues[0]?.message);
+const intent = toAdaptiveGoals(resolved);
 ```
 
 Spread `...intent` into the adaptive `compose` request alongside the authored

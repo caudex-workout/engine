@@ -15,6 +15,8 @@ pub fn main() void {
     emit(compiler.Prepare);
     emit(compiler.Prepared);
     emit(caudex.canonical.ProgramInstantiationResult);
+    emit(caudex.canonical.ContextResolutionRequest);
+    emit(caudex.canonical.ContextResolutionResult);
     emit(caudex.canonical.ProgramSnapshotRequest);
     emit(caudex.canonical.ProgramSnapshotResult);
     emit(caudex.canonical.ProgramResolutionRequest);

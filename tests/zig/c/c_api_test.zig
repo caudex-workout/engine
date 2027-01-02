@@ -407,3 +407,17 @@ test "checked program operations preserve short buffers and return verified resu
         }
     }
 }
+
+test "context query returns attributed snapshots or field issues without partial writes" {
+    const t = std.testing;
+    inline for (.{ "", "-conflict" }) |suffix| {
+        const base = "fixtures/operations/resolve-training-context" ++ suffix;
+        const input = try std.Io.Dir.cwd().readFileAlloc(t.io, base ++ "-v1.json", t.allocator, .limited(4096));
+        defer t.allocator.free(input);
+        const expected = try std.Io.Dir.cwd().readFileAlloc(t.io, base ++ "-result-v1.json", t.allocator, .limited(4096));
+        defer t.allocator.free(expected);
+        const output = try checkSizedResult(input);
+        defer t.allocator.free(output);
+        try t.expectEqualStrings(std.mem.trimEnd(u8, expected, "\n"), output);
+    }
+}

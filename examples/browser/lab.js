@@ -2,7 +2,7 @@ import { plateauRequests } from "./plateaus.js";
 import {
   acceptCheckedProgramAdvancement, defineAthleteProfile, defineProgram, diffAthleteProfiles,
   instantiateProgram, programs, proposeProgramAdvancement, resolveNextSession,
-  resolveTrainingContext, toAdaptiveGoals, validateProgram,
+  toAdaptiveGoals, validateProgram,
 } from "@caudex-workout/engine";
 
 const query = new URL(import.meta.url).search;
@@ -19,6 +19,7 @@ async function asset(name) {
 // invoke a workflow, write a store, or dispose of the shared runtime.
 const direct = [
   "recommendSession", "evaluatePerformance", "recommendProgram", "evaluateProgram",
+  "resolveTrainingContext",
   "rankExercises", "findSubstitutes", "reviewPreferences", "reviewPlateaus", "composeSession",
   "calculateVolume", "estimateVolume", "adaptVolume", "validateProgramDefinition",
   "instantiateProgram", "prepareProgram", "instantiateRecommendation", "instantiateTemplate",
@@ -29,8 +30,6 @@ const direct = [
 const helpers = {
   defineAthleteProfile,
   diffAthleteProfiles: ({ before, after }) => diffAthleteProfiles(before, after),
-  resolveTrainingContext: ({ profile, session, program, request }) =>
-    resolveTrainingContext(profile, session, program, request),
   toAdaptiveGoals, defineProgram, validateProgram,
   instantiateStructuralProgram: ({ definition, options }) => instantiateProgram(definition, options),
   resolveNextSession, proposeProgramAdvancement,
@@ -40,6 +39,8 @@ const operations = [...direct, ...Object.keys(helpers)];
 
 function samples(engine, request, { compositionRequest, volumeDemoRequest }) {
   const { schemaVersion, asOf, catalog, methodology, methodologyState, athleteProfile: profile } = request;
+  const { minExercises, maxExercises, maxSets, ...session } = request.trainingContext;
+  const contextInput = { profile, session };
   const exerciseId = catalog[0].id;
   const validation = { methodologyId: methodology.id, configurationSchemaVersion: methodology.configVersion, config: methodology.config };
   const strategy = { id: "caudex.fixed-session", versionRequirement: "0.1.0", configVersion: 1, config: {} };
@@ -141,8 +142,12 @@ function samples(engine, request, { compositionRequest, volumeDemoRequest }) {
     validateMethodologyConfiguration: validation, validateMethodologyState: { ...validation, state: { schemaVersion, data: { exercises: [] } } },
     defineAthleteProfile: profile,
     diffAthleteProfiles: { before: profile, after: { ...profile, revision: 1, schedule: { preferredSessionsPerWeek: 2 } } },
-    resolveTrainingContext: { profile, session: request.trainingContext },
-    toAdaptiveGoals: resolveTrainingContext(profile, request.trainingContext),
+    resolveTrainingContext: contextInput,
+    toAdaptiveGoals: () => {
+      const { resolved, issues } = engine.resolveTrainingContext(contextInput);
+      if (!resolved) throw new Error(issues[0].message);
+      return resolved;
+    },
     defineProgram: blueprint, validateProgram: definition, instantiateStructuralProgram: { definition, options },
     resolveNextSession: planning, proposeProgramAdvancement: advancement,
     acceptProgramAdvancement: { ...advancement, proposal: proposeProgramAdvancement(advancement) },

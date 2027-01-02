@@ -77,6 +77,14 @@ The additive v1 [executor routes](operation-index.md) keep ABI v2 and the
 existing sizing and ownership rules. For classic runs, validate the stored
 definition, instance and state with `validateProgramSnapshot`. Pass the
 current advancement request and pending proposal to `acceptProgramAdvancement`.
+Use `resolveTrainingContext` to query the same resolver used by recommendations.
+The v1 payload requires `schemaVersion: 1` and `profile`. Optional `program`,
+`session` and `request` layers apply in that order. Supply `clearReadiness: true`
+for an explicit clear. Empty readiness arrays inherit. The result has either a
+resolved snapshot with source attribution or the first domain issue in
+`issues`. Both use normal sizing and success statuses. See the
+[operation index](operation-index.md) for the schemas and fixture.
+
 For declarative and recipe runs use `programVisit` with `validate`, `propose`
 or `accept`. A skip needs its own proposal. Commit the returned state only
 against the revision used for acceptance. A malformed or mismatched snapshot

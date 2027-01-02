@@ -451,6 +451,34 @@ pub const TrainingContext = struct {
     readiness: []const ReadinessObservation = &.{},
 };
 
+pub const ContextLayer = struct {
+    locationId: ?[]const u8 = null,
+    equipment: EquipmentDelta = .{},
+    availableMinutes: ?u16 = null,
+    hardMaximumMinutes: ?u16 = null,
+    goals: GoalSet = .{},
+    preferences: []const Preference = &.{},
+    restrictions: []const Restriction = &.{},
+    excludedExerciseIds: []const []const u8 = &.{},
+    requiredExerciseIds: []const []const u8 = &.{},
+    clearReadiness: bool = false,
+    readiness: []const ReadinessObservation = &.{},
+};
+
+pub const ContextResolutionRequest = struct {
+    schemaVersion: u32,
+    profile: AthleteProfile,
+    program: ProgramTrainingContext = .{},
+    session: ContextLayer = .{},
+    request: ContextLayer = .{},
+};
+
+pub const ContextResolutionResult = struct {
+    schemaVersion: u32 = 1,
+    resolved: ?ResolvedTrainingContext = null,
+    issues: []const struct { code: []const u8, path: []const u8, message: []const u8, exerciseId: ?[]const u8 = null },
+};
+
 pub const ProgramTrainingContext = struct {
     goals: GoalSet = .{},
     exercisePreferences: []const Preference = &.{},
@@ -1244,6 +1272,7 @@ pub const ResolvedTrainingContext = struct {
     musclePriorities: []const ResolvedMusclePriority,
     requiredExercises: []const ResolvedExerciseConstraint,
     excludedExercises: []const ResolvedExerciseConstraint,
+    readinessSource: ?ResolvedSource = null,
     readiness: []const ReadinessObservation,
     capabilityObservations: []const CapabilityObservation,
 };

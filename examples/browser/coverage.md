@@ -38,7 +38,7 @@ installation, migration and backup behavior.
 
 | Capability | Where | Exercise it |
 | --- | --- | --- |
-| Profile and today's context | Athlete, Lab | Change equipment or goals. Compare durable facts with a temporary constraint. Inspect `defineAthleteProfile`, `diffAthleteProfiles`, `resolveTrainingContext` and `toAdaptiveGoals`. |
+| Profile and today's context | Athlete, Lab | Guided workouts use `engine.resolveTrainingContext` before composition. In Lab, compare the resolved equipment, goal sources and issues after a temporary change. Try `request.clearReadiness` with session observations. Inspect `defineAthleteProfile`, `diffAthleteProfiles` and `toAdaptiveGoals` separately. |
 | Discovery and validation | Lab | Run `listCapabilities`, `listMethodologies`, `describeMethodology`, `validateMethodologyConfiguration` and `validateMethodologyState` against the loaded build. |
 | Standalone prescription | Demo, Lab | Switch between double progression and RPE top set/backoff. Edit the `recommendSession` snapshot and inspect explanation references. |
 | Standalone evaluation | Lab | Replay `evaluatePerformance` with changed results and inspect the proposed methodology state. |

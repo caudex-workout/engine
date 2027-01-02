@@ -570,6 +570,23 @@ export interface ProgramTrainingContext {
   goals?: GoalSet; exercisePreferences?: ExercisePreference[]; musclePriorities?: MusclePriority[]; restrictions?: TrainingRestriction[];
   requiredExerciseIds?: string[]; excludedExerciseIds?: string[];
 }
+/** Empty or absent readiness inherits. Use clearReadiness to discard prior observations. */
+export type TrainingContextLayer = Omit<TrainingContext, "minExercises" | "maxExercises" | "maxSets"> & {
+  clearReadiness?: boolean;
+};
+export interface TrainingContextRequest {
+  schemaVersion?: 1;
+  profile: AthleteProfile;
+  program?: ProgramTrainingContext;
+  session?: TrainingContextLayer;
+  request?: TrainingContextLayer;
+}
+export interface TrainingContextResult {
+  schemaVersion: 1;
+  resolved?: ResolvedTrainingContext & { goalSources: GoalSources; readinessSource: ContextSource };
+  issues: Array<{ code: string; path: string; message: string; exerciseId?: string }>;
+}
+
 export interface ResolvedTrainingContext {
   schemaVersion: 1; athleteProfileId: string; athleteProfileRevision: number; athleteProfileFingerprint: string;
   goals: GoalSet; goalSources?: GoalSources; experience: Experience; schedule: SchedulePreference; preferredDuration: DurationPreference;
@@ -596,7 +613,7 @@ export function diffAthleteProfiles(before: AthleteProfile, after: AthleteProfil
   return { fromRevision: before.revision ?? 0, toRevision: after.revision ?? 0, changedFields: fields.filter((field) => JSON.stringify(before[field]) !== JSON.stringify(after[field])) };
 }
 
-/** Ergonomic mirror of the engine's field-specific context resolution rules. */
+/** Legacy local helper. Empty request readiness clears and duplicate overrides are preserved. */
 export function resolveTrainingContext(
   profileInput: AthleteProfile,
   session: TrainingContext = {},
@@ -1528,6 +1545,7 @@ export interface VolumeEstimateImpact { policyId: string; policyVersion: number;
 
 export interface RuntimeFacade {
   recommend(request: RecommendationRequest): RecommendationResult;
+  resolveTrainingContext(request: TrainingContextRequest): TrainingContextResult;
   rankExercises(request: ExerciseSelectionRequest): ExerciseSelectionResult;
   findSubstitutes(request: ExerciseSubstitutionRequest): ExerciseSelectionResult;
   composeSession(request: CompositionRequest): CompositionResult;
@@ -1582,6 +1600,7 @@ export interface Caudex {
   /** Binds stable host context while constructing complete requests for every engine call. */
   createProgram(options: ProgramOptions): Program;
   recommendSession(request: RecommendationRequest): RecommendationResult;
+  resolveTrainingContext(request: TrainingContextRequest): TrainingContextResult;
   rankExercises(request: ExerciseSelectionRequest): ExerciseSelectionResult;
   findSubstitutes(request: ExerciseSubstitutionRequest): ExerciseSelectionResult;
   composeSession(request: CompositionRequest): CompositionResult;
@@ -1675,7 +1694,7 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
   const volatileActiveWorkouts = new Map<string, ActiveWorkoutRecord>();
   const execute = <Request, Result>(
     request: Request,
-    operation: "recommend" | "evaluate" | "recommendProgram" | "evaluateProgram" | "composeSession" | "rankExercises" | "findSubstitutes" | "validateProgramDefinition" | "instantiateProgram" | "prepareProgram" | "validateProgramSnapshot" | "acceptProgramAdvancement" | "programVisit" | "resolvePlannedSession" | "proposeProgramAdvancement" | "applyTrackingCommand" | "applyTrackingBatch" | "instantiateRecommendation" | "instantiateTemplate" | "completeForEvaluation" | "calculateVolume" | "estimateVolume" | "adaptVolume" | "reviewPreferences" | "listMethodologies" | "describeMethodology" | "validateMethodologyConfig" | "validateMethodologyState" | "listCapabilities" | "exportPortable" | "validatePortableImport",
+    operation: "recommend" | "evaluate" | "recommendProgram" | "evaluateProgram" | "composeSession" | "resolveTrainingContext" | "rankExercises" | "findSubstitutes" | "validateProgramDefinition" | "instantiateProgram" | "prepareProgram" | "validateProgramSnapshot" | "acceptProgramAdvancement" | "programVisit" | "resolvePlannedSession" | "proposeProgramAdvancement" | "applyTrackingCommand" | "applyTrackingBatch" | "instantiateRecommendation" | "instantiateTemplate" | "completeForEvaluation" | "calculateVolume" | "estimateVolume" | "adaptVolume" | "reviewPreferences" | "listMethodologies" | "describeMethodology" | "validateMethodologyConfig" | "validateMethodologyState" | "listCapabilities" | "exportPortable" | "validatePortableImport",
   ): Result => {
     if (disposed) {
       throw new CaudexRuntimeError("The Caudex runtime has been disposed.");
@@ -1799,6 +1818,8 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
     });
   const runtimeFacade: RuntimeFacade = {
     recommend: (request) => execute(request, "recommend"),
+    resolveTrainingContext: (request) =>
+      execute({ schemaVersion: 1, ...request }, "resolveTrainingContext"),
     rankExercises: (request) => execute<ExerciseSelectionRequest, ExerciseSelectionResult>(request, "rankExercises"),
     findSubstitutes: (request) => execute<ExerciseSubstitutionRequest, ExerciseSelectionResult>(request, "findSubstitutes"),
     composeSession: (request) => execute<CompositionRequest, CompositionResult>(request, "composeSession"),
@@ -1859,6 +1880,7 @@ function createFacade(exports: WasmExports, runtime: number, options: CreateCaud
         "recommend",
       );
     },
+    resolveTrainingContext: runtimeFacade.resolveTrainingContext,
     rankExercises(request) {
       return execute<ExerciseSelectionRequest, ExerciseSelectionResult>(request, "rankExercises");
     },

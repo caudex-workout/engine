@@ -19,6 +19,29 @@ pub const GoalFamily = union(enum) {
     limited_equipment,
     maintenance,
     custom: []const u8,
+
+    pub fn id(self: GoalFamily) []const u8 {
+        return switch (self) {
+            .hypertrophy => "hypertrophy",
+            .strength => "strength",
+            .general_fitness => "general-fitness",
+            .muscular_endurance => "muscular-endurance",
+            .powerlifting_practice => "powerlifting-practice",
+            .limited_equipment => "limited-equipment",
+            .maintenance => "maintenance",
+            .custom => |value| value,
+        };
+    }
+
+    pub fn fromId(value: []const u8) GoalFamily {
+        inline for (comptime std.meta.tags(std.meta.Tag(GoalFamily))) |tag| {
+            if (tag != .custom) {
+                const family = @unionInit(GoalFamily, @tagName(tag), {});
+                if (std.mem.eql(u8, value, family.id())) return family;
+            }
+        }
+        return .{ .custom = value };
+    }
 };
 
 pub const Goal = struct {
@@ -192,7 +215,9 @@ pub const Context = struct {
     restrictions: []const Restriction = &.{},
     required_exercise_ids: []const []const u8 = &.{},
     excluded_exercise_ids: []const []const u8 = &.{},
+    /// Empty lists retain legacy inheritance. Clearing is an explicit operation.
     readiness: []const ReadinessObservation = &.{},
+    clear_readiness: bool = false,
 };
 
 /// Program-owned specialization. It is never written back to the profile.
@@ -232,6 +257,7 @@ pub const Resolved = struct {
     required_exercises: []const SourcedExercise,
     excluded_exercises: []const SourcedExercise,
     readiness: []const ReadinessObservation,
+    readiness_source: Source = .engine_default,
     capability_observations: []const CapabilityObservation,
 };
 
@@ -239,10 +265,13 @@ pub const Issue = struct {
     code: []const u8,
     path: []const u8,
     message: []const u8,
+    exercise_id: ?[]const u8 = null,
 };
 
 pub const ResolveError = error{ InvalidProfile, InvalidContext, OutOfMemory };
 
+/// Owns merged arrays and the revision token. Nested input slices remain borrowed
+/// and must outlive all uses of value. Release the arena once with deinit.
 pub const OwnedResolved = struct {
     arena: std.heap.ArenaAllocator,
     value: Resolved,
@@ -273,8 +302,9 @@ pub fn resolveWithIssue(
     first_issue: ?*?Issue,
 ) ResolveError!OwnedResolved {
     if (first_issue) |out| out.* = null;
-    var issue_storage: [64]Issue = undefined;
-    const issues = validate(profile, program, session, request, &issue_storage) catch return error.InvalidProfile;
+    // Only the first issue is requested. A second issue must not erase it.
+    var issue_storage: [1]Issue = undefined;
+    const issues = validate(profile, program, session, request, &issue_storage) catch &issue_storage;
     if (issues.len != 0) {
         if (first_issue) |out| out.* = issues[0];
         return error.InvalidContext;
@@ -292,6 +322,12 @@ pub fn resolveWithIssue(
     const excluded = try sourceExcluded(allocator, profile.exercise_preferences, program.excluded_exercise_ids, session.excluded_exercise_ids, request.excluded_exercise_ids);
     const fingerprint = try profileFingerprint(allocator, profile);
     const resolved_goals = try resolveGoals(allocator, profile.goals, program.goals, session.goals, request.goals);
+    const readiness_source: Source = if (request.clear_readiness or request.readiness.len != 0)
+        .explicit_request
+    else if (session.clear_readiness or session.readiness.len != 0)
+        .session
+    else
+        .engine_default;
     const session_limit = request.hard_maximum_minutes orelse request.available_minutes orelse session.hard_maximum_minutes orelse session.available_minutes;
     return .{ .arena = arena, .value = .{
         .athlete_profile_id = profile.id,
@@ -312,7 +348,8 @@ pub fn resolveWithIssue(
         .muscle_priorities = priorities,
         .required_exercises = required,
         .excluded_exercises = excluded,
-        .readiness = if (request.readiness.len != 0) request.readiness else session.readiness,
+        .readiness = if (readiness_source == .explicit_request) request.readiness else session.readiness,
+        .readiness_source = readiness_source,
         .capability_observations = profile.capability_observations,
     } };
 }
@@ -330,8 +367,8 @@ pub fn validate(profile: AthleteProfile, program: ProgramContext, session: Conte
     try validatePriorities(profile.muscle_priorities, "/profile/musclePriorities", storage, &count);
     try validateRestrictions(profile.restrictions, "/profile/restrictions", storage, &count);
     try validateObservations(profile.capability_observations, storage, &count);
-    try validateContext(profile, program, session, "/session", storage, &count);
-    try validateContext(profile, program, request, "/request", storage, &count);
+    try validateContext(profile, session, "/session", storage, &count);
+    try validateContext(profile, request, "/request", storage, &count);
     if (count == 0) {
         const layers = [4]GoalSet{ profile.goals, program.goals, session.goals, request.goals };
         var secondary: [max_items]Goal = undefined;
@@ -460,7 +497,7 @@ fn validateGoals(value: GoalSet, path: []const u8, storage: []Issue, count: *usi
 }
 
 fn validateUniqueLocations(values: []const TrainingLocation, storage: []Issue, count: *usize) error{IssueBufferFull}!void {
-    if (values.len > max_items) try addIssue(storage, count, "profile.location_limit", "/profile/locations", "The location limit was exceeded.");
+    if (values.len > max_items) return addIssue(storage, count, "profile.location_limit", "/profile/locations", "The location limit was exceeded.");
     for (values, 0..) |location, index| {
         if (location.id.len == 0) try addIssue(storage, count, "profile.location_id_required", "/profile/locations", "Every location requires a stable ID.");
         for (values[0..index]) |prior| if (std.mem.eql(u8, prior.id, location.id))
@@ -508,47 +545,70 @@ fn validateObservations(values: []const CapabilityObservation, storage: []Issue,
     }
 }
 
-fn validateContext(profile: AthleteProfile, program: ProgramContext, value: Context, path: []const u8, storage: []Issue, count: *usize) error{IssueBufferFull}!void {
-    _ = program;
+fn validateContext(profile: AthleteProfile, value: Context, comptime path: []const u8, storage: []Issue, count: *usize) error{IssueBufferFull}!void {
     if (value.location_id) |id| if (selectedLocation(profile.locations, id) == null)
-        try addIssue(storage, count, "context.location_unknown", path, "The selected training-location profile does not exist.");
-    try validatePreferences(value.preferences, path, storage, count);
-    try validateRestrictions(value.restrictions, path, storage, count);
-    try validateGoals(value.goals, path, storage, count);
+        try addIssue(storage, count, "context.location_unknown", path ++ "/locationId", "The selected training-location profile does not exist.");
+    try validatePreferences(value.preferences, path ++ "/preferences", storage, count);
+    try validateRestrictions(value.restrictions, path ++ "/restrictions", storage, count);
+    try validateGoals(value.goals, path ++ "/goals", storage, count);
     for (value.equipment.additions) |added| for (value.equipment.removals) |removed| if (std.mem.eql(u8, added, removed))
-        try addIssue(storage, count, "context.equipment_delta_conflict", path, "Equipment cannot be both added and removed in one context layer.");
+        try addIssue(storage, count, "context.equipment_delta_conflict", path ++ "/equipment", "Equipment cannot be both added and removed in one context layer.");
+    if (value.clear_readiness and value.readiness.len != 0)
+        try addIssue(storage, count, "context.readiness_conflict", path ++ "/readiness", "Readiness cannot be cleared and replaced in the same layer.");
     for (value.readiness, 0..) |observation, index| {
         const invalid_timestamp = if (primitives.Timestamp.parse(observation.observed_at)) |_| false else |_| true;
         if (observation.id.len == 0 or invalid_timestamp or observation.scale_maximum == 0 or observation.value > observation.scale_maximum)
-            try addIssue(storage, count, "context.readiness_observation_invalid", path, "Readiness is a time-bound observation with a value inside its declared scale.");
+            try addIssue(storage, count, "context.readiness_observation_invalid", path ++ "/readiness", "Readiness is a time-bound observation with a value inside its declared scale.");
         for (value.readiness[0..index]) |prior| if (std.mem.eql(u8, observation.id, prior.id))
-            try addIssue(storage, count, "context.readiness_observation_duplicate", path, "Readiness observation IDs must be unique within a layer.");
+            try addIssue(storage, count, "context.readiness_observation_duplicate", path ++ "/readiness", "Readiness observation IDs must be unique within a layer.");
     }
 }
 
 fn validateCrossLayerConflicts(profile: AthleteProfile, program: ProgramContext, session: Context, request: Context, storage: []Issue, count: *usize) error{IssueBufferFull}!void {
     const required_layers = [_][]const []const u8{ program.required_exercise_ids, session.required_exercise_ids, request.required_exercise_ids };
     const excluded_layers = [_][]const []const u8{ program.excluded_exercise_ids, session.excluded_exercise_ids, request.excluded_exercise_ids };
+    for (profile.exercise_preferences) |preference| {
+        if (preference.target_kind == .exercise and preference.level == .required)
+            try validateExclusions(preference.target_id, &excluded_layers, storage, count);
+    }
     for (required_layers) |required| {
         for (required) |id| {
-            for (excluded_layers) |excluded| {
-                for (excluded) |candidate| if (std.mem.eql(u8, id, candidate))
-                    try addIssue(storage, count, "context.exercise_required_excluded", "/context", "An exercise cannot be both required and excluded.");
+            try validateExclusions(id, &excluded_layers, storage, count);
+            for (profile.exercise_preferences) |preference| {
+                if (preference.target_kind == .exercise and preference.level == .excluded and
+                    std.mem.eql(u8, id, preference.target_id))
+                    try addExerciseConflict(storage, count, id);
             }
-            for (profile.exercise_preferences) |preference| if (preference.target_kind == .exercise and preference.level == .excluded and std.mem.eql(u8, id, preference.target_id))
-                try addIssue(storage, count, "context.exercise_required_excluded", "/context", "A required exercise conflicts with a persistent exclusion.");
             for (profile.restrictions) |restriction| if (restriction.target_kind == .exercise and std.mem.eql(u8, id, restriction.target_id))
                 try addIssue(storage, count, "context.exercise_required_restricted", "/context", "A required exercise conflicts with a persistent hard restriction.");
         }
     }
 }
 
+fn validateExclusions(id: []const u8, layers: []const []const []const u8, storage: []Issue, count: *usize) error{IssueBufferFull}!void {
+    for (layers) |excluded| {
+        for (excluded) |candidate| {
+            if (std.mem.eql(u8, id, candidate)) try addExerciseConflict(storage, count, id);
+        }
+    }
+}
+
+fn addExerciseConflict(storage: []Issue, count: *usize, id: []const u8) error{IssueBufferFull}!void {
+    try addIssue(storage, count, "context.exercise_required_excluded", "/context", "An exercise cannot be both required and excluded.");
+    storage[count.* - 1].exercise_id = id;
+}
+
 fn resolveEquipment(allocator: std.mem.Allocator, location: ?TrainingLocation, session: EquipmentDelta, request: EquipmentDelta) ![]const []const u8 {
     var values: std.ArrayList([]const u8) = .empty;
-    if (request.override orelse session.override) |override| {
-        for (override) |id| try appendUnique(&values, allocator, id);
-    } else if (location) |selected| for (selected.equipment) |item| try appendUnique(&values, allocator, item.equipment_id);
-    try applyEquipmentDelta(&values, allocator, session);
+    // A replacement discards all equipment from less specific layers.
+    if (request.override == null) {
+        if (session.override == null) {
+            if (location) |selected| {
+                for (selected.equipment) |item| try values.append(allocator, item.equipment_id);
+            }
+        }
+        try applyEquipmentDelta(&values, allocator, session);
+    }
     try applyEquipmentDelta(&values, allocator, request);
     return values.toOwnedSlice(allocator);
 }
@@ -635,11 +695,7 @@ fn profileFingerprint(allocator: std.mem.Allocator, profile: AthleteProfile) ![]
 }
 
 fn goalEqual(left: Goal, right: Goal) bool {
-    if (std.meta.activeTag(left.family) != std.meta.activeTag(right.family)) return false;
-    return switch (left.family) {
-        .custom => |id| std.mem.eql(u8, id, right.family.custom),
-        else => true,
-    };
+    return std.mem.eql(u8, left.family.id(), right.family.id());
 }
 
 fn addIssue(storage: []Issue, count: *usize, code: []const u8, path: []const u8, message: []const u8) error{IssueBufferFull}!void {
@@ -768,4 +824,93 @@ test "a session can promote an inherited secondary to primary" {
     try std.testing.expectEqual(1, resolved.value.goals.secondary.len);
     try std.testing.expect(resolved.value.goals.secondary[0].family == .general_fitness);
     try std.testing.expect(!validGoals(.{ .primary = .{ .family = .strength }, .secondary = &.{.{ .family = .strength }} }));
+}
+
+const test_readiness = [_]ReadinessObservation{.{
+    .id = "sleep",
+    .dimension = .sleep_quality,
+    .value = 3,
+    .scale_maximum = 5,
+    .observed_at = "2025-02-01T10:00:00Z",
+}};
+
+test "empty readiness inherits, explicit clear erases and observations replace" {
+    const profile: AthleteProfile = .{ .id = "athlete" };
+    const session: Context = .{ .readiness = &test_readiness };
+    var inherited = try resolve(std.testing.allocator, profile, .{}, session, .{ .readiness = &.{} });
+    defer inherited.deinit();
+    try std.testing.expectEqual(Source.session, inherited.value.readiness_source);
+    try std.testing.expectEqualDeep(session.readiness, inherited.value.readiness);
+    var cleared = try resolve(std.testing.allocator, profile, .{}, session, .{ .clear_readiness = true });
+    defer cleared.deinit();
+    try std.testing.expectEqual(Source.explicit_request, cleared.value.readiness_source);
+    try std.testing.expectEqual(0, cleared.value.readiness.len);
+    var replacement = test_readiness;
+    replacement[0].value = 5;
+    var replaced = try resolve(std.testing.allocator, profile, .{}, session, .{ .readiness = &replacement });
+    defer replaced.deinit();
+    try std.testing.expectEqual(Source.explicit_request, replaced.value.readiness_source);
+    try std.testing.expectEqual(5, replaced.value.readiness[0].value);
+    try std.testing.expectEqual(3, session.readiness[0].value);
+    var issue: ?Issue = null;
+    try std.testing.expectError(error.InvalidContext, resolveWithIssue(std.testing.allocator, profile, .{}, session, .{ .clear_readiness = true, .readiness = &replacement }, &issue));
+    try std.testing.expectEqualStrings("context.readiness_conflict", issue.?.code);
+    try std.testing.expectEqualStrings("/request/readiness", issue.?.path);
+}
+
+test "a persistent requirement cannot be excluded by a later layer" {
+    var issues: [8]Issue = undefined;
+    const found = try validate(.{
+        .id = "athlete",
+        .exercise_preferences = &.{.{ .target_kind = .exercise, .target_id = "press", .level = .required }},
+    }, .{}, .{}, .{ .excluded_exercise_ids = &.{"press"} }, &issues);
+    try std.testing.expectEqual(1, found.len);
+    try std.testing.expectEqualStrings("press", found[0].exercise_id.?);
+    try std.testing.expectEqualStrings("context.exercise_required_excluded", found[0].code);
+}
+
+test "identical profile tokens do not imply identical resolved goals" {
+    var profile: AthleteProfile = .{ .id = "athlete", .revision = 17, .goals = .{
+        .primary = .{ .family = GoalFamily.fromId("custom-a") },
+    } };
+    var first = try resolve(std.testing.allocator, profile, .{}, .{}, .{});
+    defer first.deinit();
+    profile.goals.primary = .{ .family = GoalFamily.fromId("custom-b") };
+    var second = try resolve(std.testing.allocator, profile, .{}, .{}, .{});
+    defer second.deinit();
+    try std.testing.expectEqualStrings(first.value.athlete_profile_fingerprint, second.value.athlete_profile_fingerprint);
+    try std.testing.expectEqualStrings("custom-a", first.value.goals.primary.?.family.id());
+    try std.testing.expectEqualStrings("custom-b", second.value.goals.primary.?.family.id());
+    try std.testing.expect(!validGoals(.{ .primary = .{ .family = .strength }, .secondary = &.{.{ .family = .{ .custom = "strength" } }} }));
+}
+
+fn exerciseResolutionAllocations(allocator: std.mem.Allocator) !void {
+    var result = try resolve(allocator, .{ .id = "athlete", .goals = .{
+        .secondary = &.{.{ .family = .strength }},
+        .requirements = &.{.{ .slot_id = "squat", .kind = .practice }},
+    } }, .{ .required_exercise_ids = &.{"squat"} }, .{
+        .equipment = .{ .override = &.{ "bar", "bar", "rack" } },
+    }, .{ .equipment = .{ .additions = &.{"rack"} } });
+    defer result.deinit();
+    try std.testing.expectEqualDeep(&[_][]const u8{ "bar", "rack" }, result.value.available_equipment_ids);
+}
+
+test "effective context releases its arena at every allocation failure" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, exerciseResolutionAllocations, .{});
+}
+
+test "request replacement discards session deltas without hiding invalid input" {
+    const session: Context = .{ .equipment = .{ .additions = &.{"bar"} } };
+    var result = try resolve(std.testing.allocator, .{ .id = "a" }, .{}, session, .{
+        .equipment = .{ .override = &.{}, .additions = &.{ "rack", "rack" } },
+    });
+    defer result.deinit();
+    try std.testing.expectEqualDeep(&[_][]const u8{"rack"}, result.value.available_equipment_ids);
+
+    var issue: ?Issue = null;
+    try std.testing.expectError(error.InvalidContext, resolveWithIssue(std.testing.allocator, .{ .id = "a" }, .{}, .{
+        .equipment = .{ .additions = &.{ "bar", "rack" }, .removals = &.{ "rack", "bar" } },
+    }, .{ .equipment = .{ .override = &.{} } }, &issue));
+    try std.testing.expectEqualStrings("context.equipment_delta_conflict", issue.?.code);
+    try std.testing.expectEqualStrings("/session/equipment", issue.?.path);
 }

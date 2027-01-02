@@ -9602,6 +9602,16 @@
           },
           "maxItems": 4096
         },
+        "readinessSource": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalResolvedSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "readiness": {
           "type": "array",
           "items": {
@@ -13835,6 +13845,374 @@
       "required": [
         "state",
         "future_observations_required"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalEquipmentItem": {
+      "type": "object",
+      "properties": {
+        "equipmentId": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "minimumLoadIncrement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalMeasurement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "equipmentId"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalTrainingLocation": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "equipment": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveCanonicalEquipmentItem"
+          },
+          "maxItems": 4096
+        },
+        "metadata": {
+          "anyOf": [
+            {},
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalAthleteProfile": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "displayName": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "goals": {
+          "$ref": "#/$defs/AdaptiveCanonicalGoalSet"
+        },
+        "experience": {
+          "$ref": "#/$defs/AdaptiveCanonicalExperience"
+        },
+        "schedule": {
+          "$ref": "#/$defs/AdaptiveCanonicalSchedulePreference"
+        },
+        "duration": {
+          "$ref": "#/$defs/AdaptiveCanonicalDurationPreference"
+        },
+        "units": {
+          "$ref": "#/$defs/AdaptiveCanonicalUnitPreferences"
+        },
+        "exercisePreferences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveCanonicalPreference"
+          },
+          "maxItems": 4096
+        },
+        "musclePriorities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveCanonicalMusclePriority"
+          },
+          "maxItems": 4096
+        },
+        "restrictions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveCanonicalRestriction"
+          },
+          "maxItems": 4096
+        },
+        "locations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveCanonicalTrainingLocation"
+          },
+          "maxItems": 4096
+        },
+        "capabilityObservations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveCanonicalCapabilityObservation"
+          },
+          "maxItems": 4096
+        },
+        "metadata": {
+          "anyOf": [
+            {},
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalEquipmentDelta": {
+      "type": "object",
+      "properties": {
+        "override": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 4096
+              },
+              "maxItems": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "additions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "maxItems": 4096
+        },
+        "removals": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "maxItems": 4096
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalContextLayer": {
+      "type": "object",
+      "properties": {
+        "locationId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "equipment": {
+          "$ref": "#/$defs/AdaptiveCanonicalEquipmentDelta"
+        },
+        "availableMinutes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hardMaximumMinutes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "goals": {
+          "$ref": "#/$defs/AdaptiveCanonicalGoalSet"
+        },
+        "preferences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveCanonicalPreference"
+          },
+          "maxItems": 4096
+        },
+        "restrictions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveCanonicalRestriction"
+          },
+          "maxItems": 4096
+        },
+        "excludedExerciseIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "maxItems": 4096
+        },
+        "requiredExerciseIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "maxItems": 4096
+        },
+        "clearReadiness": {
+          "type": "boolean"
+        },
+        "readiness": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveCanonicalReadinessObservation"
+          },
+          "maxItems": 4096
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalContextResolutionRequest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "profile": {
+          "$ref": "#/$defs/AdaptiveCanonicalAthleteProfile"
+        },
+        "program": {
+          "$ref": "#/$defs/AdaptiveCanonicalProgramTrainingContext"
+        },
+        "session": {
+          "$ref": "#/$defs/AdaptiveCanonicalContextLayer"
+        },
+        "request": {
+          "$ref": "#/$defs/AdaptiveCanonicalContextLayer"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "profile"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalContextResolutionResultIssues": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "exerciseId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "path",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "AdaptiveCanonicalContextResolutionResult": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "resolved": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdaptiveCanonicalResolvedTrainingContext"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdaptiveCanonicalContextResolutionResultIssues"
+          },
+          "maxItems": 4096
+        }
+      },
+      "required": [
+        "issues"
       ],
       "additionalProperties": false
     }

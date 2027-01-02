@@ -929,7 +929,13 @@ layeredRequest.trainingContext = { ...layeredRequest.trainingContext, goals: {
 } };
 const layeredContext = caudex.recommendSession(layeredRequest).recommendation?.resolvedTrainingContext;
 const localContext = resolveTrainingContext(layeredRequest.athleteProfile, layeredRequest.trainingContext);
-for (const context of [layeredContext, localContext]) {
+const { maxExercises, ...sessionLayer } = layeredRequest.trainingContext;
+const query = { profile: layeredRequest.athleteProfile, session: sessionLayer };
+const queried = caudex.resolveTrainingContext(query);
+deepStrictEqual(queried.issues, []);
+if (!queried.resolved) throw new Error("Missing resolved training context");
+deepStrictEqual(caudex.runtime.resolveTrainingContext(query), queried);
+for (const context of [layeredContext, localContext, queried.resolved]) {
   if (context?.goals.targetMinutes !== 25 || context.goals.equipmentMode !== "unrestricted" ||
       context.goals.requirements?.[0]?.minimumSets !== 2 ||
       context.goals.requirements[1]?.exerciseId !== "back-squat" ||
@@ -939,7 +945,52 @@ for (const context of [layeredContext, localContext]) {
     throw new Error("goal resolution lost requirements or their layer provenance");
   }
 }
-const projected = toAdaptiveGoals(localContext);
+const readiness = [{
+  id: "before", dimension: "overall" as const, value: 3, scaleMaximum: 5,
+  observedAt: "2026-07-01T12:00:00Z",
+}];
+const contextInput = {
+  profile: { id: "same", revision: 2, goals: { primary: { id: "custom-sport" } } },
+  program: { requiredExerciseIds: ["squat"] },
+  session: { readiness, equipment: { override: ["rack", "rack", "bench"] } },
+};
+const untouched = structuredClone(contextInput);
+const inherited = caudex.resolveTrainingContext(contextInput);
+deepStrictEqual(inherited.resolved?.availableEquipmentIds, ["rack", "bench"]);
+deepStrictEqual(inherited.resolved?.goals.primary?.id, "custom-sport");
+deepStrictEqual(inherited.resolved?.goalSources.primary, "athlete_profile");
+deepStrictEqual(inherited.resolved?.readinessSource, "session");
+deepStrictEqual(inherited.resolved?.readiness[0]?.id, "before");
+deepStrictEqual(caudex.resolveTrainingContext({ ...contextInput, request: { readiness: [] } }), inherited);
+deepStrictEqual(resolveTrainingContext(contextInput.profile, contextInput.session, {}, { readiness: [] }).readiness, []);
+const cleared = caudex.resolveTrainingContext({
+  ...contextInput, request: { clearReadiness: true, equipment: { override: [] } },
+});
+deepStrictEqual(cleared.resolved?.readinessSource, "explicit_request");
+deepStrictEqual(cleared.resolved?.readiness, []);
+deepStrictEqual(cleared.resolved?.availableEquipmentIds, []);
+const replacement = caudex.resolveTrainingContext({
+  ...contextInput, request: { readiness: [{ ...readiness[0]!, id: "after" }] },
+});
+deepStrictEqual(replacement.resolved?.readiness[0]?.id, "after");
+deepStrictEqual(replacement.resolved?.readinessSource, "explicit_request");
+const changed = caudex.resolveTrainingContext({
+  ...contextInput, profile: { ...contextInput.profile, goals: { primary: { id: "strength" } } },
+});
+deepStrictEqual(changed.resolved?.athleteProfileFingerprint, inherited.resolved?.athleteProfileFingerprint);
+deepStrictEqual(changed.resolved?.goals.primary?.id, "strength");
+for (const invalidLayer of [
+  { clearReadiness: true, readiness },
+  { equipment: { additions: ["rack"], removals: ["rack"] } },
+  { excludedExerciseIds: ["squat"] },
+]) {
+  const rejected = caudex.resolveTrainingContext({ ...contextInput, request: invalidLayer });
+  if (rejected.resolved || !rejected.issues[0]?.path || !rejected.issues[0].code) {
+    throw new Error("Invalid context did not produce a field issue");
+  }
+}
+deepStrictEqual(contextInput, untouched);
+const projected = toAdaptiveGoals(queried.resolved);
 if (!projected.goals.primary || !("hypertrophy" in projected.goals.primary.family) ||
     projected.goals.target_minutes !== 25 || projected.goals.equipment_mode !== "unrestricted" ||
     projected.goals.requirements?.[1]?.exercise_id !== "back-squat" ||
@@ -1627,6 +1678,7 @@ if (invalid.ok || invalid.issues?.[0]?.code !== "protocol.unsupported_version") 
 caudex.dispose();
 caudex.dispose();
 throws(() => caudex.programVisit({ source: { authored: customRun }, action: "validate" }), CaudexRuntimeError);
+throws(() => caudex.resolveTrainingContext(query), CaudexRuntimeError);
 throws(() => caudex.runtime.resolvePlannedSession(classic), CaudexRuntimeError);
 throws(() => caudex.recommendProgram({} as never), CaudexRuntimeError);
 throws(() => caudex.composeSession({ schemaVersion: 999 } as never), CaudexRuntimeError);

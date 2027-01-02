@@ -140,6 +140,7 @@ pub const ExecutionOperation = enum {
     estimateVolume,
     exportPortable,
     validatePortableImport,
+    resolveTrainingContext,
 };
 
 const canonical_operations = blk: {

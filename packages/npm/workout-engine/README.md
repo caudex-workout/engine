@@ -378,6 +378,24 @@ both return the appropriate resulting snapshot, while transport failures throw
 `CaudexRuntimeError`. Linear-memory addresses, allocation functions, result
 descriptors, and runtime handles remain private to the loader.
 
+### Effective training context
+
+Use `caudex.resolveTrainingContext({ profile, program, session, request })` to preview
+the effective inputs before planning. Only `profile` is required. Inspect `issues`
+for field errors and use `resolved` on success. Recommendations already include
+their resolved snapshot when a profile is supplied. Reuse that snapshot for
+the same visit. The profile fingerprint identifies the ID and revision only.
+Keep the complete input when comparing or replaying visits.
+
+In the initialized method, omitted and empty readiness lists inherit the previous
+layer. A nonempty list replaces it. Use `clearReadiness: true` to clear it,
+without supplying observations. Equipment overrides replace the previous list,
+including an empty override, and remove duplicates in first-seen order.
+The standalone synchronous helper retains its legacy behavior for callers without
+a runtime. An empty request readiness list clears the session observations there,
+and duplicate equipment overrides survive. When migrating, make clears explicit
+and leave planner limits on recommendation requests.
+
 ### Portable transfer limits
 
 Import `portableTransferLimits` from `@caudex-workout/engine`. Limits count UTF-8

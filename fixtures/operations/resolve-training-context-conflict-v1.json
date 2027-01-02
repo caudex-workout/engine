@@ -1,0 +1,1 @@
+{"schemaVersion":1,"operation":"resolveTrainingContext","payload":{"schemaVersion":1,"profile":{"id":"athlete","exercisePreferences":[{"targetKind":"exercise","targetId":"squat","level":"required"}]},"request":{"excludedExerciseIds":["squat"]}}}

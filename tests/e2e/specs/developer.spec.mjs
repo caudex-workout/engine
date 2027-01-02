@@ -20,6 +20,32 @@ test("a non-first lift follows exclusions while the single-method prescription s
   await expect(page.locator("#action-status")).toContainText("unchanged");
 });
 
+test("lab resolves four layers and shows context issues without a stale snapshot", async ({ page }) => {
+  const operation = page.locator("#lab-operation");
+  await operation.selectOption("resolveTrainingContext");
+  const input = page.locator("#lab-input");
+  const query = JSON.parse(await input.inputValue());
+  const resolve = async request => {
+    await input.fill(JSON.stringify({ ...query, request }));
+    await page.locator("#lab-run").click();
+    return output(page, "#lab-output");
+  };
+  query.program = { requiredExerciseIds: ["press"] };
+  query.session.readiness = [{ id: "today", dimension: "overall", value: 3,
+    scaleMaximum: 5, observedAt: athlete.asOf }];
+  const inherited = await resolve({ readiness: [], equipment: { override: ["rack", "rack"] } });
+  expect(inherited.resolved).toMatchObject({
+    availableEquipmentIds: ["rack"], readinessSource: "session", readiness: [{ id: "today" }],
+    requiredExercises: [{ exerciseId: "press", source: "program" }],
+  });
+  expect((await resolve({ clearReadiness: true })).resolved.readiness).toEqual([]);
+  const invalid = await resolve({ excludedExerciseIds: ["press"] });
+  expect(invalid.resolved).toBeUndefined();
+  expect(invalid.issues[0].code).toBe("context.exercise_required_excluded");
+  await operation.selectOption("toAdaptiveGoals");
+  expect((await output(page, "#lab-output")).goal_sources.primary).toBe("athlete_profile");
+});
+
 test("lab separates response changes from input edits and blocks stale pins", async ({ page }) => {
   const input = page.locator("#lab-input");
   await page.locator("#lab-operation").selectOption("estimateVolume");

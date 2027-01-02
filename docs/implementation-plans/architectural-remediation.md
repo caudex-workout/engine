@@ -1,6 +1,6 @@
 # Caudex architectural remediation plan
 
-1 January 2027 · Planning baseline `4499c78` · S1–S3, B1–B4 and P-A–P-B complete · P-C next
+1 January 2027 · Planning baseline `4499c78` · S1–S3, B1–B4 and P-A–P-C complete · P-D next
 
 This is the implementation reference for the three responsibility audits.
 Use the package dependencies and dispositions here when their recommendations
@@ -621,6 +621,49 @@ clear readiness, duplicate gear, conflicting deltas, required/excluded overlap
 and custom goals. Check owned result cleanup and equal tokens with differing
 content. A token alone cannot certify identical inputs.
 
+**Implemented against `b217ad4`.** P-C resolves Z3 and the context portion of
+C4. No architectural decision or dependency changed. The additive v1
+`resolveTrainingContext` operation and initialized npm method use the same
+typed resolver and goal IDs as recommendation dispatch. The query reports
+goal and readiness sources even when a legacy recommendation omits them.
+The first issue identifies its field or merged context. A profile-required
+exercise excluded by another layer now fails the same overlap check as the
+reverse order. Existing recommendation wire formats and the ABI are unchanged.
+
+Migrate initialized consumers to the [snapshot query](../athlete-profiles-and-training-context.md#query-contract-and-migration).
+An absent or empty readiness list inherits, a nonempty list replaces and
+`clearReadiness: true` explicitly clears. The synchronous helper still treats
+an empty request list as a clear. Equipment replacement keeps first occurrences.
+Profile identity and revision alone cannot establish content equality.
+The guided PWA queries once per generation before composition. Lab uses the
+query directly and for its adaptive goal example. Neither adds a per-set call.
+Profile editing, revision assignment and local compatibility helpers stay local.
+
+Measured the checked-in envelopes including trailing newline with Zig 0.16.0
+on arm64 macOS. Native peaks count live debug allocator backing bytes excluding
+caller buffers. Each fixture used one sizing call, one exact fill, zero retries
+and zero backing bytes after disposal. Fresh WASM memory started at 1,310,720
+bytes. Capacity is distinct from live storage.
+
+| Fixture | Request bytes | Result bytes | Native peak bytes | WASM capacity bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Four layers | 450 | 930 | 6,029,920 | 12,845,056 |
+| Required/excluded conflict | 246 | 177 | 5,898,848 | 12,779,520 |
+
+**Verification passed.** After retrying with compiler cache access,
+`zig build test-c-api wasm test-typescript test-npm-clean` passed.
+`zig test src/athlete_profile.zig` passed 16 tests including allocation
+failure injection. `zig build check --summary all` passed all 133 steps
+and 527 tests. Shared fixtures cover sizing, short writes and success and
+conflict results. The loader checks disposal, explicit clearing, duplicate
+gear, conflicting deltas and changed content under equal tokens.
+All 76 Chromium cases passed with
+`node tests/e2e/run.mjs local developer.spec.mjs lifecycle.spec.mjs athlete.spec.mjs library.spec.mjs journal.spec.mjs equipment.spec.mjs training.spec.mjs adaptive-journey.spec.mjs --workers=4`.
+
+P-D is next with B3 and P-C complete. V1 is independently ready. V2 still
+needs V1. L1 awaits Q1 and L2 awaits P-D and Q1. Six packages remain through
+Q1 and nine on the subsequent roadmap.
+
 ### P-D · Feasible prescriptions · P1, Z7, Z12, C8
 
 **Depends on** P-C and B3. Exercise existing inventory, equipment and adaptive
@@ -810,7 +853,7 @@ Package references give the implementation and verification criteria.
 | --- | --- | --- |
 | Z1 · Planner execution | P-A parity baseline implemented. P-B classic access implemented. Later L1 for remaining structural execution. | Existing wire models differ. Silent replacement would change schedules. |
 | Z2 · Identity | P-A references pinned. P-B replay guards implemented. Later L1 for shared structural normalization. | JS text rules and frozen inputs cannot be interchanged. |
-| Z3 · Context and goals | Before P-C | Empty overrides and deduplication affect effective inputs. Keep profile editing local. |
+| Z3 · Context and goals | P-C implemented | Empty overrides and deduplication affect effective inputs. Keep profile editing local. |
 | Z4 · Preflight | B2 implemented | Direct and persistence-backed callers need the same actionable issues. |
 | Z5 · ABI policy | B3 implemented | Equivalent calculations warrant one typed authority. Keep route-specific metadata. |
 | Z6 · Presets and measurements | B3 vectors implemented. Keep builders. | Exact arithmetic belongs in Zig. Local constructors avoid per-field calls. |
@@ -835,7 +878,7 @@ Package references give the implementation and verification criteria.
 | C2 · CLI retries | S2 implemented | Replay uses supplied intent and the original result. |
 | C2 · Automation | B4 JSON and batch semantics implemented. Keep aggregate exit behavior. | Scripts need parseable results. Silently changing exit policy breaks existing automation. |
 | C3 · Consumed evidence | Before V2–V4 | Correct raw calls alone cannot prevent duplicate advancement. Keep existing method rules. |
-| C4 · Planning and context | P-A differences pinned. P-B implemented. P-C pending. Later L1 for structural convergence. | Name similarity cannot establish replay equivalence. |
+| C4 · Planning and context | P-A differences pinned. P-B and P-C implemented. Later L1 for structural convergence. | Name similarity cannot establish replay equivalence. |
 | C5 · Restore, history and recovery | B4 and P-B implemented. V1 and V4 pending | Tracking, reporting and programming have different scopes. Reject implicit publication on CLI finish. |
 | C6 · Registry, schemas and types | B1 implemented | A clean client needs an executable, offline-decodable contract. |
 | C7 · Errors and representation | B2 diagnostics and ranges implemented. Before V2 for conversion. | A generic recommendation error violates other result types. Shape checks cannot decide evidence validity. |

@@ -1,0 +1,1 @@
+{"schemaVersion":1,"issues":[{"code":"context.exercise_required_excluded","path":"/context","message":"An exercise cannot be both required and excluded.","exerciseId":"squat"}]}

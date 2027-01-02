@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Added `resolveTrainingContext` to the v1 executor and initialized npm
+  engine. The guided PWA and Lab use the same Zig rules as recommendations.
+  The resolver now rejects later exclusions of exercises required by
+  the profile. When migrating from the synchronous helper, use
+  [explicit readiness clears](docs/athlete-profiles-and-training-context.md#query-contract-and-migration)
+  in place of empty arrays.
+
 - Added checked program restore and advancement through the
   [v1 executor](docs/contracts/operation-index.md) and initialized npm engine.
   Authored and library visits can be skipped without composing a workout.

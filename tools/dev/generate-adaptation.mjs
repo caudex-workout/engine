@@ -100,6 +100,8 @@ for (const root of [
   "canonical.ProgramAcceptanceRequest",
   "programs.visit.Request",
   "programs.visit.Response",
+  "canonical.ContextResolutionRequest",
+  "canonical.ContextResolutionResult",
 ]) describe(root);
 // Narrow structural bounds where the domain contract is stricter than the
 // general wire collection limit. Output-only contribution rows use their own limit.
@@ -205,6 +207,7 @@ observation.observed_at = defs.AdaptivePrimitivesTimestamp.properties.bytes;
 observation.id = defs.AdaptivePrimitivesId.properties.bytes;
 observation.exercise_id.anyOf[0] = observation.id;
 for (const name of [
+  "AdaptiveCanonicalContextResolutionRequest", "AdaptiveCanonicalContextResolutionResult",
   "AdaptiveCanonicalProgramDefinitionDocument", "AdaptiveCanonicalProgramDefinitionValidationRequest",
   "AdaptiveCanonicalProgramDefinitionValidationResult", "AdaptiveCanonicalProgramInstantiationRequest",
   "AdaptiveProgramsCompilerPrepare", "AdaptiveProgramsVisitRequest",

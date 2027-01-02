@@ -928,12 +928,7 @@ export async function mountAthlete(root, inspect, methods) {
     }, "secondary");
   }
   function volumeInput(context) {
-    const preferences = exercisePreferences();
-    const authored = level => preferences.filter(p => p.level === level && volumeCatalog.some(e => e.id === p.targetId))
-      .map(p => p.targetId);
-    return { ...context, rest: athlete.config.rest ?? 90, excludedIds: [...new Set([...authored("excluded"), ...(context.excludedIds ?? [])])],
-      preferredIds: authored("preferred"), entries: evidence(),
-      instanceId: athlete.planning.instance.id, accepted: athlete.volume };
+    return { ...context, entries: evidence(), instanceId: athlete.planning.instance.id, accepted: athlete.volume };
   }
   function configured(exerciseId, methodology) {
     return sandbox ? methodology : configureMethod(athlete, catalog.find(item => item.id === exerciseId), methodology);
@@ -972,13 +967,35 @@ export async function mountAthlete(root, inspect, methods) {
     }
     return { catalog: [...available.values()], history: { workouts: workouts.reverse() } };
   }
+  function resolveVisitContext(context) {
+    const { intent, minutes, equipmentIds } = context;
+    if (!sandbox) syncProfile();
+    const profile = sandbox ? { ...athlete.profile, exercisePreferences: exercisePreferences() } : athlete.profile;
+    const trainingContext = {
+      locationId: athlete.temporaryCollectionId ? "active" : "usual", availableMinutes: minutes,
+      equipment: { removals: gear().filter(id => !equipmentIds.includes(id)) },
+    };
+    const requiredExerciseIds = intent.program.exercises.length
+      ? intent.program.exercises.map(e => e.exerciseId) : [chestMain];
+    const { resolved, issues } = call("resolveTrainingContext", {
+      profile, program: intent.program.trainingContext, session: trainingContext,
+      request: { requiredExerciseIds },
+    });
+    if (!resolved) {
+      const issue = issues[0];
+      if (issue.code === "context.exercise_required_excluded" && issue.exerciseId) {
+        throw new Error((names[issue.exerciseId] ?? issue.exerciseId) +
+          " is excluded and required for this program. Change your preferences or start an empty workout.");
+      }
+      throw new Error(issue.message, { cause: issues });
+    }
+    return { profile, trainingContext, resolved };
+  }
   async function generate(context) {
-    const { intent, asOf, equipmentIds, minutes } = context;
-    const preferences = exercisePreferences();
-    const excludedExerciseIds = preferences.filter(p => p.level === "excluded").map(p => p.targetId);
-    const required = intent.program.exercises.length ? intent.program.exercises.map(e => e.exerciseId) : [chestMain];
-    const conflict = required.find(id => excludedExerciseIds.includes(id));
-    if (conflict) throw new Error(names[conflict] + " is excluded and required for this program. Change your preferences or start an empty workout.");
+    const { intent, asOf } = context;
+    const { profile, trainingContext, resolved } = resolveVisitContext(context);
+    const preferences = resolved.preferences.map(item => item.value);
+    const excludedExerciseIds = resolved.excludedExercises.map(item => item.exerciseId);
     let realization, accessoryOmission;
     let exercises = intent.program.exercises.map(({ slotId, exerciseId, progression }) => ({
       slotId, exerciseId,
@@ -990,7 +1007,13 @@ export async function mountAthlete(root, inspect, methods) {
         .find(item => item.exerciseId === chestMain);
       if (accepted?.estimatedOneRepMax) mainMethod.config.initialEstimatedOneRepMax = accepted.estimatedOneRepMax;
       if (accepted?.load) mainMethod.config.initialLoad = accepted.load;
-      const session = await planVolume(call, { ...volumeInput(context), mainMethod }, forEvaluation);
+      const inVolumeCatalog = id => volumeCatalog.some(e => e.id === id);
+      const session = await planVolume(call, {
+        ...volumeInput(context), mainMethod, rest: athlete.config.rest ?? 90,
+        equipmentIds: resolved.availableEquipmentIds, minutes: resolved.hardMaximumMinutes,
+        excludedIds: [...new Set([...excludedExerciseIds.filter(inVolumeCatalog), ...(context.excludedIds ?? [])])],
+        preferredIds: preferences.filter(p => p.level === "preferred").map(p => p.targetId).filter(inVolumeCatalog),
+      }, forEvaluation);
       if (context.excludedIds && !session.prescription.exercises.some(e => e.exerciseId !== chestMain)) {
         throw new Error("No alternative fly is available. The original prescription is unchanged.");
       }
@@ -1038,7 +1061,9 @@ export async function mountAthlete(root, inspect, methods) {
       intent: { definitionId: definition.id, definitionVersion: Number(definition.version),
         definitionFingerprint: definition.configurationFingerprint, instanceId, occurrenceId,
         roleId, blockId, planningStateRevision, strategy: "fixed", slots },
-      constraints: { availableEquipmentIds: equipmentIds, hardMaximumMinutes: minutes, excludedExerciseIds }, preferences,
+      constraints: { availableEquipmentIds: resolved.availableEquipmentIds,
+        hardMaximumMinutes: resolved.hardMaximumMinutes, excludedExerciseIds },
+      preferences,
       durationEstimates: exercises.map(({ slotId, exerciseId, progression }, index) => {
         const config = progression.methodology.config;
         const sets = config.workingSets ?? config.backoff.setCount + 1;
@@ -1067,17 +1092,13 @@ export async function mountAthlete(root, inspect, methods) {
       : experience === "novice" ? "Introductory workload complete."
       : realization && !support.length ? "Chest work limited to the program’s volume prescription."
       : "Planned work complete.";
-    return prescribe(context, selected, realization, { estimatedDurationMinutes, reason });
-  }
-  async function prescribe(context, exercises, realization, estimate) {
-    const { intent, asOf, minutes, equipmentIds } = context;
-    if (!sandbox) syncProfile();
     const request = {
-      schemaVersion: 1, asOf, ...trainingHistory(true), athleteProfile: athlete.profile,
-      program: { ...intent.program, exercises },
-      trainingContext: { locationId: athlete.temporaryCollectionId ? "active" : "usual", availableMinutes: minutes,
-        equipment: { removals: gear().filter(id => !equipmentIds.includes(id)) } },
+      schemaVersion: 1, asOf, ...trainingHistory(true), athleteProfile: profile,
+      program: { ...intent.program, exercises: selected }, trainingContext,
     };
+    return prescribe(context, request, realization, { estimatedDurationMinutes, reason });
+  }
+  async function prescribe(context, request, realization, estimate) {
     const { result, historyWarning } = recommendWithHistory(call, request, names);
     if (!result.ok) throw new Error(JSON.stringify(result.issues));
     // Keep the logged engine response intact. Only new proposals use today's load bounds.

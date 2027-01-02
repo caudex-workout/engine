@@ -247,6 +247,23 @@ export interface EquipmentDelta { override?: string[]; additions?: string[]; rem
 export interface TrainingContext { locationId?: string; equipment?: EquipmentDelta; availableMinutes?: number; hardMaximumMinutes?: number; goals?: GoalSet; preferences?: ExercisePreference[]; restrictions?: TrainingRestriction[]; minExercises?: number; maxExercises?: number; maxSets?: number; excludedExerciseIds?: string[]; requiredExerciseIds?: string[]; readiness?: ReadinessObservation[] }
 export interface ProgramTrainingContext { goals?: GoalSet; exercisePreferences?: ExercisePreference[]; musclePriorities?: MusclePriority[]; restrictions?: TrainingRestriction[]; requiredExerciseIds?: string[]; excludedExerciseIds?: string[] }
 export type ContextSource = "engine_default" | "athlete_profile" | "program" | "location_profile" | "session" | "explicit_request";
+/** Empty or absent readiness inherits. Use clearReadiness to discard prior observations. */
+export type TrainingContextLayer = Omit<TrainingContext, "minExercises" | "maxExercises" | "maxSets"> & {
+  clearReadiness?: boolean;
+};
+export interface TrainingContextRequest {
+  schemaVersion?: 1;
+  profile: AthleteProfile;
+  program?: ProgramTrainingContext;
+  session?: TrainingContextLayer;
+  request?: TrainingContextLayer;
+}
+export interface TrainingContextResult {
+  schemaVersion: 1;
+  resolved?: ResolvedTrainingContext & { goalSources: GoalSources; readinessSource: ContextSource };
+  issues: Array<{ code: string; path: string; message: string; exerciseId?: string }>;
+}
+
 export interface ResolvedTrainingContext { schemaVersion: 1; athleteProfileId: string; athleteProfileRevision: number; athleteProfileFingerprint: string; goals: GoalSet; goalSources?: GoalSources; experience: Experience; schedule: SchedulePreference; preferredDuration: DurationPreference; availableMinutes?: number; hardMaximumMinutes?: number; units: UnitPreferences; locationId?: string; availableEquipmentIds: string[]; preferences: Array<{ value: ExercisePreference; source: ContextSource }>; restrictions: Array<{ value: TrainingRestriction; source: ContextSource }>; musclePriorities: Array<{ value: MusclePriority; source: ContextSource }>; requiredExercises: Array<{ exerciseId: string; source: ContextSource }>; excludedExercises: Array<{ exerciseId: string; source: ContextSource }>; readiness: ReadinessObservation[]; capabilityObservations: CapabilityObservation[] }
 export declare function defineAthleteProfile(profile: AthleteProfile): AthleteProfile;
 export interface AthleteProfileDiff { fromRevision: number; toRevision: number; changedFields: string[] }
@@ -722,6 +739,7 @@ export interface VolumeEstimateImpact { policyId: string; policyVersion: number;
 
 export interface RuntimeFacade {
   recommend(request: RecommendationRequest): RecommendationResult;
+  resolveTrainingContext(request: TrainingContextRequest): TrainingContextResult;
   rankExercises(request: ExerciseSelectionRequest): ExerciseSelectionResult;
   findSubstitutes(request: ExerciseSubstitutionRequest): ExerciseSelectionResult;
   composeSession(request: CompositionRequest): CompositionResult;
@@ -763,6 +781,7 @@ export interface Caudex {
   readonly runtime: RuntimeFacade;
   createProgram(options: ProgramOptions): Program;
   recommendSession(request: RecommendationRequest): RecommendationResult;
+  resolveTrainingContext(request: TrainingContextRequest): TrainingContextResult;
   rankExercises(request: ExerciseSelectionRequest): ExerciseSelectionResult;
   findSubstitutes(request: ExerciseSubstitutionRequest): ExerciseSelectionResult;
   composeSession(request: CompositionRequest): CompositionResult;

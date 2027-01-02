@@ -178,6 +178,21 @@ for (const line of guide.split("\\n")) {
     operation.startsWith("list") ? undefined : payload;
   const result = caudex[method](input);
   assert.ok(result, operation);
+  if (operation === "resolveTrainingContext") {
+    assert.deepEqual(result.issues, []);
+    assert.deepEqual(result.resolved.availableEquipmentIds, ["bar"]);
+    assert.equal(result.resolved.goals.primary.id, "host:practice");
+    assert.equal(result.resolved.goalSources.primary, "explicit_request");
+    assert.equal(result.resolved.readinessSource, "session");
+    assert.deepEqual(caudex.runtime.resolveTrainingContext(payload), result);
+    const conflict = caudex.resolveTrainingContext({
+      ...payload, request: { excludedExerciseIds: ["squat"] },
+    });
+    assert.equal(conflict.resolved, undefined);
+    assert.equal(conflict.issues[0].code, "context.exercise_required_excluded");
+    assert.equal(conflict.issues[0].exerciseId, "squat");
+    assert.ok(conflict.issues[0].path);
+  }
   if (operation === "resolvePlannedSession") {
     const saved = caudex.instantiateClassicProgram({
       definition: payload.definition, instanceId: payload.instance.id,
@@ -444,6 +459,10 @@ const request: RecommendationRequest = {
 const check = async (): Promise<RecommendationResult> => {
   const caudex = await createCaudex();
   const result = caudex.recommendSession(request);
+  const context = caudex.runtime.resolveTrainingContext({
+    profile: { id: "athlete" }, request: { clearReadiness: true },
+  });
+  if (context.resolved) context.resolved.goalSources.primary satisfies string;
   caudex.dispose();
   return result;
 };
