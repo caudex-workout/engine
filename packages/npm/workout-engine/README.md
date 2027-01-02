@@ -2,8 +2,21 @@
 
 # Caudex Workout Engine
 
-`@caudex-workout/engine` v0.1.0 is published to npm. Install the ESM package
-on Node.js 22 or newer:
+`@caudex-workout/engine` is an open-source TypeScript library for adaptive
+workout generation in browsers and Node.js. Use it to build a Fitbod-style
+workout planner, a hypertrophy tracker or strength training software for coaches.
+
+Caudex selects exercises from your catalog and recommends sets, reps and loads
+based on available equipment and training history. Use double progression to
+increase reps before adding weight, or adjust training to reported effort
+with ratings of perceived exertion (RPE) and reps in reserve (RIR).
+
+The WebAssembly engine runs offline and returns deterministic recommendations
+with explanations your app can display. Your app controls storage and sync.
+For native C and Zig interfaces, see the
+[engine repository](https://github.com/caudex-workout/engine#integrations).
+
+Install the ESM package with Node.js 22 or newer:
 
 ```bash
 npm install @caudex-workout/engine

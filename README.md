@@ -8,8 +8,8 @@
 <h1 align="center">Adaptive workout programming for your app</h1>
 
 <p align="center">
-  Caudex turns strength training history into sets, reps and loads your app can explain.<br>
-  Embed the same deterministic Zig engine in native apps, Node.js and browsers.
+  Caudex is an open-source workout programming engine for strength training and hypertrophy.<br>
+  Turn training history into exercises, sets, reps and loads your app can explain.
 </p>
 
 <p align="center">
@@ -30,6 +30,16 @@
   <a href="#integrations">Integrations</a> · <a href="https://github.com/caudex-workout/engine/releases">Releases</a> ·
   <a href="#roadmap">Roadmap</a>
 </p>
+
+Build a Fitbod-style adaptive workout generator, a hypertrophy tracker,
+a strength training planner or coaching software. Caudex uses your exercise
+catalog, equipment and training history to plan sessions and guide progressive
+overload as performance changes.
+
+The engine is **deterministic and local-first**. The same inputs produce the
+same recommendations offline, and your app decides what to save. Use
+TypeScript with WebAssembly in browsers and Node.js, or embed the engine
+in native apps through C or Zig.
 
 ## Try Caudex
 

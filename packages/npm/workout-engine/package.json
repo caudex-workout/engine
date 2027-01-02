@@ -1,11 +1,39 @@
 {
   "name": "@caudex-workout/engine",
   "version": "0.1.0",
-  "description": "Deterministic exercise-programming and active-workout tracking SDK",
+  "description": "Adaptive workout generation and strength training programming for fitness apps. A deterministic, explainable, local-first TypeScript SDK powered by WebAssembly.",
+  "keywords": [
+    "fitness",
+    "fitness-app",
+    "fitness-sdk",
+    "workout",
+    "workout-engine",
+    "workout-generator",
+    "workout-planner",
+    "workout-tracker",
+    "strength-training",
+    "resistance-training",
+    "hypertrophy",
+    "exercise-selection",
+    "progressive-overload",
+    "double-progression",
+    "autoregulation",
+    "rir",
+    "rpe",
+    "local-first",
+    "offline",
+    "typescript",
+    "webassembly"
+  ],
+  "homepage": "https://github.com/caudex-workout/engine#readme",
+  "bugs": {
+    "url": "https://github.com/caudex-workout/engine/issues"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/caudex-workout/engine.git"
+    "url": "git+https://github.com/caudex-workout/engine.git",
+    "directory": "packages/npm/workout-engine"
   },
   "type": "module",
   "sideEffects": false,
